@@ -627,15 +627,12 @@ candidates:
 		if r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
 			b := r.opts.Runner.Boundary
 			key := execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)
-			for _, item := range [...]execution.WorkKey{key, work.authorKey} {
-				if item == (execution.WorkKey{}) {
-					continue
-				}
-				paused, err := b.Instructions.Paused(item)
+			for _, item := range append([]execution.Reservation{{Key: key}}, work.additional...) {
+				paused, err := b.Instructions.Paused(item.Key)
 				if err != nil {
 					return nil, false, err
 				}
-				if paused || source != "manual" && b.HasWork(item) {
+				if paused && !item.IgnorePause || source != "manual" && b.HasWork(item.Key) {
 					continue candidates
 				}
 			}

@@ -27,6 +27,9 @@ type Task struct {
 	MentionAt      *time.Time    `json:"mention_at,omitzero"`
 	Resumes        *AwaitedRun   `json:"resumes"`
 	ReviewRounds   *uint32       `json:"review_rounds,omitzero"`
+	// ContinuedPulls are the linked pulls of a ticket continued after a rate
+	// limit. Author work on one of them must not run at the same time.
+	ContinuedPulls []LinkedPull `json:"-"`
 }
 
 type TaskMessage struct {
@@ -260,8 +263,8 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		return nil
 	}
 	assigned := card.Assignee != nil && agentFold(card.Assignee.Name) == me
-	if assigned && (card.Lane != "ready" && card.Lane != "in_progress" ||
-		card.Lane == "ready" && slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" })) {
+	blocked := slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" })
+	if assigned && (card.Lane != "ready" && card.Lane != "in_progress" || card.Lane == "ready" && blocked) {
 		return nil
 	}
 	task := &Task{Repair: card.Repair, ID: card.URL, URL: card.URL, Title: card.Title, Provider: "branvil",
@@ -355,7 +358,7 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		return task
 	}
 	if history.instruction == card.URL {
-		if slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" }) {
+		if blocked {
 			return nil
 		}
 		task.TriggerReason = "working_lane"
@@ -364,10 +367,18 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		}
 		return task
 	}
+	// A hold left here is a rate limit whose reset has passed.
+	resumes := hold != nil && !latest.Completed && !history.finishedPullSince(card.PullRequests, latest.StartedAt)
+	if resumes {
+		if blocked {
+			return nil
+		}
+		task.ContinuedPulls = card.PullRequests
+	}
 	linkedPull := latestLinkedPull(card.PullRequests)
 	switch {
 	case card.Lane == "ready":
-		if latest != nil && !unanswered && !pending {
+		if latest != nil && !unanswered && !pending && !resumes {
 			return nil
 		}
 		task.TriggerReason = "ready_lane"
@@ -375,7 +386,7 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		task.TriggerReason = "issue_comment"
 	case pending:
 		task.TriggerReason = "issue_mention"
-	case card.Repair && latest == nil:
+	case resumes, card.Repair && latest == nil:
 		task.TriggerReason = "working_lane"
 	case linkedPull == "closed" && a.workStatus(runs, card.URL) == base.ReasonWorkRemaining:
 		task.TriggerReason = "working_lane"
@@ -385,6 +396,15 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		task.TriggerReason = "working_lane"
 	}
 	return task
+}
+
+// finishedPullSince reports whether author work on one of pulls was reported
+// after since. Work on a pull with several tickets does not name them.
+func (h RunHistory) finishedPullSince(pulls []LinkedPull, since *time.Time) bool {
+	return slices.ContainsFunc(h.runs, func(r RecordedRun) bool {
+		return r.Completed && r.Kind != "pull_request_review" && !earlier(r.StartedAt, since) &&
+			slices.ContainsFunc(pulls, func(p LinkedPull) bool { return p.URL == r.URL })
+	})
 }
 
 func earlier(at, since *time.Time) bool {
