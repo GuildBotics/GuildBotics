@@ -84,8 +84,34 @@ func (e cliEntry) relocate(data, host string, args relocation) error {
 			return err
 		}
 	}
-	vault := branvilvault.New(identity, machine, e.keys(machine, e.language))
-	if err := branvil.Relocate(host, oldHost, host, moves, vault.Rename, invalid); err != nil {
+	device := config.DeviceKey{MachineRoot: machine, Keychain: e.keys(machine, e.language)}
+	vault := branvilvault.New(identity, machine, device.Keychain)
+	rename := func(names map[string]string, webhook string) error {
+		if err := vault.Rename(names, webhook); err != nil {
+			return err
+		}
+		// The rename repairs an interrupted index, which Keys refuses. Without
+		// a secret of this Hub it moved nothing, and another path's webhook
+		// means that the old path is wrong.
+		secrets, err := config.NewSecretStore(base.NewSharedWrites(identity, ""), config.IdentityScope, device)
+		if err != nil {
+			return err
+		}
+		keys, err := secrets.Keys()
+		if err != nil {
+			return err
+		}
+		for _, to := range names {
+			if slices.Contains(keys, "branvil_"+to) {
+				return nil
+			}
+		}
+		if slices.ContainsFunc(keys, func(key string) bool { return strings.HasPrefix(key, "branvil_webhook_") }) {
+			return config.ErrSecretMissing
+		}
+		return nil
+	}
+	if err := branvil.Relocate(host, oldHost, host, moves, rename, invalid); err != nil {
 		if errors.Is(err, config.ErrSecretMissing) {
 			return e.textError("relocation_missing")
 		}

@@ -190,6 +190,48 @@ func TestRelocateCopiedHub(t *testing.T) {
 	}
 }
 
+// A Hub without upstream accounts has only its webhook to tell a wrong old
+// path by.
+func TestRelocateRefusesAnotherPathsWebhook(t *testing.T) {
+	machine, host, identity := realTempDir(t), realTempDir(t), realTempDir(t)
+	t.Setenv(base.HomeEnv, machine)
+	t.Setenv(base.IdentityRootEnv, identity)
+	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+	t.Setenv("LANGUAGE", "en")
+	keys := &relocationKeys{}
+	invoke := func(out *bytes.Buffer, args []string) int {
+		return runCLI(args, out, out, func(string, string) config.Keychain { return keys })
+	}
+	vault := branvilvault.New(identity, machine, keys)
+	old := filepath.Join(machine, "gone")
+	oldHost := filepath.Join(old, "code")
+	source, dest := branvil.NewSecrets(vault, oldHost).Webhook(), branvil.NewSecrets(vault, host).Webhook()
+	const value = "http://127.0.0.1/fixture"
+	if err := vault.Set(source, value); err != nil {
+		t.Fatal(err)
+	}
+	relocate := func(from string) (int, string) {
+		var out bytes.Buffer
+		code := invoke(&out, []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", from})
+		return code, out.String()
+	}
+	if code, out := relocate(filepath.Join(old, "wrong")); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_missing")) {
+		t.Fatalf("exit %d: %s", code, out)
+	}
+	if got, found, err := vault.Get(source); err != nil || !found || got != value {
+		t.Fatal("changed webhook", found, err)
+	}
+	// The second run is a retry of a finished one.
+	for range 2 {
+		if code, out := relocate(oldHost); code != 0 {
+			t.Fatalf("exit %d: %s", code, out)
+		}
+		if got, found, err := vault.Get(dest); err != nil || !found || got != value {
+			t.Fatal("missing webhook", found, err)
+		}
+	}
+}
+
 func relocationRuntime(ctx context.Context, c *vmtest.Checks, home, root string) {
 	r, err := vm.Open(ctx, home, vmtest.Bundle)
 	if err != nil {
