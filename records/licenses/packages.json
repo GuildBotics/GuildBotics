@@ -31,7 +31,7 @@
   "file:desktop/src/repository/assets/references/pull-open.svg": {"use": "files", "content": "538cabad6c6c", "license": "MIT"},
   "file:desktop/src/repository/assets/references/ticket-closed.svg": {"use": "files", "content": "3629500da2f7", "license": "MIT"},
   "file:desktop/src/repository/assets/references/ticket-open.svg": {"use": "files", "content": "0e27893ee586", "license": "MIT"},
-  "file:desktop/src/styles.css": {"use": "files", "content": "d2fa95d7ba0a", "license": "MIT"},
+  "file:desktop/src/styles.css": {"use": "files", "content": "cdf2f6ff3cea", "license": "MIT"},
   "file:go/internal/branvil/release_zoneinfo.zip": {"use": "files", "content": "b2d18a7c8fa8", "license": "LicenseRef-Public-Domain"},
   "file:guildbotics/assets/css/github-markdown-dark.css": {"use": "files", "content": "6c2b14abc462", "license": "MIT"},
   "file:guildbotics/assets/css/github-markdown-light.css": {"use": "files", "content": "c4d69a5ce056", "license": "MIT"},
