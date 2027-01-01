@@ -761,3 +761,22 @@ func TestReviewLimitHoldUntilHumanActivity(t *testing.T) {
 		t.Fatalf("did not resume: %+v %v", view, err)
 	}
 }
+
+func TestPatrolStartsTransitiveDependencyAtTicketLimit(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	f.run.settings.TicketLimit = 1
+	path := w.RepoPath() + "/tickets"
+	full := f.ticket("Counts toward the limit")
+	f.cycle(t.Context(), succeeded, true, full.S("url"))
+	needed := f.ticket("Needed")
+	f.ticket("Unrelated")
+	middle := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Intermediate", "lane": "new", "blocked_by": []string{needed.S("url")}})
+	root := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Interactive", "lane": "in_progress", "interactive": true, "assignee": "rowan"})
+	w.Want(200, "PATCH", path+"/"+root.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{middle.S("url")}})
+	f.cycle(t.Context(), succeeded, true, needed.S("url"))
+	f.cycle(t.Context(), succeeded, true, "")
+	if count, err := f.member.tickets.InProgressTicketCount(t.Context()); err != nil || count != 2 {
+		t.Fatalf("count %d: %v", count, err)
+	}
+}

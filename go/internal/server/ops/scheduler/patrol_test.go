@@ -45,6 +45,9 @@ func (p *patrolInputs) RefreshTicket(_ context.Context, url string, _ branvil.Ru
 	}
 	return nil, nil
 }
+func (p *patrolInputs) TicketView(_ context.Context, url string) (*branvil.TicketView, error) {
+	return &branvil.TicketView{URL: url, State: "open"}, nil
+}
 func (p *patrolInputs) InProgressTicketCount(context.Context) (int, error) {
 	return p.inProgress, p.quotaError
 }

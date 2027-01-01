@@ -542,9 +542,46 @@ type selectedTask struct {
 
 var errTicketLimit = base.ServiceDiagnostic(base.ServiceUnavailable, "cli.server.ticket_limit_reached", nil)
 
-func (m *member) atTicketLimit(ctx context.Context, r *running) (bool, error) {
+// Follow open dependencies in either direction. Several paths can
+// converge on the same ticket, which should be read and reported once.
+func (m *member) relatedOpen(ctx context.Context, roots []*branvil.TicketView, links func(*branvil.TicketView) []branvil.TicketRef) ([]*branvil.TicketView, error) {
+	seen := map[string]bool{}
+	var related []*branvil.TicketView
+	for len(roots) > 0 {
+		current := roots[0]
+		roots = roots[1:]
+		if current.State != "open" {
+			continue
+		}
+		for _, link := range links(current) {
+			if link.State != "open" || seen[link.URL] {
+				continue
+			}
+			seen[link.URL] = true
+			t, err := m.tickets.TicketView(ctx, link.URL)
+			if err != nil {
+				return nil, err
+			}
+			if t.State == "open" {
+				related = append(related, t)
+				roots = append(roots, t)
+			}
+		}
+	}
+	return related, nil
+}
+
+func (m *member) atTicketLimit(ctx context.Context, r *running, url string) (bool, error) {
 	count, err := m.tickets.InProgressTicketCount(ctx)
-	return count >= int(r.settings.TicketLimit), err
+	if err != nil || count < int(r.settings.TicketLimit) {
+		return false, err
+	}
+	ticket, err := m.tickets.TicketView(ctx, url)
+	if err != nil {
+		return false, err
+	}
+	waiting, err := m.relatedOpen(ctx, []*branvil.TicketView{ticket}, func(t *branvil.TicketView) []branvil.TicketRef { return t.Blocks })
+	return !slices.ContainsFunc(waiting, func(t *branvil.TicketView) bool { return t.Lane == "in_progress" }), err
 }
 
 // startTicket counts again as it moves a limited ticket: members select at
@@ -553,7 +590,7 @@ func (m *member) startTicket(ctx context.Context, r *running, task *selectedTask
 	r.starting.Lock()
 	defer r.starting.Unlock()
 	if task.limited {
-		full, err := m.atTicketLimit(ctx, r)
+		full, err := m.atTicketLimit(ctx, r, task.URL)
 		if err != nil {
 			return err
 		}
@@ -646,7 +683,7 @@ candidates:
 		}
 		limited := !task.Repair && source != "manual" && task.TriggerReason == "ready_lane"
 		if limited {
-			full, err := m.atTicketLimit(ctx, r)
+			full, err := m.atTicketLimit(ctx, r, task.URL)
 			if err != nil {
 				r.opts.Setting.Log.Warn("cannot measure in-progress ticket load", "person", m.person, "error", err)
 				continue
@@ -735,6 +772,6 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 				setting.Log.Warn("cannot record review limit hold", "error", err)
 			}
 		}
-		m.notify(ctx, r, task, nil, trace.ID(), string(reason), comment, body)
+		m.notify(ctx, r, task, nil, trace.ID(), string(reason), comment, body, nil)
 	})
 }

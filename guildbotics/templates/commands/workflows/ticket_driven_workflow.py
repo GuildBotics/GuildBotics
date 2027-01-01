@@ -71,6 +71,9 @@ async def main(context: Context) -> Any:
             else "ticket"
         ),
         trigger_reason=trigger_reason,
+        closed_dependencies=", ".join(
+            turn.get("task", {}).get("closed_dependencies", [])
+        ),
         work_kind=work.kind,
         work_identity=work.identity,
         # The awaiting run a resumed run continues, and what it said of the work.

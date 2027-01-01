@@ -62,6 +62,7 @@ func (v *TicketView) related() []TicketRef {
 
 // TicketRef is a ticket another ticket is related to.
 type TicketRef struct {
+	closedAt    *string
 	URL         string  `json:"url"`
 	Repository  string  `json:"repository"`
 	Key         string  `json:"key"`
@@ -139,7 +140,7 @@ func ticketRef(r *store.Reader, baseURL string, id ItemID) (TicketRef, error) {
 		return TicketRef{}, err
 	}
 	return TicketRef{URL: ticketURL(baseURL, repo, t.Number), Repository: repo.Path, Key: strconv.FormatUint(t.Number, 10),
-		Title: t.Title, State: t.State, StateReason: t.StateReason}, nil
+		Title: t.Title, State: t.State, StateReason: t.StateReason, closedAt: t.ClosedAt}, nil
 }
 
 func ticketRefs(r *store.Reader, baseURL string, ids []ItemID) ([]TicketRef, error) {

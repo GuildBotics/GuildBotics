@@ -285,8 +285,35 @@ func (m *member) holdFailure(ctx context.Context, r *running, store observabilit
 		r.opts.Setting.Log.Warn("cannot record the failed run's hold", "error", err)
 	}
 	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source != "manual" {
-		m.notify(ctx, r, task, execution, id, "failed", result.View.URL, result.View.Body)
+		m.notify(ctx, r, task, execution, id, "failed", result.View.URL, result.View.Body, nil)
 	}
+}
+
+func (m *member) stopDependencies(ctx context.Context, record *observability.RunRecord) ([]*branvil.TicketView, error) {
+	var roots []*branvil.TicketView
+	switch record.WorkKind {
+	case "ticket":
+		ticket, err := m.tickets.TicketView(ctx, record.Result.SubjectID)
+		if err != nil {
+			return nil, err
+		}
+		roots = []*branvil.TicketView{ticket}
+	case "pull_request":
+		tickets, err := execution.PullAuthorTickets(ctx, m.code, m.tickets, record.Result.SubjectID, m.person)
+		if err != nil {
+			return nil, err
+		}
+		roots = tickets
+	}
+	return m.relatedOpen(ctx, roots, func(t *branvil.TicketView) []branvil.TicketRef { return t.BlockedBy })
+}
+
+func (r *running) patrolsTicket(ticket *branvil.TicketView) bool {
+	return r.settings.Routine && !ticket.Interactive && ticket.InteractiveAncestor == nil &&
+		(ticket.Lane == "ready" || ticket.Lane == "in_progress") && ticket.Assignee != nil &&
+		slices.ContainsFunc(r.members, func(worker *member) bool {
+			return strings.EqualFold(worker.person, ticket.Assignee.Name) && worker.tickets != nil && slices.Contains(worker.routines, TicketCommand)
+		})
 }
 
 func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, record *observability.RunRecord) {
@@ -294,15 +321,24 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 	if completion != observability.Asking && completion != observability.Blocked {
 		return
 	}
-	onlyAgents := len(record.Result.WaitingFor) != 0
+	suppress := len(record.Result.WaitingFor) != 0
 	for _, person := range record.Result.WaitingFor {
-		active := false
-		for _, worker := range r.members {
-			active = active || worker.person == person
+		if !slices.ContainsFunc(r.members, func(worker *member) bool { return worker.person == person }) {
+			suppress = false
+			break
 		}
-		onlyAgents = onlyAgents && active
 	}
-	if onlyAgents {
+	var outside []*branvil.TicketView
+	if len(record.Result.WaitingFor) == 0 {
+		deps, err := m.stopDependencies(ctx, record)
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot read work stop dependencies", "error", err)
+		} else if len(deps) > 0 {
+			outside = slices.DeleteFunc(deps, r.patrolsTicket)
+			suppress = len(outside) == 0
+		}
+	}
+	if suppress {
 		trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), record.Source, record.RunID)
 		if err == nil {
 			url := task.URL
@@ -345,10 +381,10 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 			r.opts.Setting.Log.Warn("cannot read work stop comment", "person", m.person)
 		}
 	}
-	m.notify(ctx, r, task, execution, record.RunID, string(completion), comment, body)
+	m.notify(ctx, r, task, execution, record.RunID, string(completion), comment, body, outside)
 }
 
-func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, id, reason, comment, body string) {
+func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, id, reason, comment, body string, outside []*branvil.TicketView) {
 	if r.opts.Host == nil {
 		return
 	}
@@ -358,6 +394,12 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, exe
 	}
 	message := base.T(m.language, "capabilities.work_stops."+reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
 	mask, complete := r.opts.Runner.NotificationMask(r.opts.Setting, execution)
+	if len(outside) != 0 {
+		message += "\n" + base.T(m.language, "capabilities.work_stops.dependencies")
+		for _, dep := range outside {
+			message += "\n#" + dep.Key + " " + dep.Title + " " + dep.URL
+		}
+	}
 	if comment != "" {
 		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", comment)
 		if !complete {

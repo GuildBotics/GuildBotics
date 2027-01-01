@@ -27,6 +27,8 @@ type Task struct {
 	MentionAt      *time.Time    `json:"mention_at,omitzero"`
 	Resumes        *AwaitedRun   `json:"resumes"`
 	ReviewRounds   *uint32       `json:"review_rounds,omitzero"`
+
+	ClosedDependencies []string `json:"closed_dependencies,omitzero"`
 }
 
 type TaskMessage struct {
@@ -53,7 +55,8 @@ type RecordedState struct {
 // carry states about additional items besides the one that started the run.
 type RecordedRun struct {
 	Kind, Subject string
-	Pending       bool
+	Pending       base.WorkflowStatusReason
+	WaitingFor    []string
 	RunID         string
 	URL           string
 	StartedAt     *time.Time
@@ -260,8 +263,8 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		return nil
 	}
 	assigned := card.Assignee != nil && agentFold(card.Assignee.Name) == me
-	if assigned && (card.Lane != "ready" && card.Lane != "in_progress" ||
-		card.Lane == "ready" && slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" })) {
+	blocked := slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" })
+	if assigned && (card.Lane != "ready" && card.Lane != "in_progress" || card.Lane == "ready" && blocked) {
 		return nil
 	}
 	task := &Task{Repair: card.Repair, ID: card.URL, URL: card.URL, Title: card.Title, Provider: "branvil",
@@ -355,7 +358,7 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		return task
 	}
 	if history.instruction == card.URL {
-		if slices.ContainsFunc(card.BlockedBy, func(t TicketRef) bool { return t.State == "open" }) {
+		if blocked {
 			return nil
 		}
 		task.TriggerReason = "working_lane"
@@ -363,6 +366,12 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 			task.TriggerReason = "ready_lane"
 		}
 		return task
+	}
+	if card.Lane == "in_progress" && !blocked && len(card.BlockedBy) != 0 {
+		if closed := a.closedDependencies(card, history, since, now); len(closed) != 0 {
+			task.TriggerReason, task.ClosedDependencies = "dependencies_closed", closed
+			return task
+		}
 	}
 	linkedPull := latestLinkedPull(card.PullRequests)
 	switch {
@@ -385,6 +394,42 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		task.TriggerReason = "working_lane"
 	}
 	return task
+}
+
+// Only the latest report for this assignment can release a wait. An
+// author's pull may have run under its own identity or the ticket's.
+func (a *Agent) closedDependencies(card CardView, history RunHistory, since *time.Time, now time.Time) []string {
+	for _, run := range slices.Backward(history.runs) {
+		if earlier(run.StartedAt, since) || run.Kind != "ticket" && run.Kind != "pull_request" {
+			continue
+		}
+		if run.Subject != card.URL && !slices.ContainsFunc(card.PullRequests, func(p LinkedPull) bool { return p.URL == run.URL }) {
+			continue
+		}
+		if !run.Completed {
+			// A failed feedback run leaves its hold on the pull, not the ticket.
+			if hold := run.hold(run.URL); hold != nil && hold.HoldsSelection(now) {
+				return nil
+			}
+			continue
+		}
+		if run.StartedAt == nil || run.Pending != base.ReasonAsking && run.Pending != base.ReasonBlocked {
+			return nil
+		}
+		for _, person := range run.WaitingFor {
+			if _, agent := a.roster[agentFold(person)]; !agent {
+				return nil
+			}
+		}
+		var closed []string
+		for _, dep := range card.BlockedBy {
+			if dep.closedAt != nil && earlier(run.StartedAt, agentTime(*dep.closedAt)) {
+				closed = append(closed, dep.URL)
+			}
+		}
+		return closed
+	}
+	return nil
 }
 
 func earlier(at, since *time.Time) bool {
@@ -460,7 +505,7 @@ func (h RunHistory) HoldsWrite(kind, url string, now time.Time, allowWaiting boo
 			}
 		}
 		if r.Completed && r.Kind == kind && r.Subject == url {
-			return r.Pending
+			return r.Pending != ""
 		}
 	}
 	return false

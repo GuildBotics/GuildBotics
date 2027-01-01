@@ -8,45 +8,52 @@ import (
 	"guildbotics/go/internal/branvil"
 )
 
-func AuthorTicket(ctx context.Context, tickets branvil.PatrolSource, author string, urls []string) (string, error) {
-	var matched string
-	ambiguous := false
+func authorTickets(ctx context.Context, tickets branvil.PatrolSource, author string, urls []string) ([]*branvil.TicketView, error) {
+	var matched []*branvil.TicketView
+	seen := map[string]bool{}
 	for _, url := range urls {
 		t, err := tickets.TicketView(ctx, url)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if t == nil {
-			return "", base.ErrServiceInvalidResult
+			return nil, base.ErrServiceInvalidResult
 		}
-		if t.State == "open" && t.Assignee != nil && strings.EqualFold(t.Assignee.Name, author) {
-			if matched != "" && matched != t.URL {
-				ambiguous = true
-			}
-			matched = t.URL
+		if t.State == "open" && t.Assignee != nil && strings.EqualFold(t.Assignee.Name, author) && !seen[t.URL] {
+			seen[t.URL] = true
+			matched = append(matched, t)
 		}
-	}
-	if ambiguous {
-		return "", nil
 	}
 	return matched, nil
 }
 
-func PullWork(ctx context.Context, code, tickets branvil.PatrolSource, url, author string) (string, string, error) {
+func AuthorTicket(ctx context.Context, tickets branvil.PatrolSource, author string, urls []string) (string, error) {
+	matched, err := authorTickets(ctx, tickets, author, urls)
+	if err != nil || len(matched) != 1 {
+		return "", err
+	}
+	return matched[0].URL, nil
+}
+
+func PullAuthorTickets(ctx context.Context, code, tickets branvil.PatrolSource, url, author string) ([]*branvil.TicketView, error) {
 	links, err := code.LinkedTickets(ctx, url)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	var urls []string
 	for _, link := range links {
 		urls = append(urls, link.URL)
 	}
-	ticket, err := AuthorTicket(ctx, tickets, author, urls)
+	return authorTickets(ctx, tickets, author, urls)
+}
+
+func PullWork(ctx context.Context, code, tickets branvil.PatrolSource, url, author string) (string, string, error) {
+	matched, err := PullAuthorTickets(ctx, code, tickets, url, author)
 	if err != nil {
 		return "", "", err
 	}
-	if ticket != "" {
-		return "ticket", ticket, nil
+	if len(matched) == 1 {
+		return "ticket", matched[0].URL, nil
 	}
 	return "pull_request", url, nil
 }

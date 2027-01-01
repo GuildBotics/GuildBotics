@@ -992,3 +992,167 @@ func TestCapacityComment(t *testing.T) {
 		t.Fatalf("comments %v", comments)
 	}
 }
+
+func TestPatrolResumesAfterDependenciesClose(t *testing.T) {
+	for _, human := range []bool{false, true} {
+		t.Run(fmt.Sprintf("human=%t", human), func(t *testing.T) {
+			t.Parallel()
+			var reasons []string
+			var pull string
+			var closed []string
+			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				req, err := envtest.Request(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				var task branvil.Task
+				if err := json.Unmarshal(req.Invocation.Payload["task"], &task); err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				reasons = append(reasons, task.TriggerReason)
+				closed = task.ClosedDependencies
+				args := []string{"task", "complete", "--status", "blocked"}
+				if human {
+					args = []string{"task", "complete", "--status", "asking", "--waiting-for", "owner"}
+				}
+				if task.TriggerReason == "pull_request_feedback" {
+					if _, _, err := hostCall(ctx, e, "member", map[string]any{"arguments": []string{"context", "--person", member}}); err != nil {
+						return wire.CommandReplyJson{}, err
+					}
+					err = hostMember(ctx, e, "Waiting on prerequisites.", "pr", "comment", "--url", pull)
+				} else {
+					err = hostMember(ctx, e, "Waiting.", "ticket", "comment", "--url", req.Invocation.Work.Identity)
+				}
+				if err == nil {
+					err = hostMember(ctx, e, "Waiting.", args...)
+				}
+				if err != nil {
+					t.Error(err)
+				}
+				return wire.CommandReplyJson{}, err
+			})
+			addOwner(t, f)
+			w := pullPatrolFixture(t, f, nil)
+			author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
+			defer author.Close()
+			path := w.RepoPath() + "/tickets"
+			item := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Waiting", "lane": "in_progress", "assignee": member})
+			first, last := w.Ticket("First"), w.Ticket("Last")
+			w.Want(200, "PATCH", path+"/"+item.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{first.S("url"), last.S("url")}})
+			w.PushChange("topic", "change", "update")
+			pull = must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "topic", Title: "Work", Tickets: []branvil.LinkInput{{URL: item.S("url")}}})).View.URL
+			w.Want(201, "POST", w.PullPath(1)+"/comments", w.Owner, map[string]any{"body": "Check this."})
+			poll := func(want string) {
+				t.Helper()
+				before := len(reasons)
+				r := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+				started := r.JSON(t)["trace_id"] != ""
+				if r.Status != 200 || started != (want != "") || started && (len(reasons) != before+1 || reasons[before] != want) {
+					t.Fatalf("wanted %q, reasons %v, response %d %s", want, reasons, r.Status, r.Body)
+				}
+			}
+			poll("pull_request_feedback")
+			must(author.UpdateTicket(t.Context(), first.S("url"), branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{State: new("closed")}}))
+			poll("")
+			must(author.UpdateTicket(t.Context(), last.S("url"), branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{State: new("closed"), StateReason: base.Maybe[string]{Set: true, Value: new("not_planned")}}}))
+			if human {
+				poll("")
+				w.Want(201, "POST", path+"/"+item.S("key")+"/comments", w.Owner, map[string]any{"body": "Go ahead."})
+				poll("issue_comment")
+			} else {
+				poll("dependencies_closed")
+				if len(closed) != 2 || closed[0] != first.S("url") || closed[1] != last.S("url") {
+					t.Fatal(closed)
+				}
+			}
+			poll("")
+		})
+	}
+}
+
+func TestPatrolNotifiesOnlyForDependenciesOutsidePatrol(t *testing.T) {
+	for _, manual := range []bool{false, true} {
+		t.Run(fmt.Sprintf("manual=%t", manual), func(t *testing.T) {
+			t.Parallel()
+			var target string
+			started := make(chan string, 1)
+			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				facts, err := envtest.Facts(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				if facts.WorkKind == "pull_request" {
+					if _, _, err := hostCall(ctx, e, "member", map[string]any{"arguments": []string{"context", "--person", member}}); err != nil {
+						return wire.CommandReplyJson{}, err
+					}
+					err = hostMember(ctx, e, "Waiting on prerequisites.", "pr", "comment", "--url", facts.WorkIdentity)
+				} else {
+					err = hostMember(ctx, e, "Waiting on prerequisites.", "ticket", "comment", "--url", facts.WorkIdentity)
+				}
+				if err == nil {
+					status := "done"
+					if facts.WorkIdentity == target {
+						status = "blocked"
+						started <- facts.RunID
+					}
+					err = hostMember(ctx, e, "Waiting.", "task", "complete", "--status", status)
+				}
+				return wire.CommandReplyJson{}, err
+			})
+			w := pullPatrolFixture(t, f, nil)
+			s, path := w.Server, w.RepoPath()+"/tickets"
+			calls := workStopHook(t, s)
+			setRoutine(t, f, patrol, 3)
+			item := s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Waiting", "assignee": member, "lane": "in_progress"})
+			target = item.S("url")
+			var outside []branviltest.J
+			var deps []string
+			if manual {
+				for _, fields := range []map[string]any{
+					{"title": "Interactive", "interactive": true, "lane": "ready", "assignee": member},
+					{"title": "Unscheduled", "lane": "new", "assignee": member},
+					{"title": "Unassigned", "lane": "ready"},
+				} {
+					d := s.Want(201, "POST", path, branviltest.OwnerToken, fields)
+					outside = append(outside, d)
+					deps = append(deps, d.S("url"))
+				}
+			}
+			next := s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Automatic", "lane": "ready", "assignee": member, "blocked_by": deps})
+			s.Want(200, "PATCH", path+"/"+item.S("key"), branviltest.OwnerToken, map[string]any{"add_blocked_by": []string{next.S("url")}})
+			if manual {
+				other := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Other work", "lane": "in_progress", "assignee": member})
+				author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
+				defer author.Close()
+				w.PushChange("both", "change", "update")
+				target = must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "both", Title: "Both tickets", Tickets: []branvil.LinkInput{{URL: item.S("url")}, {URL: other.S("url")}}})).View.URL
+				w.Want(201, "POST", w.PullPath(1)+"/comments", w.Owner, map[string]any{"body": "Check this."})
+			}
+			f.RunService(t)
+			var id string
+			select {
+			case id = <-started:
+			case <-time.After(8 * time.Second):
+				t.Fatal("no run")
+			}
+			run := finished(t, f, id)
+			stopScheduler(t, f, false)
+			if run.Result == nil || run.Result.SubjectID != target || run.Result.Status != observability.Blocked {
+				t.Fatal(run)
+			}
+			if manual {
+				text := wantStopComment(t, calls, target, "Waiting on prerequisites.")
+				for _, d := range outside {
+					if !strings.Contains(text, "#"+d.S("key")+" "+d.S("title")) || !strings.Contains(text, d.S("url")) || strings.Contains(text, next.S("url")) {
+						t.Fatal(text)
+					}
+				}
+			} else {
+				event, err := observability.NewRecorder(nil).Diagnostics(f.Workspace()).Event(run.RunID, "work_stop.suppressed")
+				if err != nil || event == nil || len(calls) != 0 {
+					t.Fatalf("suppression %v %v, notifications %d", event, err, len(calls))
+				}
+			}
+		})
+	}
+}

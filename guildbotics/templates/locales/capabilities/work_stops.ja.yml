@@ -6,3 +6,4 @@ ja:
   review_limit: "%{name} が %{item} の自動再レビュー上限に達しました。PR を Draft にし、人が Ready for review に戻すのを待っています: %{url}"
   body: "%{body}"
   excerpt: "%{body}…（続きはコメントで確認できます）"
+  dependencies: "巡回だけでは進まない依存先"

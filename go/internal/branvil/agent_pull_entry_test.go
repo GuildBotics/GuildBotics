@@ -853,3 +853,27 @@ func TestOnlyAuthorAndOwnerCanEditPublicPullText(t *testing.T) {
 		t.Fatal("owner change missing")
 	}
 }
+
+func TestTicketDependencyDoesNotBypassLaterAuthorPullHold(t *testing.T) {
+	t.Parallel()
+	w, a, _ := agentFixture(t)
+	ctx := t.Context()
+	write := agentResult[branvil.Written[*branvil.TicketView]](t)
+	ticket := write(a.CreateTicket(ctx, agentRepo, branvil.NewTicket{Title: "Waiting", Assignee: new("rowan"), Lane: new("in_progress")})).View
+	dep := w.Ticket("Dependency").S("url")
+	write(a.UpdateTicket(ctx, ticket.URL, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{AddBlockedBy: []string{dep}}}))
+	w.PushChange("topic", "update", "change")
+	pull := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{Head: "topic", Title: "Change", Tickets: []branvil.LinkInput{{URL: ticket.URL}}})).View
+	at := agentResult[time.Time](t)(time.Parse(time.RFC3339Nano, ticket.Assignee.AssignedAt))
+	write(a.UpdateTicket(ctx, dep, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{State: new("closed")}}))
+	wait := branvil.RecordedRun{URL: ticket.URL, Kind: "ticket", Subject: ticket.URL, StartedAt: &at, Completed: true, Pending: base.ReasonBlocked}
+	refresh := agentResult[*branvil.Task](t)
+	if got := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.NewRunHistory([]branvil.RecordedRun{wait}))); got == nil || got.TriggerReason != "dependencies_closed" {
+		t.Fatal(got)
+	}
+	later := at.Add(time.Millisecond)
+	failed := branvil.RecordedRun{URL: pull.URL, Kind: "ticket", StartedAt: &later, States: []branvil.RecordedState{{URL: pull.URL, Status: statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonFailed, PersonID: "rowan"})}}}
+	if got := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.NewRunHistory([]branvil.RecordedRun{wait, failed}))); got != nil {
+		t.Fatalf("ticket bypassed pull failure: %+v", got)
+	}
+}
