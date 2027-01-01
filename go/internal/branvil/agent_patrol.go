@@ -29,6 +29,8 @@ type Task struct {
 	ReviewRounds   *uint32       `json:"review_rounds,omitzero"`
 
 	ClosedDependencies []string `json:"closed_dependencies,omitzero"`
+	// Author work on a linked pull must not run alongside a resumed ticket.
+	ContinuedPulls []LinkedPull `json:"-"`
 }
 
 type TaskMessage struct {
@@ -357,34 +359,35 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		task.TriggerReason = "working_lane"
 		return task
 	}
-	if history.instruction == card.URL {
-		if blocked {
-			return nil
-		}
-		task.TriggerReason = "working_lane"
-		if card.Lane == "ready" {
-			task.TriggerReason = "ready_lane"
-		}
-		return task
+	instructed := history.instruction == card.URL
+	// A hold left here is a rate limit whose reset has passed.
+	resumes := hold != nil && !latest.Completed && !history.finishedPullSince(card.PullRequests, latest.StartedAt)
+	if blocked && (instructed || resumes) {
+		return nil
 	}
-	if card.Lane == "in_progress" && !blocked && len(card.BlockedBy) != 0 {
-		if closed := a.closedDependencies(card, history, since, now); len(closed) != 0 {
-			task.TriggerReason, task.ClosedDependencies = "dependencies_closed", closed
-			return task
-		}
+	if !resumes && card.Lane == "in_progress" && !blocked && len(card.BlockedBy) != 0 {
+		task.ClosedDependencies = a.closedDependencies(card, history, since, now)
+		resumes = len(task.ClosedDependencies) != 0
+	}
+	if resumes {
+		task.ContinuedPulls = card.PullRequests
 	}
 	linkedPull := latestLinkedPull(card.PullRequests)
 	switch {
+	case len(task.ClosedDependencies) != 0:
+		task.TriggerReason = "dependencies_closed"
 	case card.Lane == "ready":
-		if latest != nil && !unanswered && !pending {
+		if latest != nil && !unanswered && !pending && !resumes && !instructed {
 			return nil
 		}
 		task.TriggerReason = "ready_lane"
+	case instructed:
+		task.TriggerReason = "working_lane"
 	case unanswered:
 		task.TriggerReason = "issue_comment"
 	case pending:
 		task.TriggerReason = "issue_mention"
-	case card.Repair && latest == nil:
+	case resumes, card.Repair && latest == nil:
 		task.TriggerReason = "working_lane"
 	case linkedPull == "closed" && a.workStatus(runs, card.URL) == base.ReasonWorkRemaining:
 		task.TriggerReason = "working_lane"
@@ -400,10 +403,8 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 // author's pull may have run under its own identity or the ticket's.
 func (a *Agent) closedDependencies(card CardView, history RunHistory, since *time.Time, now time.Time) []string {
 	for _, run := range slices.Backward(history.runs) {
-		if earlier(run.StartedAt, since) || run.Kind != "ticket" && run.Kind != "pull_request" {
-			continue
-		}
-		if run.Subject != card.URL && !slices.ContainsFunc(card.PullRequests, func(p LinkedPull) bool { return p.URL == run.URL }) {
+		ticket := run.Kind == "ticket" && run.Subject == card.URL
+		if earlier(run.StartedAt, since) || !ticket && !run.onAuthorPull(card.PullRequests) {
 			continue
 		}
 		if !run.Completed {
@@ -430,6 +431,19 @@ func (a *Agent) closedDependencies(card CardView, history RunHistory, since *tim
 		return closed
 	}
 	return nil
+}
+
+// A check wait can resume under the original command's work kind.
+func (r RecordedRun) onAuthorPull(pulls []LinkedPull) bool {
+	return r.Kind != "pull_request_review" && slices.ContainsFunc(pulls, func(p LinkedPull) bool { return p.URL == r.URL })
+}
+
+// finishedPullSince reports whether author work on one of pulls was reported
+// after since. Work on a pull with several tickets does not name them.
+func (h RunHistory) finishedPullSince(pulls []LinkedPull, since *time.Time) bool {
+	return slices.ContainsFunc(h.runs, func(r RecordedRun) bool {
+		return r.Completed && !earlier(r.StartedAt, since) && r.onAuthorPull(pulls)
+	})
 }
 
 func earlier(at, since *time.Time) bool {

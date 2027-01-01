@@ -536,7 +536,17 @@ async def test_the_turn_runs_with_the_settings_the_installed_codex_takes(
         assert received(log, "thread/start") == []
 
 
-REACHED = {"rateLimits": {"primary": {"usedPercent": 100, "resetsAt": 2_000_000_000}}}
+def limits(five_hour: int, weekly: int, **fields) -> dict:
+    """An account whose 5-hour window resets before its weekly one."""
+    return {
+        "result": {
+            "rateLimits": {
+                "primary": {"usedPercent": five_hour, "resetsAt": 2_000_000_000},
+                "secondary": {"usedPercent": weekly, "resetsAt": 2_000_500_000},
+                **fields,
+            }
+        }
+    }
 
 
 @pytest.mark.asyncio
@@ -568,12 +578,20 @@ REACHED = {"rateLimits": {"primary": {"usedPercent": 100, "resetsAt": 2_000_000_
             id="no login",
         ),
         pytest.param(
-            {"account/rateLimits/read": {"result": REACHED}},
+            {"account/rateLimits/read": limits(40, 100)},
             [],
             "rate_limited",
             False,
-            {"retry_after_at": "2033-05-18T03:33:20+00:00"},
-            id="a rate limit already reached",
+            {"retry_after_at": "2033-05-23T22:26:40+00:00"},
+            id="only the weekly limit reached",
+        ),
+        pytest.param(
+            {"account/rateLimits/read": limits(100, 100)},
+            [],
+            "rate_limited",
+            False,
+            {"retry_after_at": "2033-05-23T22:26:40+00:00"},
+            id="both limits reached",
         ),
         pytest.param(
             {"thread/start": {"result": {"thread": {}}}},
@@ -625,14 +643,18 @@ REACHED = {"rateLimits": {"primary": {"usedPercent": 100, "resetsAt": 2_000_000_
             {
                 "account/rateLimits/read": [
                     {"result": {}},
-                    {"result": {"rateLimits": {"rateLimitReachedType": "primary"}}},
+                    limits(
+                        40,
+                        60,
+                        rateLimitReachedType="workspace_member_credits_depleted",
+                    ),
                 ]
             },
             [note("error", error={"codexErrorInfo": "usageLimitExceeded"})],
             "rate_limited",
             False,
-            {},
-            id="a rate limit reached during the turn",
+            {"retry_after_at": None},
+            id="credits depleted during the turn",
         ),
         pytest.param(
             {},
@@ -707,7 +729,8 @@ async def test_a_turn_codex_cannot_finish_fails_the_command(
     result = reply.failure.cli_agent_result
     assert result is not None
     assert result["error_category"] == category
-    assert details.items() <= result["error_details"].items()
+    reported = result["error_details"]
+    assert {name: reported.get(name) for name in details} == details
     record = host.conversation()
     assert record.healthy is not rotated
     assert record.rotation_reason == (category if rotated else "")

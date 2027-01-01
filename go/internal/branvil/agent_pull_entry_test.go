@@ -868,10 +868,17 @@ func TestTicketDependencyDoesNotBypassLaterAuthorPullHold(t *testing.T) {
 	write(a.UpdateTicket(ctx, dep, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{State: new("closed")}}))
 	wait := branvil.RecordedRun{URL: ticket.URL, Kind: "ticket", Subject: ticket.URL, StartedAt: &at, Completed: true, Pending: base.ReasonBlocked}
 	refresh := agentResult[*branvil.Task](t)
-	if got := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.NewRunHistory([]branvil.RecordedRun{wait}))); got == nil || got.TriggerReason != "dependencies_closed" {
-		t.Fatal(got)
+	history := branvil.NewRunHistory([]branvil.RecordedRun{wait})
+	for _, h := range []branvil.RunHistory{history, history.WithInstruction(ticket.URL)} {
+		if got := refresh(a.RefreshTicket(ctx, ticket.URL, h)); got == nil || got.TriggerReason != "dependencies_closed" || len(got.ContinuedPulls) != 1 || got.ContinuedPulls[0].URL != pull.URL {
+			t.Errorf("expected dependency resume with its pull: %+v", got)
+		}
 	}
 	later := at.Add(time.Millisecond)
+	report := branvil.RecordedRun{URL: pull.URL, Kind: "tools/update-dependencies", StartedAt: &later, Completed: true}
+	if got := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.NewRunHistory([]branvil.RecordedRun{wait, report}))); got != nil {
+		t.Errorf("ticket ignored resumed command's report: %+v", got)
+	}
 	failed := branvil.RecordedRun{URL: pull.URL, Kind: "ticket", StartedAt: &later, States: []branvil.RecordedState{{URL: pull.URL, Status: statusReason(t, base.WorkflowStatusFields{Reason: base.ReasonFailed, PersonID: "rowan"})}}}
 	if got := refresh(a.RefreshTicket(ctx, ticket.URL, branvil.NewRunHistory([]branvil.RecordedRun{wait, failed}))); got != nil {
 		t.Fatalf("ticket bypassed pull failure: %+v", got)
