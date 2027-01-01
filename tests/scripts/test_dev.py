@@ -94,6 +94,13 @@ if args[:2] == ["server", "start"]:
         if stopped and time.monotonic() - stopped > 0.5:
             break
         time.sleep(0.01)
+    if "DEV_TEST_CHECK_CHILDREN" in env:
+        try:
+            pid, _ = os.waitpid(-1, os.WNOHANG)
+        except ChildProcessError:
+            pass
+        else:
+            assert pid == 0, f"unreaped child {pid}"
     sys.exit(int(env.get("DEV_TEST_SERVER_EXIT", "0")))
 elif args == ["open"]:
     time.sleep(float(env.get("DEV_TEST_OPEN_SLEEP", "0")))
@@ -310,17 +317,15 @@ def test_the_launcher_runs_the_hub_build_of_the_server_from_the_checkout(
 def test_the_launcher_becomes_the_server_and_leaves_no_child_to_reap(
     launcher: Launcher,
 ) -> None:
-    run = launcher.start("--no-open")
+    if sys.platform == "linux":
+        # In a nested PID namespace ps can fail even to find itself.
+        executable(launcher.root / "tools/ps", "exit 1")
+    run = launcher.start("--no-open", DEV_TEST_CHECK_CHILDREN="1")
     proc = run[0]
     time.sleep(0.5)
 
     # Signals reach the server itself, with nothing in between.
     assert launcher.server()["pid"] == proc.pid
-    children = subprocess.run(
-        ["ps", "-A", "-o", "ppid=,stat="], capture_output=True, text=True, check=True
-    ).stdout.splitlines()
-    states = [line.split()[1] for line in children if line.split()[0] == str(proc.pid)]
-    assert not any(state.startswith("Z") for state in states), states
     launcher.finish(run)
 
 
