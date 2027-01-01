@@ -137,6 +137,11 @@ func (a *API) initProject(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, &commands.Refusal{Status: 400, Code: "invalid_workspace_location", Reason: environment.Spoken(err, language(r))})
 		return
 	}
+	root, err = workspace.Spelled(a.data, root)
+	if registry, ok := errors.AsType[*workspace.RegistryError](err); ok {
+		refuse(w, r, &commands.Refusal{Status: 400, Code: "invalid_workspace_location", Reason: a.registryProblem(registry.Err, language(r))})
+		return
+	}
 	if r.Header.Get(workspaceHeader) != "" {
 		assigned, ok := a.resolveWorkspace(w, r, true)
 		if !ok {
@@ -150,10 +155,6 @@ func (a *API) initProject(w http.ResponseWriter, r *http.Request) {
 	service, err := a.setupAt(root)
 	if err == nil {
 		err = workspace.Register(a.data, root)
-		if registry, ok := errors.AsType[*workspace.RegistryError](err); ok {
-			refuse(w, r, &commands.Refusal{Status: 400, Code: "invalid_workspace_location", Reason: a.registryProblem(registry.Err, language(r))})
-			return
-		}
 	}
 	if err == nil {
 		if app := a.memberApp(); app != nil {

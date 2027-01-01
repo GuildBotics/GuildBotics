@@ -74,10 +74,13 @@ func (e cliEntry) secrets(_ context.Context, action string, args secretsArgument
 
 func (e cliEntry) workspaceFor(data, explicit, missing string, register bool) (string, error) {
 	root, err := client.WorkspaceSelection(data, explicit, e.language, missing, os.LookupEnv)
-	if err == nil && register {
-		err = client.RegistryError(workspace.Register(data, root), e.language)
+	if err != nil || !register {
+		return root, err
 	}
-	return root, err
+	if root, err = workspace.Spelled(data, root); err == nil {
+		err = workspace.Register(data, root)
+	}
+	return root, client.RegistryError(err, e.language)
 }
 
 func (e cliEntry) secretPrompt(label string) (string, error) {

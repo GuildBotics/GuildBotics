@@ -163,6 +163,20 @@ func SamePath(a, b string) bool {
 	return err == nil && rel == "."
 }
 
+// DiskName is the plain path of an existing directory, reached through no link,
+// with each name as the disk spells it. One it cannot look up stays as given.
+func DiskName(path string) string {
+	resolve := Canonicalize
+	if runtime.GOOS == "windows" {
+		// Canonicalize answers the long spelling there, without mapped drives.
+		resolve = filepath.EvalSymlinks
+	}
+	if named, err := resolve(path); err == nil {
+		return named
+	}
+	return path
+}
+
 // MovedPath is where moves puts the directory a record names path, or empty.
 // Records can hold one directory in several cases; the exact name goes first.
 func MovedPath(moves map[string]string, path string) string {

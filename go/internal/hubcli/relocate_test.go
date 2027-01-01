@@ -49,11 +49,11 @@ func TestRelocateCopiedHub(t *testing.T) {
 	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
 	t.Setenv("LANGUAGE", "en")
 	must(workspace.WriteActive(data, before))
-	// Windows can hold one directory in two cases.
-	must(workspace.Register(data, respelled(before)))
-	must(workspace.Register(data, respelled(next)))
 	second, secondNext := filepath.Join(old, "second"), realTempDir(t)
-	must(workspace.Register(data, second))
+	// Earlier versions could register one directory in two cases on Windows.
+	registry, err := base.CompactJSON([]any{before, respelled(before), respelled(next), second})
+	must(err)
+	writeFixture(t, filepath.Join(data, "workspaces.json"), registry, 0600)
 	keys := &relocationKeys{}
 	invoke := func(out *bytes.Buffer, args []string) int {
 		return runCLI(args, out, out, func(string, string) config.Keychain { return keys })

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -643,6 +644,18 @@ func TestWorkspaceStorage(t *testing.T) {
 	fileBytes(t, filepath.Join(target, ".guildbotics", "config", "team", "project.yml"))
 	if roots := must(workspace.Registered(f.Data())); slices.Contains(roots, target) || slices.Contains(roots, gone) || slices.Contains(roots, cli) || !slices.Contains(roots, identity) || !slices.Contains(roots, f.Workspace()) {
 		t.Fatal("unexpected registry after removal")
+	}
+	if runtime.GOOS == "windows" {
+		// An earlier version could register the selected directory twice.
+		second := strings.ToLower(f.Workspace()[:1]) + f.Workspace()[1:]
+		registry := must(json.Marshal([]string{second, f.Workspace()}))
+		if err := os.WriteFile(filepath.Join(f.Data(), "workspaces.json"), registry, 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.request(t, "DELETE", "/device/workspaces", map[string]any{"workspace_dir": second}, 200, header...)
+		if roots := must(workspace.Registered(f.Data())); !slices.Equal(roots, []string{f.Workspace()}) {
+			t.Fatal("kept the second registration", roots)
+		}
 	}
 	if f.result(t, "GET", "/health", nil, 200)["workspace"] != f.Workspace() {
 		t.Fatal("execution changed")
