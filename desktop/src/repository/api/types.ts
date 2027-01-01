@@ -201,6 +201,7 @@ export interface PullSummary {
 }
 
 export interface Card extends Ticket {
+  awaiting_start: boolean;
   pull_requests: PullSummary[];
 }
 

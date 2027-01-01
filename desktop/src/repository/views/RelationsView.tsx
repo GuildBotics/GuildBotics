@@ -22,7 +22,7 @@ import { buildGraph, directRelations, isFresh, type Level } from "./relations/gr
 import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
 import { AttentionCorner } from "../../ui/AttentionDot";
-import { storedRefs, useUnseenTickets } from "./relations/unseen";
+import { storedRefs, useTicketAttention } from "./relations/attention";
 
 /** A relation written: what it changes, and where a refusal of it is said. */
 interface Write {
@@ -211,10 +211,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
   // Decide once, from the unfiltered open tickets, after the first successful read.
   const [side, setPanel] = useState<Panel | "fresh" | null>();
   if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
-  const { seen, unseen, keepSeen } = useUnseenTickets(workspace);
+  const { seen, unseen, awaiting, keepSeen } = useTicketAttention(workspace);
   // Of the cards shown, so that a row marked as seen is never forgotten at once.
   const fresh = useMemo(() => new Set(cards.filter(isFresh).map(ticketRef)), [cards]);
-  const attention = unseen ? t("relations.unseenCount", { count: unseen }) : undefined;
   const [marked, setMarked] = useState(new Set<string>());
   const canPrune =
     openCards.isSuccess &&
@@ -445,9 +444,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
           </Text>
         }
         action={
-          <AttentionCorner title={attention}>
+          <AttentionCorner title={unseen}>
             <Button
-              title={attention}
+              title={unseen}
               variant="default"
               leftSection={<FilePlus size={16} />}
               aria-expanded={side === "fresh"}
@@ -461,6 +460,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
       />
       <Surface p="lg" className="relations-board">
         <CardFilters
+          awaiting={awaiting}
           cards={cards}
           people={people}
           repositories={wsRepos.map((r) => r.path)}

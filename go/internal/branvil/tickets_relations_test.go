@@ -593,6 +593,48 @@ func TestATicketIsAPartOfTheInteractiveWorkOfItsNearestInteractiveAncestor(t *te
 	want(bottom, nil)
 }
 
+func TestCardsAwaitingAnInteractiveStart(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	create := func(title string, fields map[string]any) branviltest.J {
+		t.Helper()
+		fields["title"] = title
+		return w.Want(201, "POST", ticketsPath(w), w.Mira, fields)
+	}
+	work := create("Work", map[string]any{"lane": "in_progress", "interactive": true})
+	// A parent passes on interactive mode, but not the wait.
+	child := create("Child", map[string]any{"parent": work.S("url"), "lane": "new"})
+	bridge := create("Bridge", map[string]any{"interactive": true, "blocked_by": []string{child.S("url")}})
+	direct := create("Direct", map[string]any{"interactive": true, "lane": "ready", "assignee": "mira"})
+	automatic := w.Ticket("Automatic")
+	want := func(keys ...string) {
+		t.Helper()
+		var got []string
+		for _, c := range w.OK("/workspaces/acme/board/cards?state=all&comments=none", w.Mira).Items("items") {
+			if c.B("awaiting_start") {
+				got = append(got, c.S("key"))
+			}
+		}
+		if !slices.Equal(got, keys) {
+			t.Errorf("awaiting start: got %v, want %v", got, keys)
+		}
+	}
+	want()
+	w.Want(200, "PATCH", pathOf(w, work), w.Mira, map[string]any{
+		"add_blocked_by": []string{bridge.S("url"), direct.S("url"), automatic.S("url")},
+	})
+	want(child.S("key"), direct.S("key"))
+	w.Want(200, "PUT", pathOf(w, direct)+"/board", w.Mira, map[string]any{"lane": "in_progress"})
+	want(child.S("key"))
+	w.Want(200, "PATCH", pathOf(w, bridge), w.Mira, map[string]any{"state": "closed"})
+	want()
+	w.Want(200, "PATCH", pathOf(w, bridge), w.Mira, map[string]any{"state": "open"})
+	w.Want(200, "PATCH", pathOf(w, child), w.Mira, map[string]any{"state": "closed"})
+	want(bridge.S("key"))
+	w.Want(200, "PUT", pathOf(w, work)+"/board", w.Mira, map[string]any{"lane": "ready"})
+	want()
+}
+
 func TestAChangeOfATicketReachesTheViewsOfAllItsDescendants(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
