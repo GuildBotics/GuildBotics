@@ -280,6 +280,17 @@ def test_hub_setup_and_copy(tmp_path, os_name):
         .replace("/var/empty", str(tmp_path) + "/var/empty")
         .replace("/usr/bin/curl", str(tools / "curl"))
     )
+    # This process stands in for sshd's monitor. When /proc uses the work's
+    # PID and ps uses the sandbox's, read this monitor's start tick directly.
+    if sys.platform == "linux" and os.readlink("/proc/self") != str(os.getpid()):
+        env["MONITOR"] = str(os.getpid())
+        env["MONITOR_STAT"] = f"/proc/{os.readlink('/proc/self')}/stat"
+        ps = tools / "ps"
+        ps.write_text(r"""#!/bin/sh
+[ "$*" = "-p $MONITOR -o lstart=" ] || exit 1
+awk '{ sub(/^.*\) /, ""); print $20 }' "$MONITOR_STAT"
+""")
+        ps.chmod(0o755)
     for command in (
         "uname",
         "id",

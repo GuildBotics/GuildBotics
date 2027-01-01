@@ -93,10 +93,15 @@ log="$data_dir/server.log"
 # launcher becomes the server. A Ctrl-C ends it too where the shell lets it;
 # where it does not, a server that stopped opens no screen.
 open_application() {
-  local deadline=$((SECONDS + 60))
+  local deadline=$((SECONDS + 60)) stat
   until grep -q '^GUILDBOTICS_APP_API_PORT=' "$notice" && grep -q 'Code host ready on the shared listener' "$log"; do
     # Ended, even before whoever started the launcher reaps it.
-    case "$(ps -o stat= -p "$server" 2>/dev/null)" in ""|Z*) return 0 ;; esac
+    if [[ $OSTYPE == linux* ]]; then
+      IFS= read -r stat 2>/dev/null </proc/self/fd/3/stat || return 0
+      [[ ${stat##*) } != Z* ]] || return 0
+    else
+      case "$(ps -o stat= -p "$$" 2>/dev/null)" in ""|Z*) return 0 ;; esac
+    fi
     if (( SECONDS >= deadline )); then
       echo "The server did not say within 60 seconds that GuildBotics and its code host listen." >&2
       return 0
@@ -108,9 +113,12 @@ open_application() {
   # A link that no browser takes is printed instead; the session is shared.
   "$binary" open || return 0
 }
-server=$$
+# Pin the launcher across exec. A nested PID namespace can number processes
+# differently from the work's /proc, and a reused PID must not extend the wait.
+if [[ $OSTYPE == linux* ]]; then exec 3</proc/self; fi
 # Not the server's child, which nothing would reap.
 (open_application &)
+if [[ $OSTYPE == linux* ]]; then exec 3<&-; fi
 # The server is this process from here on: a Ctrl-C reaches it once -- the
 # first waits for the commands it runs, a second cancels them -- TERM cancels
 # them, and the launcher ends as it does. The log's copy outlives the signals
