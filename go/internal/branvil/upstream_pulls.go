@@ -668,16 +668,22 @@ func (a *App) acceptUpstreamMerge(ctx context.Context, repo *Repo, p *Pull, x *p
 		return err
 	}
 	encoded := jsontext.Value(stablePublication(x))
+	var ready []startable
 	merged, err := write(a.Store, func(w *store.Writer) (*Pull, error) {
 		current, err := loadPull(&w.Reader, repo, p.Number)
 		if err != nil || current.Merged {
 			return current, err
 		}
-		return markMergedPull(w, repo, current, &encoded, head, base, host.MergeSHA, checks)
+		merged, closed, err := markMergedPull(w, repo, current, &encoded, head, base, host.MergeSHA, checks)
+		if err == nil {
+			ready, err = startableAfter(&w.Reader, a.BaseURL, closed...)
+		}
+		return merged, err
 	})
 	if err != nil {
 		return err
 	}
+	a.notifyStartable(ready)
 	a.merges.record(merged)
 	a.Events.Publish("pull", repo.Path, strconv.FormatUint(p.Number, 10))
 	for _, l := range merged.Tickets {

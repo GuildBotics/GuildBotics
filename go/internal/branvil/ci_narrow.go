@@ -319,7 +319,7 @@ func (a *App) advanceNarrowing(ctx context.Context, repo *Repo, n *narrowing) er
 				return a.attachNarrowingHint(w, repo, t, n)
 			})
 			if err == nil && number != 0 {
-				a.publishRepairChanges(repo, number)
+				a.publishRepairChanges(repo, ItemID{repo.ID, number})
 			}
 			return err
 		}
