@@ -98,6 +98,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		return s
 	}
 	// serve runs m's Hub until work, given its owner's API, returns.
+	var codeHost *branvil.App // of the Hub serve runs
 	serve := func(m machine, work func(api func(method, path string, body any) (int, map[string]any))) {
 		t.Helper()
 		settle(m)
@@ -109,8 +110,8 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		go func() {
 			defer hub.Stop(true)
 			defer func() { failure <- recover() }()
-			app := <-ready
-			if name, err := app.AgentWorkspace(m.project); err != nil || name != "Example" {
+			codeHost = <-ready
+			if name, err := codeHost.AgentWorkspace(m.project); err != nil || name != "Example" {
 				panic(fmt.Sprintf("workspace %q: %v", name, err))
 			}
 			origin, token, err := client.LocalOwner(t.Context(), m.data, port, "en")
@@ -201,6 +202,7 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 	archive := join(tmp, "taken")
 	multi := join(tmp, "multi")
 	second := join(src.home, "second")
+	twin, twins := join(src.home, "Project"), join(tmp, "twins")
 	writeFixture(t, join(second, ".guildbotics", "config", "marker"), "second", 0400)
 	// Keep the repository accessible to chdir while the restored tag file
 	// exceeds MAX_PATH. An empty repository never imports a bundle.
@@ -265,6 +267,22 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 		}
 		t.Setenv(linkEnv, "1")
 		served(src, "server", "hub-data", "backup", "--to", update)
+		// An earlier version could register one directory in two cases on
+		// Windows, each assigned to a workspace. Linux has two directories.
+		if err := os.MkdirAll(join(twin, ".guildbotics"), 0o700); err != nil {
+			panic(err)
+		}
+		if err := codeHost.RegisterExecutionRoot(twin, "Twin"); err != nil {
+			panic(err)
+		}
+		registry, err := json.Marshal([]string{src.project, twin})
+		if err != nil {
+			panic(err)
+		}
+		if err := os.WriteFile(join(src.data, "workspaces.json"), registry, 0o600); err != nil {
+			panic(err)
+		}
+		served(src, "server", "hub-data", "backup", "--to", twins)
 	})
 	t.Setenv(linkEnv, "")
 	stat := func(path string) os.FileInfo {
@@ -410,6 +428,23 @@ func TestRestoreReceivedBackupStartsAHubElsewhere(t *testing.T) {
 			t.Fatal("upstream secret did not follow the code host", err)
 		}
 	}
+
+	// Both cases of a directory are restored, each to a place of its own.
+	split := place("split")
+	split.keys = src.keys
+	apart := func(to string) []string {
+		return []string{"server", "hub-data", "restore", "--from", twins, "--from-code-host", src.host,
+			"--workspace", src.project + "=" + split.project, "--workspace", twin + "=" + to}
+	}
+	if out := run(split, 1, apart(split.project)...); !strings.Contains(out, "--workspace OLD=NEW") || !strings.Contains(out, twin) {
+		t.Fatal(out)
+	}
+	run(split, 0, apart(join(split.home, "twin"))...)
+	serve(split, func(func(string, string, any) (int, map[string]any)) {
+		if name, err := codeHost.AgentWorkspace(join(split.home, "twin")); err != nil || name != "Twin" {
+			panic(fmt.Sprintf("second case assigned to %q: %v", name, err))
+		}
+	})
 
 	// Another machine: its device key cannot open them. Without a key
 	// (Linux before hub-credentials) nothing is restored.

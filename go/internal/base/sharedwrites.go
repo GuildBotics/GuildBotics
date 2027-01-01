@@ -164,7 +164,8 @@ func (l *IdentityLock) Workspace(root string, timeout time.Duration) (*Workspace
 		return nil, err
 	}
 	workspace := &WorkspaceLock{roots: append([]string{resolved, root}, l.roots...)}
-	if DiskName(resolved) != DiskName(l.root) {
+	// The disk's name of a network share keeps the case it was given.
+	if !SamePath(DiskName(resolved), DiskName(l.root)) {
 		if workspace.lock, err = holdSharedWrite(root, timeout); err != nil {
 			return nil, err
 		}

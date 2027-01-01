@@ -110,6 +110,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 		roots, err = archivedRoots(e.language, archive)
 	} else {
 		roots, err = liveRoots(data)
+		roots = distinctRoots(roots)
 	}
 	if err != nil {
 		return err
@@ -383,8 +384,8 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 		if target, err = base.HostDirectory(target, true); err != nil {
 			return err
 		}
-		if slices.ContainsFunc(targets[:i], func(other string) bool { return base.SamePath(other, target) }) {
-			return invalid
+		if same := slices.IndexFunc(targets[:i], func(other string) bool { return base.SamePath(other, target) }); same >= 0 {
+			return errors.New(e.sentence("restore_same", "path", location, "other", roots.Locations[same]))
 		}
 		if i > 0 {
 			if target, err = workspace.Spelled(data, target); err != nil {
@@ -642,15 +643,23 @@ func liveRoots(data string) (dataRoots, error) {
 	if err != nil {
 		return dataRoots{}, err
 	}
+	registered = slices.DeleteFunc(registered, func(root string) bool { return root == identity })
 	slices.Sort(registered)
-	roots := []string{identity}
-	for _, root := range registered {
-		// Windows can hold one directory in two cases.
+	roots := append([]string{identity}, slices.Compact(registered)...)
+	return dataRoots{Files: roots, Locations: roots}, nil
+}
+
+// distinctRoots are the live roots to lock and change in place, each directory
+// once. A copy keeps every registered spelling instead: Windows can hold one
+// directory in two cases, and the code host assigns workspaces by spelling.
+func distinctRoots(live dataRoots) dataRoots {
+	var roots []string
+	for _, root := range live.Files {
 		if !slices.ContainsFunc(roots, func(other string) bool { return base.SamePath(other, root) }) {
 			roots = append(roots, root)
 		}
 	}
-	return dataRoots{Files: roots, Locations: roots}, nil
+	return dataRoots{Files: roots, Locations: roots}
 }
 
 func archivedRoots(language, archive string) (dataRoots, error) {

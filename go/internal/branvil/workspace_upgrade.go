@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 )
 
@@ -29,14 +30,11 @@ func BindExecutionRoots(dataDir string, roots map[string]string) error {
 		if err != nil {
 			return err
 		}
-		registered := make(map[string]bool, len(workspaces))
-		for _, workspace := range workspaces {
-			if workspace.ExecutionRoot != nil {
-				registered[*workspace.ExecutionRoot] = true
-			}
-		}
 		for _, name := range slices.Sorted(maps.Keys(roots)) {
-			if !registered[roots[name]] {
+			// Windows can hold one directory in two cases.
+			if !slices.ContainsFunc(workspaces, func(w Workspace) bool {
+				return w.ExecutionRoot != nil && base.SamePath(*w.ExecutionRoot, roots[name])
+			}) {
 				if err := registerExecutionRoot(w, roots[name], name, true); err != nil {
 					return err
 				}

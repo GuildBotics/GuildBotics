@@ -36,6 +36,7 @@ en:
       -h, --help                             Print help
   restore_target: "%{path} already has records. Restore into new locations: an empty identity root and code host directory, no server registrations for this port, and workspaces without .guildbotics (move them with --workspace OLD=NEW)."
   restore_overlap: "Restore destinations must not lie inside one another: %{path} is inside %{other}. Choose separate locations; nothing was written."
+  restore_same: "%{path} and %{other} would be restored to the same directory. Give one of them another location with --workspace OLD=NEW; nothing was written."
   restore_device_key: "Prepare this machine's device key first: on Linux run guildbotics server hub-credentials as the Hub's user; on macOS or Windows sign in to the desktop as the Hub owner."
   restore_code_host: "The backup's upstream secrets are named after another code host directory. Pass the backed-up Hub's GUILDBOTICS_CODE_HOST_DATA_DIR with --from-code-host."
   restore_account: "Set the %{provider} account of %{member} again under Accounts on code hosts."

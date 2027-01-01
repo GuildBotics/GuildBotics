@@ -5,14 +5,20 @@ import (
 	"encoding/json/v2"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/protocol"
 	"guildbotics/go/internal/server"
 	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/workspace"
@@ -115,18 +121,103 @@ func TestWorkspaceCLIRegistersADirectoryOnceInAnyCase(t *testing.T) {
 		}
 		want = []string{other, named}
 	}
-	// The shared settings are in the workspace, named in the other case.
-	env := cliTestEnv(t).With("LANGUAGE", "en", base.HomeEnv, filepath.Join(root, "machine"), base.IdentityRootEnv, other)
-	for _, path := range []string{other, named} {
-		if out, err := basetest.Command(t, "guildbotics", env, "workspace", "use", path).CombinedOutput(); err != nil {
-			t.Fatalf("use %s: %v %s", path, err, out)
+	check := func(machine, identity, other, named string, want []string) {
+		t.Helper()
+		// The shared settings are in the workspace, named in the other case.
+		env := cliTestEnv(t).With("LANGUAGE", "en", base.HomeEnv, filepath.Join(root, machine), base.IdentityRootEnv, identity)
+		for _, path := range []string{other, named} {
+			if out, err := basetest.Command(t, "guildbotics", env, "workspace", "use", path).CombinedOutput(); err != nil {
+				t.Fatalf("use %s: %v %s", path, err, out)
+			}
+		}
+		data := filepath.Join(root, machine, "data")
+		if got, err := workspace.Registered(data); err != nil || !slices.Equal(got, want) {
+			t.Errorf("registered %v: %v", got, err)
+		}
+		if got, err := workspace.ReadActive(data); err != nil || got != want[len(want)-1] {
+			t.Errorf("selected %q: %v", got, err)
 		}
 	}
-	data := filepath.Join(root, "machine", "data")
-	if got, err := workspace.Registered(data); err != nil || !slices.Equal(got, want) {
-		t.Errorf("registered %v: %v", got, err)
+	check("machine", other, other, named, want)
+	if runtime.GOOS == "windows" {
+		// As in a network share's name, the disk does not tell this drive's case.
+		// Only the first use of a directory locks it, to write its identity.
+		named, other := filepath.Join(root, "Long"), filepath.Join(root, "long")
+		if err := os.Mkdir(named, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		check("long", `\\?\`+named, `\\?\`+respelled(other), `\\?\`+named, []string{`\\?\` + respelled(named)})
 	}
-	if got, err := workspace.ReadActive(data); err != nil || got != named {
+}
+
+// Registrations an earlier version made of one directory in two cases, each
+// assigned to a workspace of Branvil, upgrade and move to another Hub. Linux
+// tells the cases apart, so they are two directories there.
+func TestBothCasesOfADirectoryMoveToAnotherHub(t *testing.T) {
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	join := filepath.Join
+	tmp := realTempDir(t)
+	from, to, archive := join(tmp, "from"), join(tmp, "to"), join(tmp, "archive")
+	roots := []string{join(from, "Project"), join(from, "project")}
+	t.Setenv(protocol.PortEnv, strconv.Itoa(freePort(t)))
+	t.Setenv("LANGUAGE", "en")
+	keys := map[string]*relocationKeys{from: {}, to: {}}
+	run := func(home string, args ...string) string {
+		t.Helper()
+		t.Setenv(base.HomeEnv, home)
+		t.Setenv(base.IdentityRootEnv, join(home, "identity"))
+		t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", join(home, "data", "code-host"))
+		var out bytes.Buffer
+		if code := runCLI(append([]string{"server", "hub-data"}, args...), &out, &out, func(string, string) config.Keychain { return keys[home] }); code != 0 {
+			t.Fatalf("%v returned %d: %s", args, code, out.String())
+		}
+		return strings.TrimSpace(out.String())
+	}
+	names := func(home string, roots []string) []string {
+		t.Helper()
+		cfg, err := branvil.LoadConfig("", join(home, "data", "code-host"))
+		must(err)
+		git, err := exec.LookPath("git")
+		must(err)
+		svc, err := branvil.Open(t.Context(), cfg, &branvil.MemoryVault{}, "http://localhost", git)
+		must(err)
+		defer svc.Close()
+		var names []string
+		for i, root := range roots {
+			if home == from {
+				must(svc.RegisterExecutionRoot(root, "Example"+strconv.Itoa(i)))
+			}
+			name, err := svc.AgentWorkspace(root)
+			must(err)
+			names = append(names, name)
+		}
+		return names
+	}
+	for home, key := range keys {
+		must(config.DeviceKey{MachineRoot: home, Keychain: key}.Ensure())
+	}
+	for _, root := range append([]string{join(from, "identity")}, roots...) {
+		must(os.MkdirAll(join(root, ".guildbotics"), 0o700))
+	}
+	assigned := names(from, roots)
+	must(workspace.WriteActive(join(from, "data"), roots[1]))
+	registry, err := base.CompactJSON([]any{roots[0], roots[1]})
+	must(err)
+	writeFixture(t, join(from, "data", "workspaces.json"), registry, 0o600)
+
+	run(from, "upgrade") // locks every workspace at once
+	run(from, "export", "--peer", run(to, "transfer-key"), "--to", archive)
+	run(to, "import", "--peer", run(from, "transfer-key"), "--from", archive)
+	moved := []string{join(to, "workspaces", "1"), join(to, "workspaces", "2")}
+	if got := names(to, moved); !slices.Equal(got, assigned) {
+		t.Errorf("assigned to %v, not %v", got, assigned)
+	}
+	if got, err := workspace.ReadActive(join(to, "data")); err != nil || got != moved[1] {
 		t.Errorf("selected %q: %v", got, err)
 	}
 }

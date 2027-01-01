@@ -356,7 +356,7 @@ func (e cliEntry) importHub(ctx context.Context, home, from, git string, port in
 		var active struct {
 			Workspace string `json:"workspace"`
 		}
-		if err := json.Unmarshal(raw, &active); err != nil || moves[active.Workspace] == "" {
+		if err := json.Unmarshal(raw, &active); err != nil || base.MovedPath(moves, active.Workspace) == "" {
 			return invalid
 		}
 	}
