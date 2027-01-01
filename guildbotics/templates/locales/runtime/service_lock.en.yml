@@ -24,6 +24,7 @@ en:
   auth_records_unreadable: "The server's credential records in %{path} cannot be read: %{reason}. Restore the file, or delete it: the server then starts with a new owner token, and every session and app token ends."
   relocation_conflict: "Old and new code host secrets differ. Check the identity store before retrying."
   relocation_missing: "An upstream credential is missing under both names. Check the original code host path and copied identity store. If you restored a backup, set the upstream credential again."
+  relocation_code_host: "--from-code-host does not match the places recorded in the code host: %{path}. Check that this is the intended Hub, then pass the recorded place. If two are shown, pass the last one, or the first one to repeat the last move. If the Hub has run elsewhere without this command since, finish the move to that place first. Nothing was changed."
   relocation_help: |
     Update paths and secret names after copying a stopped Hub to the configured directories
 

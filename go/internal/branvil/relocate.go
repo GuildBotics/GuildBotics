@@ -7,10 +7,30 @@ import (
 	"guildbotics/go/internal/branvil/store"
 )
 
-// Relocate validates the resulting assignments before moving the vault names.
-// The old path is already canonical and may not exist on this machine.
+// Relocate validates the old path and the resulting assignments before moving
+// the vault names. The old path is already canonical and may not exist on this
+// machine.
 func Relocate(dir, from, target string, roots map[string]string, rename func(map[string]string, string) error, conflict error) error {
 	old, next := Secrets{place: from}, NewSecrets(nil, target)
+	last, err := Layout(dir).place()
+	if err != nil {
+		return err
+	}
+	if last.Place == "" {
+		// Recording an old path that nothing confirmed would refuse the right
+		// one afterwards. The next start records the place.
+		return relocate(dir, target, old, next, roots, rename, conflict)
+	}
+	if err := last.check(from, next.place); err != nil {
+		return err
+	}
+	if err := relocate(dir, target, old, next, roots, rename, conflict); err != nil {
+		return err
+	}
+	return last.move(Layout(dir), next.place)
+}
+
+func relocate(dir, target string, old, next Secrets, roots map[string]string, rename func(map[string]string, string) error, conflict error) error {
 	names := map[string]string{old.Webhook(): next.Webhook()}
 	db, ok, err := openOffline(dir, io.Discard, store.OpenExisting)
 	if err != nil {

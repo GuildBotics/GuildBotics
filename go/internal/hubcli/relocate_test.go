@@ -78,11 +78,21 @@ func TestRelocateCopiedHub(t *testing.T) {
 	index := filepath.Join(identity, ".guildbotics", "config", "secrets.yml")
 	previous, err := os.ReadFile(index)
 	must(err)
-	cfg, err := branvil.LoadConfig("", host)
-	must(err)
 	git, err := exec.LookPath("git")
 	must(err)
+	must(os.MkdirAll(oldHost, 0700))
+	cfg, err := branvil.LoadConfig("", oldHost)
+	must(err)
 	svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+	must(err)
+	must(svc.Close())
+	must(os.Remove(host))
+	must(os.Rename(oldHost, host))
+	must(os.Remove(old))
+	// A start at the new place before the move keeps the old one recorded.
+	cfg, err = branvil.LoadConfig("", host)
+	must(err)
+	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	must(svc.RegisterExecutionRoot(before, "Original"))
 	must(svc.Store.Write(func(w *store.Writer) error {
@@ -121,7 +131,9 @@ func TestRelocateCopiedHub(t *testing.T) {
 	}
 	must(os.WriteFile(activePath, original, 0600))
 	args[6] = filepath.Join(old, "wrong")
-	run(1)
+	if out := run(1); !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", oldHost)) {
+		t.Fatalf("missing recorded place: %s", out)
+	}
 	args[6] = oldHost
 	must(vault.Set(account(dest), "different"))
 	run(1)
@@ -187,6 +199,134 @@ func TestRelocateCopiedHub(t *testing.T) {
 	defer svc.Close()
 	if sent, err := svc.SendWebhook(t.Context(), "fixture"); !sent || err != nil {
 		t.Fatal("webhook", err)
+	}
+}
+
+// Another code host keeps its webhook in the same identity. The copied
+// data tells a wrong old path, with or without a webhook to move.
+func TestRelocateChecksTheOldCodeHost(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, set := range []bool{true, false} {
+		t.Run(map[bool]string{true: "webhook", false: "no webhook"}[set], func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			machine, identity, next := realTempDir(t), realTempDir(t), realTempDir(t)
+			data, old := filepath.Join(machine, "data"), filepath.Join(machine, "gone")
+			before := filepath.Join(old, "workspace")
+			at, other := filepath.Join(old, "code"), filepath.Join(machine, "other")
+			must(os.MkdirAll(at, 0700))
+			must(os.MkdirAll(other, 0700))
+			t.Setenv(base.HomeEnv, machine)
+			t.Setenv(base.IdentityRootEnv, identity)
+			t.Setenv("LANGUAGE", "en")
+			must(workspace.WriteActive(data, before))
+			keys := &relocationKeys{}
+			vault := branvilvault.New(identity, machine, keys)
+			hook := func(host string) string { return branvil.NewSecrets(vault, host).Webhook() }
+			hooks := map[string]string{hook(other): "http://127.0.0.1/other"}
+			if set {
+				hooks[hook(at)] = "http://127.0.0.1/moved"
+			}
+			for name, value := range hooks {
+				must(vault.Set(name, value))
+			}
+			cfg, err := branvil.LoadConfig("", at)
+			must(err)
+			svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+			must(err)
+			must(svc.RegisterExecutionRoot(before, "Original"))
+			must(svc.Close())
+
+			check := func(host, root string) {
+				t.Helper()
+				for name, value := range hooks {
+					if got, found, err := vault.Get(name); err != nil || !found || got != value {
+						t.Fatal("webhook", found, err)
+					}
+				}
+				if roots, err := workspace.Registered(data); err != nil || !slices.Equal(roots, []string{root}) {
+					t.Fatal(roots, err)
+				}
+				if roots, err := executionRoots(host); err != nil || !slices.Equal(roots, []string{root}) {
+					t.Fatal(roots, err)
+				}
+			}
+			relocate := func(from string) (int, string) {
+				var out bytes.Buffer
+				code := runCLI([]string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", from, "--workspace", before + "=" + next},
+					&out, &out, func(string, string) config.Keychain { return keys })
+				return code, out.String()
+			}
+			root := before
+			refuse := func(host, places string, more ...string) {
+				t.Helper()
+				for _, wrong := range append(more, filepath.Join(old, "wrong"), other) {
+					if code, out := relocate(wrong); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", places)) {
+						t.Fatalf("exit %d: %s", code, out)
+					}
+					check(host, root)
+				}
+			}
+			// The first move leaves the code host in its place. The last
+			// follows without a start in between.
+			first := filepath.Join(machine, "first")
+			for _, host := range []string{at, first, filepath.Join(machine, "second")} {
+				t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+				places := at
+				if host == at {
+					refuse(host, at)
+				} else {
+					must(os.Rename(at, host))
+					if host == first {
+						// A start does not move the secrets.
+						cfg, err := branvil.LoadConfig("", host)
+						must(err)
+						svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+						must(err)
+						must(svc.Close())
+					}
+					refuse(host, at, host)
+					places = at + ", " + host
+					if set {
+						hooks[hook(host)] = hooks[hook(at)]
+						delete(hooks, hook(at))
+					}
+				}
+				root = next
+				// The second run is a retry of a finished one.
+				for range 2 {
+					if code, out := relocate(at); code != 0 {
+						t.Fatalf("exit %d: %s", code, out)
+					}
+					check(host, root)
+					refuse(host, places)
+				}
+				at = host
+			}
+			// Data of an earlier release has no record. A wrong path passes,
+			// and the right one still repairs it.
+			host := filepath.Join(machine, "third")
+			must(os.Rename(at, host))
+			must(os.Remove(filepath.Join(host, "place.json")))
+			t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			for _, from := range []string{filepath.Join(old, "wrong"), at} {
+				if code, out := relocate(from); code != 0 {
+					t.Fatalf("exit %d: %s", code, out)
+				}
+			}
+			if set {
+				hooks[hook(host)] = hooks[hook(at)]
+				delete(hooks, hook(at))
+			}
+			check(host, root)
+		})
 	}
 }
 

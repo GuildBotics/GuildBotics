@@ -102,6 +102,17 @@ func prepare(startup context.Context, cfg *Config, vault Vault, baseURL, gitPath
 	if err = installHooks(app.Layout); err != nil {
 		return nil, err
 	}
+	last, err := app.Layout.place()
+	if err != nil {
+		return nil, err
+	}
+	// A start at another place moves no secrets, so the record waits for
+	// Relocate.
+	if last.Place == "" {
+		if err = last.move(app.Layout, app.secrets.place); err != nil {
+			return nil, err
+		}
+	}
 	// Every managed repository carries Branvil's configuration even if it
 	// was changed on disk.
 	repos, err := read(s, func(r *store.Reader) ([]Repo, error) { return store.PrefixAll[Repo](r, store.Repos, nil) })
