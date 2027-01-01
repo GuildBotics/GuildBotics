@@ -427,26 +427,16 @@ func (t *turns) runsClaude(tool string) bool {
 	return tool == environment.ClaudeTool && t.command.Claude != nil
 }
 
-// lend gives the turn of tool the environment, and on another machine the
-// files, that it works with the Hub's login. Claude Code gets nothing: the
-// person still has to allow it on this machine, and it signs in by itself.
-func (t *turns) lend(ctx context.Context, tool string) (env, files map[string]string, err error) {
-	files = map[string]string{}
-	loan := t.loans[tool]
-	switch {
-	case t.runsClaude(tool):
+// lend gives the turn its environment and files. Claude Code signs in itself.
+func (t *turns) lend(ctx context.Context, tool string) (map[string]string, map[string]string, error) {
+	if t.runsClaude(tool) {
 		found, _ := toollogin.Find(tool)
-		if err = t.started.runner.ToolLogin.Allowed(t.machine, found); err != nil {
-			err = errors.New(environment.Spoken(err, t.lang))
+		if err := t.started.runner.ToolLogin.Allowed(t.machine, found); err != nil {
+			return nil, nil, errors.New(environment.Spoken(err, t.lang))
 		}
-		return map[string]string{}, files, err
-	case t.checkpoint != nil:
-		// A microVM on another machine mounts none of the loan's files: the
-		// turn writes them there.
-		return loan.BeginRemote(ctx, t.workspace, t.lang)
+		return map[string]string{}, map[string]string{}, nil
 	}
-	env, err = loan.Begin(ctx, t.workspace, t.lang)
-	return env, files, err
+	return t.loans[tool].Begin(ctx, t.workspace, t.lang, t.checkpoint != nil)
 }
 
 func (t *turns) begin(ctx context.Context, tool, cwd string) (any, *host.CallError) {

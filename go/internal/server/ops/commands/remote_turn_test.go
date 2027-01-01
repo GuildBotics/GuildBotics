@@ -22,6 +22,8 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 	t.Parallel()
 	ctx := t.Context()
 	tool, _ := toollogin.Find("grok")
+	// Exercise the CA delivery contract with a TLS gateway for Grok.
+	tool.Provision.Broker.TLS = true
 	type asked struct{ tool, id string }
 	checkpoints := make(chan asked, 4)
 	var persistNow atomic.Bool
@@ -49,6 +51,7 @@ func TestARemoteTurnGetsItsLoginFilesAndSavesItsSessionAfterTheRunnersFiles(t *t
 		t.Fatalf("begin_turn status = %d, error = %v", begin.code, begin.err)
 	}
 	root := begin.result.Env[tool.Provision.RootEnv]
+	turnCA(t, begin.result)
 	auth := path.Join(root, "stand-in.json")
 	if begin.result.Files[auth] == "" {
 		t.Fatalf("the turn was not given its login: %v", begin.result.Files)

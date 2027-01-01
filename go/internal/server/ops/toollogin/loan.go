@@ -144,21 +144,9 @@ func (l *Loan) Mounts(readOnly bool) ([]vm.Mount, error) {
 	return mounts, nil
 }
 
-// Begin lends the tool's stand-in to the current turn and returns only
-// that turn's environment, using a mounted file for the local Hub.
-func (l *Loan) Begin(ctx context.Context, workspace, lang string) (map[string]string, error) {
-	env, _, err := l.begin(ctx, workspace, lang, false)
-	return env, err
-}
-
-// BeginRemote begins a turn of a microVM on another machine, which mounts
-// none of the loan's files: they are answered, by their path in the
-// microVM, for the turn to write there.
-func (l *Loan) BeginRemote(ctx context.Context, workspace, lang string) (map[string]string, map[string]string, error) {
-	return l.begin(ctx, workspace, lang, true)
-}
-
-func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (map[string]string, map[string]string, error) {
+// Begin lends the tool's stand-in and returns the turn's environment and
+// files for the guest to write. A remote guest has no stand-in mount.
+func (l *Loan) Begin(ctx context.Context, workspace, lang string, remote bool) (map[string]string, map[string]string, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.files != nil {
@@ -202,17 +190,14 @@ func (l *Loan) begin(ctx context.Context, workspace, lang string, remote bool) (
 	return env, turnFiles, nil
 }
 
-// writeTurn writes the turn's files in the loan's directory, or, for a
-// microVM on another machine, answers them by their path in the microVM.
+// writeTurn mounts the local stand-in or sends it to a remote guest.
 func (l *Loan) writeTurn(document []byte, standIn string, remote bool) (map[string]string, map[string]string, error) {
 	p := l.tool.Provision
 	b := p.Broker
 	root := l.tool.guestRoot(environment.GuestHome)
-	var files map[string]string
+	files := map[string]string{}
 	var dir *base.Dir
-	if remote {
-		files = map[string]string{}
-	} else {
+	if !remote {
 		opened, err := base.OpenHostDirectory(l.root, false)
 		if err != nil {
 			return nil, nil, err
@@ -276,11 +261,12 @@ func (l *Loan) writeTurn(document []byte, standIn string, remote bool) (map[stri
 		env[name] = standIn
 	}
 	if len(l.gateway.CA) > 0 {
-		if err := write("ca.pem", l.gateway.CA); err != nil {
-			return nil, nil, err
-		}
+		// The work area's home is private to this command. Keep the public
+		// CA and the guest's bundle outside the tool's protected state.
+		ca := path.Join(environment.GuestHome, "guildbotics-"+l.tool.Name+"-ca.pem")
+		files[ca] = string(l.gateway.CA)
 		for _, name := range []string{"NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"} {
-			env[name] = path.Join(root, "ca.pem")
+			env[name] = ca
 		}
 	}
 	return env, files, nil
