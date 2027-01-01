@@ -614,13 +614,12 @@ func TestMoveDoesNotClaimAReplacementWhileRegistering(t *testing.T) {
 	f, from, _, _ := storageFixture(t)
 	to := t.TempDir()
 	dir := filepath.Join(to, ".guildbotics")
-	kept := filepath.Join(dir, "config", "keep")
 	lock := must(base.TryLock(filepath.Join(f.Data(), "workspaces.lock")))
 	done := make(chan servertest.Response, 1)
 	go func() {
 		done <- f.Call(t, "POST", api.Prefix+"/workspace/storage", map[string]any{"name": "example", "action": "move", "from": from, "to": to})
 	}()
-	func() {
+	before := func() map[string]string {
 		defer lock.Release()
 		eventually(t, "destination not created", func() bool {
 			entries, err := os.ReadDir(dir)
@@ -629,12 +628,16 @@ func TestMoveDoesNotClaimAReplacementWhileRegistering(t *testing.T) {
 		if err := os.Rename(dir, dir+".original"); err != nil {
 			t.Fatal(err)
 		}
-		replaceFixtureFile(t, kept, "other")
+		// Leave config free so a misplaced copy would succeed there.
+		replaceFixtureFile(t, filepath.Join(dir, "local", "keep"), "other")
+		return treeOf(t, dir)
 	}()
 	if response := <-done; response.Status != 409 {
 		t.Fatalf("move returned %d", response.Status)
 	}
-	fileBytes(t, kept)
+	if after := treeOf(t, dir); !maps.Equal(before, after) {
+		t.Errorf("replacement changed from %q to %q", before, after)
+	}
 }
 
 func TestMoveRecoveryRemovesMarkersOnlyInTheDirectoriesItChecked(t *testing.T) {
