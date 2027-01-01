@@ -102,7 +102,11 @@ func prepare(startup context.Context, cfg *Config, vault Vault, baseURL, gitPath
 	if err = installHooks(app.Layout); err != nil {
 		return nil, err
 	}
-	if err = app.secrets.recordPlace(app.Layout); err != nil {
+	last, err := app.Layout.place()
+	if err != nil {
+		return nil, err
+	}
+	if err = last.move(app.Layout, app.secrets.place); err != nil {
 		return nil, err
 	}
 	// Every managed repository carries Branvil's configuration even if it

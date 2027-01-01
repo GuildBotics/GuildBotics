@@ -7,36 +7,27 @@ import (
 	"guildbotics/go/internal/branvil/store"
 )
 
-// placeFile holds the place that the secrets of the data directory are named
-// by. The names are hashes, so they cannot tell a wrong old path from a code
-// host without secrets. Backups leave it out: it is this machine's.
-const placeFile = "place"
-
-// PlaceError refuses an old path that the data directory was not at.
-type PlaceError struct{ Place string }
-
-func (e *PlaceError) Error() string { return "the data directory was at " + e.Place }
-
-func (s Secrets) recordPlace(dir Layout) error {
-	return base.AtomicWrite(dir.path(placeFile), []byte(s.place))
-}
-
 // Relocate validates the old path and the resulting assignments before moving
 // the vault names. The old path is already canonical and may not exist on this
-// machine. A retry can find the target recorded already.
+// machine.
 func Relocate(dir, from, target string, roots map[string]string, rename func(map[string]string, string) error, conflict error) error {
 	old, next := Secrets{place: from}, NewSecrets(nil, target)
-	recorded, found, err := base.ReadIfPresent(Layout(dir).path(placeFile))
+	last, err := Layout(dir).place()
 	if err != nil {
 		return err
 	}
-	if place := string(recorded); found && place != old.place && place != next.place {
-		return &PlaceError{place}
+	if last.Place == "" {
+		// Recording an old path that nothing confirmed would refuse the right
+		// one afterwards. The next start records the place.
+		return relocate(dir, target, old, next, roots, rename, conflict)
+	}
+	if err := last.check(from, next.place); err != nil {
+		return err
 	}
 	if err := relocate(dir, target, old, next, roots, rename, conflict); err != nil {
 		return err
 	}
-	return next.recordPlace(Layout(dir))
+	return last.move(Layout(dir), next.place)
 }
 
 func relocate(dir, target string, old, next Secrets, roots map[string]string, rename func(map[string]string, string) error, conflict error) error {

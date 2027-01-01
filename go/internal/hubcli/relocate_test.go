@@ -78,11 +78,21 @@ func TestRelocateCopiedHub(t *testing.T) {
 	index := filepath.Join(identity, ".guildbotics", "config", "secrets.yml")
 	previous, err := os.ReadFile(index)
 	must(err)
-	cfg, err := branvil.LoadConfig("", host)
-	must(err)
 	git, err := exec.LookPath("git")
 	must(err)
+	must(os.MkdirAll(oldHost, 0700))
+	cfg, err := branvil.LoadConfig("", oldHost)
+	must(err)
 	svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+	must(err)
+	must(svc.Close())
+	must(os.Remove(host))
+	must(os.Rename(oldHost, host))
+	must(os.Remove(old))
+	// A start at the new place before the move keeps the old one known.
+	cfg, err = branvil.LoadConfig("", host)
+	must(err)
+	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	must(svc.RegisterExecutionRoot(before, "Original"))
 	must(svc.Store.Write(func(w *store.Writer) error {
@@ -121,7 +131,9 @@ func TestRelocateCopiedHub(t *testing.T) {
 	}
 	must(os.WriteFile(activePath, original, 0600))
 	args[6] = filepath.Join(old, "wrong")
-	run(1)
+	if out := run(1); !strings.Contains(out, oldHost+", "+host) {
+		t.Fatalf("missing recorded places: %s", out)
+	}
 	args[6] = oldHost
 	must(vault.Set(account(dest), "different"))
 	run(1)
@@ -252,20 +264,31 @@ func TestRelocateChecksTheOldCodeHost(t *testing.T) {
 					&out, &out, func(string, string) config.Keychain { return keys })
 				return code, out.String()
 			}
-			// The second move follows without a start in between.
 			root := before
-			for _, host := range []string{filepath.Join(machine, "first"), filepath.Join(machine, "second")} {
-				must(os.Rename(at, host))
-				t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			refuse := func(host, places string) {
+				t.Helper()
 				for _, wrong := range []string{filepath.Join(old, "wrong"), other} {
-					if code, out := relocate(wrong); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", at)) {
+					if code, out := relocate(wrong); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", places)) {
 						t.Fatalf("exit %d: %s", code, out)
 					}
 					check(host, root)
 				}
-				if set {
-					hooks[hook(host)] = hooks[hook(at)]
-					delete(hooks, hook(at))
+			}
+			// The first move leaves the code host in its place. The others
+			// follow without a start in between.
+			for _, host := range []string{at, filepath.Join(machine, "first"), filepath.Join(machine, "second")} {
+				if host != at {
+					must(os.Rename(at, host))
+				}
+				t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+				refuse(host, at)
+				places := at
+				if host != at {
+					places = at + ", " + host
+					if set {
+						hooks[hook(host)] = hooks[hook(at)]
+						delete(hooks, hook(at))
+					}
 				}
 				root = next
 				// The second run is a retry of a finished one.
@@ -274,9 +297,26 @@ func TestRelocateChecksTheOldCodeHost(t *testing.T) {
 						t.Fatalf("exit %d: %s", code, out)
 					}
 					check(host, root)
+					refuse(host, places)
 				}
 				at = host
 			}
+			// Data of an earlier release has no record. A wrong path passes,
+			// and the right one still repairs it.
+			host := filepath.Join(machine, "third")
+			must(os.Rename(at, host))
+			must(os.Remove(filepath.Join(host, "place.json")))
+			t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+			for _, from := range []string{filepath.Join(old, "wrong"), at} {
+				if code, out := relocate(from); code != 0 {
+					t.Fatalf("exit %d: %s", code, out)
+				}
+			}
+			if set {
+				hooks[hook(host)] = hooks[hook(at)]
+				delete(hooks, hook(at))
+			}
+			check(host, root)
 		})
 	}
 }
