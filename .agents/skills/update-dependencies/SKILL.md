@@ -449,25 +449,7 @@ changed in this update.
 Fix failures caused by this update, or restore the affected tool's pin or
 leave the affected alert open (section 3) with the associated changes, then
 rerun the affected checks
-on the final patch. Follow
-AGENTS.md when diagnosing pre-existing failures: before writing an Issue draft,
-search the same tracker using
-`member ticket read --resource tracker_tickets --subject <tracker>
---params '{"text":"<terms>","state":"all"}'`. Search with a few short term
-sets (component or command plus symptom), including synonyms and
-English/Japanese variants, rather than one long phrase: `text` requires all
-terms to match. Follow every continuation with identical conditions for each
-term set.
-A failed or incomplete search is not no matches. If an open ticket covers the
-issue, comment there with the new findings and report its URL instead of a
-draft. If only a closed ticket matches, do not reopen or comment on it;
-reference it in Related in a complete new draft. If no open match was found
-and the search fails or is incomplete, still present the complete draft,
-stating the conditions tried and that duplicates could not be ruled out;
-reference any closed match in Related. If a completed search finds no match,
-prepare the draft as before. Put any needed complete draft in the PR or final report,
-without publishing an Issue or waiting for a reply. Only for the terms does the
-owner let a daily run [file tickets](#file-and-follow-the-tickets) itself.
+on the final patch. Follow AGENTS.md for failures already present on the base.
 If checks cannot run in the available environment, preserve the patch and
 record the exact unperformed checks and reason in the PR.
 
@@ -751,9 +733,9 @@ The owner's approval is the definition of the daily command,
 `tools/update-dependencies` of the workspace: when it says that its runs file the
 tickets of this section, it is the approval that `--human-approved` states, and
 nobody is asked again. It covers new tickets for the terms in the tracker it
-names. It covers no failed check, no other command, and no change of a ticket's
-assignee, progress, mode or state. Without it, put the complete draft in the
-report instead.
+names. It covers no other command and no change of a ticket's assignee,
+progress, mode or state. Without it, put the complete draft in the report
+instead.
 
 | What was found | What to do |
 | --- | --- |
@@ -768,9 +750,10 @@ An investigation and a correction are two tickets, each looked for on its own.
 One change of the terms that needs both a text and the code gets one correction.
 
 1. **Look for it** before every ticket, and again after a call whose answer is
-   missing or unclear: search the tracker as section 4 says, for the page's
-   address without its section and for the topic, with `"state":"all"`. Compare
-   the topic, the route, the changed section, its date and the open question.
+   missing or unclear: search the tracker as the member procedure “Creating a
+   ticket” says, for the page's address without its section and for the topic,
+   with `"state":"all"`. Compare the topic, the route, the changed section, its
+   date and the open question.
    What the default branch and the update both show is one matter. An open
    ticket for the same work gets a comment only if there is something new. A
    closed one is named as related when the terms changed again or the problem is

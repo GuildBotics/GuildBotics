@@ -98,7 +98,7 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		if err != nil {
 			return answer{}, err
 		}
-		if !p.Flag("human-approved") {
+		if !p.Flag("human-approved") && !s.takesUp() && (p.Text("lane") != "new" || p.Has("assignee")) {
 			return answer{}, capability.Approval("cli.member.ticket_create")
 		}
 		assignee, err := s.assignee(p.Optional("assignee"))
@@ -120,6 +120,9 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		}
 		agent, err := getAgent()
 		if err != nil {
+			return answer{}, err
+		}
+		if err := s.approve(agent, &input.Patch); err != nil {
 			return answer{}, err
 		}
 		return written(agent.UpdateTicket(s.ctx, writeURL, input))
@@ -279,6 +282,33 @@ func (s *session) assignee(id *string) (*string, error) {
 	return nil, capability.Refusal("cli.member.ticket_assignee", "person", *id)
 }
 
+// takesUp is whether the command puts a ticket on the member's own list.
+func (s *session) takesUp() bool {
+	return s.command.Text("lane") == "ready" && s.command.Text("assignee") == s.person.PersonID
+}
+
+// approve refuses what a person decides about the ticket as it is. Without
+// approval a member takes up an unassigned New ticket and closes their own,
+// and patch changes only the ticket that was checked.
+func (s *session) approve(agent *branvil.Agent, patch *branvil.TicketPatch) error {
+	p := s.command
+	if p.Flag("human-approved") || !p.Has("lane") && !p.Has("state") {
+		return nil
+	}
+	t, err := agent.TicketView(s.ctx, p.Text("url"))
+	switch {
+	case err != nil:
+		return err
+	case p.Has("lane") && (t.Lane != "new" || t.Assignee != nil):
+		return capability.Approval("cli.member.ticket_assignment_lane")
+	// The code host closes a repair ticket once the checks pass.
+	case p.Has("state") && (t.Repair || !s.has(t)):
+		return capability.Approval("cli.member.ticket_state")
+	}
+	patch.Revision = &t.Revision
+	return nil
+}
+
 func (s *session) ticketUpdate() (branvil.AgentTicketUpdate, error) {
 	var update branvil.AgentTicketUpdate
 	p := s.command
@@ -301,14 +331,14 @@ func (s *session) ticketUpdate() (branvil.AgentTicketUpdate, error) {
 	}
 	if !p.Flag("human-approved") {
 		switch {
-		case p.Has("assignee") || p.Has("lane"):
+		case (p.Has("assignee") || p.Has("lane")) && !s.takesUp():
 			return update, capability.Approval("cli.member.ticket_assignment_lane")
 		case p.Has("before") || p.Has("after"):
 			return update, capability.Approval("cli.member.ticket_order")
 		case p.Has("interactive"):
 			return update, capability.Approval("cli.member.ticket_interactive")
-		case p.Has("state"):
-			return update, capability.Approval("cli.member.ticket_state", "state", p.Text("state"))
+		case p.Has("state") && p.Text("state") != "closed":
+			return update, capability.Approval("cli.member.ticket_state")
 		}
 	}
 	assignee, err := s.assignee(p.Optional("assignee"))

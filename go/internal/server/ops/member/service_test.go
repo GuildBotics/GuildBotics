@@ -699,7 +699,12 @@ func TestMemberRepairCanFinishAfterTicketCloses(t *testing.T) {
 		return s.Execute(t.Context(), protocol.MemberRequest{Arguments: args, Stdin: "Report"}, false, nil, &inv).Result
 	}
 	responseObject(t, call("ticket", "comment", "--url", url))
-	world.Want(200, "PATCH", world.RepoPath()+"/tickets/"+ticket.S("key"), world.Owner, map[string]any{"state": "closed"})
+	path := world.RepoPath() + "/tickets/" + ticket.S("key")
+	world.Want(200, "PUT", path+"/assignee", world.Owner, map[string]any{"name": "alex"})
+	if r := call("ticket", "update", "--url", url, "--state", "closed"); r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.ticket_state")) {
+		t.Fatalf("closed by its assignee: %#v", r)
+	}
+	world.Want(200, "PATCH", path, world.Owner, map[string]any{"state": "closed"})
 	responseObject(t, call("task", "complete", "--status", "done"))
 }
 
