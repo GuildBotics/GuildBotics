@@ -754,6 +754,87 @@ func TestRegisteredDeliveryToWaitingAssignee(t *testing.T) {
 	}
 }
 
+// Without a person's approval a member files a ticket nobody starts or one of
+// their own to start, takes up an unassigned New ticket, and closes their own.
+func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	run := &host.Invocation{PersonID: "alex", RunID: "ticket-run", WorkKind: "ticket", WorkIdentity: e.assigned("current")}
+	readProcedure(t, e.s, run, creating)
+	placed := func(url string) string {
+		view, err := e.agent().TicketView(t.Context(), url)
+		if err != nil {
+			t.Fatal(err)
+		}
+		assignee := "nobody"
+		if view.Assignee != nil {
+			assignee = view.Assignee.Name
+		}
+		return view.State + " " + view.Lane + " " + assignee
+	}
+	for _, tc := range []struct{ options, want string }{
+		{"--lane new --interactive", "open new nobody"},
+		{"--lane ready --assignee alex", "open ready alex"},
+		{"", "ticket_create"},
+		{"--lane new --assignee alex", "ticket_create"},
+		{"--lane ready", "ticket_create"},
+		{"--lane ready --assignee ben", "ticket_create"},
+		{"--lane in_progress --assignee alex", "ticket_create"},
+	} {
+		r := e.operation(run, "body", append([]string{"ticket", "create", "--tracker", gitRepo, "--title", "found"}, strings.Fields(tc.options)...)...)
+		if strings.HasPrefix(tc.want, "open ") {
+			if got := placed(responseObject(t, r)["url"].(string)); got != tc.want {
+				t.Errorf("create %s: %s", tc.options, got)
+			}
+		} else if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member."+tc.want))) {
+			t.Errorf("create %s: %#v", tc.options, r)
+		}
+	}
+	for _, tc := range []struct {
+		inv                           *host.Invocation // nil is an interactive session
+		lane, assignee, options, want string
+	}{
+		{run, "new", "", "--lane ready --assignee alex", "open ready alex"},
+		{run, "ready", "alex", "--state closed --state-reason completed", "closed done alex"},
+		{run, "new", "", "--lane ready", "ticket_assignment_lane"},
+		{run, "new", "", "--lane ready --assignee ben", "ticket_assignment_lane"},
+		{nil, "new", "", "--lane in_progress --assignee alex", "ticket_assignment_lane"},
+		{run, "ready", "", "--lane ready --assignee alex", "ticket_assignment_lane"},
+		{run, "new", "alex", "--lane ready --assignee alex", "ticket_assignment_lane"},
+		{run, "new", "", "--state closed", "ticket_state"},
+		{run, "ready", "ben", "--state closed", "ticket_state"},
+		{run, "ready", "alex", "--state open", "ticket_state"},
+		{run, "ready", "alex", "--interactive", "ticket_interactive"},
+		{nil, "ready", "alex", "--before " + run.WorkIdentity, "ticket_order"},
+	} {
+		input := branvil.NewTicket{Title: "known", Lane: &tc.lane}
+		if tc.assignee != "" {
+			input.Assignee = &tc.assignee
+		}
+		known, err := e.agent().CreateTicket(t.Context(), gitRepo, input)
+		if err != nil {
+			t.Fatal(err)
+		}
+		url := known.Target.URL
+		before := placed(url)
+		r := e.operation(tc.inv, "", append([]string{"ticket", "update", "--url", url}, strings.Fields(tc.options)...)...)
+		if !strings.Contains(tc.want, " ") {
+			if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member."+tc.want))) {
+				t.Errorf("update %v: %#v", tc, r)
+			}
+			tc.want = before
+		}
+		if got := placed(url); got != tc.want {
+			t.Errorf("update %v: %s %s", tc, got, r.Stderr)
+		}
+	}
+	responseObject(t, e.operation(run, "", "ticket", "update", "--url", run.WorkIdentity, "--state", "closed", "--state-reason", "not_planned"))
+	responseObject(t, e.operation(run, "Already fixed", "task", "complete", "--status", "done"))
+	if got := placed(run.WorkIdentity); got != "closed done alex" {
+		t.Error(got)
+	}
+}
+
 func TestRegisteredCommandOnlyClosesItsOwnTickets(t *testing.T) {
 	e := newGitEntry(t)
 	e.s.Boundary = new(execution.Boundary)

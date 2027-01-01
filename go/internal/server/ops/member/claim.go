@@ -99,6 +99,11 @@ func (s *session) closesOwn(t *branvil.TicketView) (bool, error) {
 	return s.invocation.RegisteredFor(t.Repository)
 }
 
+// has is whether the member is t's assignee.
+func (s *session) has(t *branvil.TicketView) bool {
+	return t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID)
+}
+
 func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool) error {
 	t, err := tickets.TicketView(s.ctx, url)
 	if err != nil {
@@ -121,7 +126,7 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 			return s.claimAs(strings.ToLower(t.Assignee.Name), "ticket", t.URL, true)
 		}
 	}
-	if t.Assignee == nil && s.command.Name == "ticket update" || t.Assignee != nil && strings.EqualFold(t.Assignee.Name, s.person.PersonID) {
+	if t.Assignee == nil && s.command.Name == "ticket update" || s.has(t) {
 		handoff := s.invocation == nil && t.Assignee != nil && (t.Interactive || t.InteractiveAncestor != nil)
 		return s.claimAs(s.person.PersonID, "ticket", t.URL, handoff || s.command.Has("delivery-revision"))
 	}
