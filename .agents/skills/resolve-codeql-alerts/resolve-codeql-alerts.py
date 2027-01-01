@@ -19,8 +19,10 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
@@ -891,11 +893,14 @@ class Upkeep:
         key: str,
         find: Callable[[str], Any],
         act: Callable[[str], Any],
+        prepare: Callable[[], None] | None = None,
     ) -> Any:
         """Do what must not be done twice. When an earlier run may have done it
         without learning so, what is there decides."""
         done = find(self.marker(key)) if key in self.state["pending"] else None
         if done is None:
+            if prepare:
+                prepare()
             self.state["pending"][key] = stamp()
             self.save()
             done = act(self.marker(key))
@@ -915,19 +920,37 @@ class Upkeep:
         )
         return found[0] if found else None
 
-    def open_ticket(self, key: str, title: str, person: str, body: str) -> Json:
+    @contextmanager
+    def ticket_step(self, title: str) -> Iterator[None]:
+        try:
+            yield
+        except (Delay, OSError) as error:
+            self.host.ticket_errors.append(f"{self.name}: {title}: {error}")
+            raise TicketFailure(f"{title}: {error}") from error
+
+    def open_ticket(
+        self,
+        key: str,
+        title: str,
+        person: str,
+        body: str,
+        attachment: Callable[[], str] | None = None,
+    ) -> Json:
+        def prepare() -> None:
+            nonlocal body
+            if attachment:
+                with self.ticket_step(title):
+                    body += f"\n\n資料: {attachment()}"
+
         def act(marker: str) -> Json:
-            try:
+            with self.ticket_step(title):
                 return self.host.member(
                     *("ticket", "create", "--tracker", self.path, "--title", title),
                     *("--assignee", person, "--lane", "ready", "--human-approved"),
                     content=f"{body}\n\n<!-- {marker} -->",
                 )
-            except Delay as error:
-                self.host.ticket_errors.append(f"{self.name}: {title}: {error}")
-                raise TicketFailure(f"{title}: {error}") from error
 
-        return self.once(key, self.marked, act)
+        return self.once(key, self.marked, act, prepare)
 
     def comment(
         self, key: str, group: str, url: str, body: str, revision: int = 0
@@ -2084,6 +2107,7 @@ class Upkeep:
         """Ask on a new ticket. What was asked before stays until that is there."""
         number = rec["alert"]["number"]
         parts = [row(rec["alert"]), rec["alert"]["message"]]
+        attachment = None
         if role == "owner":
             parts += [
                 f"メンバーだけでは決められませんでした。\n\n{note}",
@@ -2104,11 +2128,12 @@ class Upkeep:
             }
             if role == "final":
                 material["judgements"] = rec["judgements"]
-            link = self.attach_file(f"codeql-{number}-{role}", material)
+
+            attachment = partial(self.attach_file, f"codeql-{number}-{role}", material)
             parts += [
                 TASKS[role],
                 note,
-                f"判定するコミット: `{rec['head_sha']}`\n\n資料: {link}",
+                f"判定するコミット: `{rec['head_sha']}`",
                 "コードは変えず、resolve-codeql-alerts スキルの「Answering a judgement request」に従って、このチケットへのコメントで回答してください。チケットは仕組みが閉じます。",
             ]
         ticket = self.open_ticket(
@@ -2116,6 +2141,7 @@ class Upkeep:
             f"CodeQL の指摘 #{number} の判定: {ROLES[role]}",
             person,
             "\n\n".join(part for part in parts if part),
+            attachment,
         )
         account = (ticket["assignee"] or {}).get("name", "")
         self.withdraw(rec)
@@ -2547,11 +2573,12 @@ class Upkeep:
 
     def details(self, alerts: list[Json], pull: int, head: str) -> str:
         evidence = {str(a["number"]): self.material(a, pull, head) for a in alerts}
+        link = self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
         if not pull:
             self.state["materials"].update(
                 {n: self.coverage(item) for n, item in evidence.items()}
             )
-        return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
+        return link
 
     @staticmethod
     def coverage(item: Json) -> Json:
@@ -2957,9 +2984,9 @@ class Upkeep:
                         if repairs
                         else ""
                     )
-                    + f"資料: {self.details(found, 0, analyzed or self.main)}\n\n"
-                    "resolve-codeql-alerts スキルの「Handling a finding」に従ってください。原因ごとに 1 つの PR で直し、"
+                    + "resolve-codeql-alerts スキルの「Handling a finding」に従ってください。原因ごとに 1 つの PR で直し、"
                     "依存更新など別の変更を混ぜないでください。",
+                    partial(self.details, found, 0, analyzed or self.main),
                 )
             except TicketFailure as error:
                 failed.append(str(error))

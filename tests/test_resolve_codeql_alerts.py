@@ -1201,8 +1201,11 @@ def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:
 # Findings
 
 
+@pytest.mark.parametrize(
+    "failure", ["write", "ticket attachment upload", "ticket create"]
+)
 def test_failed_ticket_creation_saves_other_findings_before_failing(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, failure: str
 ) -> None:
     class Clock(datetime):
         @classmethod
@@ -1216,12 +1219,25 @@ def test_failed_ticket_creation_saves_other_findings_before_failing(
     world.alert(7)
     world.alert(8, "go/command-injection")
     world.analyze(7, 8)
-    world.down.add("ticket create")
-    with pytest.raises(RuntimeError, match="ticket create.*not reachable") as failure:
+    if failure == "write":
+        write = Path.write_bytes
+
+        def fail_once(path: Path, data: bytes) -> int:
+            monkeypatch.setattr(Path, "write_bytes", write)
+            raise OSError("disk full")
+
+        monkeypatch.setattr(Path, "write_bytes", fail_once)
+        reason = "disk full"
+    else:
+        world.down.add(failure)
+        reason = " ".join(failure.split()[:2]) + ".*not reachable"
+    with pytest.raises(RuntimeError, match=reason) as error:
         world.run(loader)
-    assert commit in str(failure.value) and not world.posts
+    assert commit in str(error.value) and not world.posts
     [other] = world.opened("yuki")
     assert world.state["findings"] == {"8": other["url"]}
+    if failure != "ticket create":
+        assert "7" not in world.state["materials"]
     world.run(loader)
     world.run(loader)
     assert set(world.tickets) == set(world.state["findings"].values())
@@ -1623,22 +1639,40 @@ def test_judgements_outlive_a_commit_they_are_not_about(world: World) -> None:
     assert world.opened("aiko") == []
 
 
-@pytest.mark.parametrize("failure", ["ticket create", "ticket update"])
+@pytest.mark.parametrize(
+    "failure", ["ticket attachment upload", "ticket create", "ticket update"]
+)
 def test_an_incomplete_answer_is_asked_again_once(world: World, failure: str) -> None:
     claim(world)
     ticket = world.request("aiko", "独立")
     world.judge(ticket["url"], "aiko", opinion(world, ticket) | {"checks": {}})
     for _ in range(3):
         world.down.add(failure)
-        if failure == "ticket create":
-            with pytest.raises(RuntimeError, match="ticket create"):
+        if failure != "ticket update":
+            with pytest.raises(RuntimeError, match="not reachable"):
                 world.run()
+            assert world.opened("aiko") == [ticket]
         else:
             world.run()
     world.down.clear()
     world.run()
     assert "checks.scope" in world.request("aiko", "独立")["body"]
     assert world.opened("boss") == []
+
+
+def test_a_lost_judgement_ticket_is_found_before_uploading_again(world: World) -> None:
+    claim(world)
+    ticket = world.request("aiko", "独立")
+    world.judge(ticket["url"], "aiko", opinion(world, ticket))
+    world.lost.add("ticket create")
+    with pytest.raises(RuntimeError, match="no answer"):
+        world.run()
+    request = world.request("yuki", "根拠")
+    uploads = world.uploads.copy()
+    world.run()
+    assert world.uploads == uploads
+    assert world.request("yuki", "根拠") == request
+    assert not world.state["pending"]
 
 
 def test_a_request_about_changed_code_is_closed_later(world: World) -> None:
@@ -1760,8 +1794,9 @@ def whole_life(world: World, failing: int, *, done: bool) -> tuple[list, Json]:
             try:
                 world.run(call=call)
             except RuntimeError as error:
-                assert (
-                    len(calls) >= failing > 0 and calls[failing - 1] == "ticket create"
+                assert len(calls) >= failing > 0 and calls[failing - 1] in (
+                    "ticket attachment",
+                    "ticket create",
                 )
                 assert "not reachable" in str(error)
             for ticket in list(world.tickets.values()):
