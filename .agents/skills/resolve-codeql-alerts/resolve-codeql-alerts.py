@@ -14,19 +14,21 @@ be started at any time, again, or twice at once.
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from urllib.parse import unquote
 
 if __name__ != "__main__":
-    from guildbotics.guest.host_client import command_window
-    from guildbotics.intelligences.agent_runtime.wire import HostCallError
+    from guildbotics.runtime.member_service import HostCallError
 
 COMMAND_METADATA = {
     "description": {
@@ -132,6 +134,10 @@ class Problem(Exception):
 
 class Delay(Exception):
     """Something has not happened yet, such as an analysis still running."""
+
+
+class TicketFailure(Delay):
+    """Retry creation next time, but fail this run after the other work."""
 
 
 class Moved(Exception):
@@ -347,33 +353,31 @@ def bullets(items: Iterable[str]) -> str:
 class Host:
     """The operations of the registration, and the member's own commands."""
 
-    def __init__(self, call: Callable[..., Any], person: str) -> None:
-        self._call, self.person = call, person
-        self._ticket_steps = False
+    def __init__(self, context: Any) -> None:
+        self.person = context.person.person_id
+        self.service = context.get_member_service()
+        self.loop = asyncio.get_running_loop()
+        self.ticket_errors: list[str] = []
+
+    def wait(self, call: Any) -> Any:
+        """The synchronous pass runs in a worker. Use the command loop for I/O."""
+        return asyncio.run_coroutine_threadsafe(call, self.loop).result()
 
     def op(self, operation: str, **arguments: Any) -> Any:
         try:
-            return self._call("registered", operation=operation, arguments=arguments)
+            return self.wait(self.service.registered(operation, **arguments))
         except HostCallError as error:
             known = {"refused": Problem, "conflict": Moved}
             raise known.get(error.category, Delay)(str(error)) from error
 
     def member(self, *arguments: str, content: str | None = None) -> Any:
-        if arguments[:2] == ("ticket", "create") and not self._ticket_steps:
-            self.member("help", "--section", "Creating a ticket")
-            self._ticket_steps = True
-        command = [*arguments, "--person", self.person]
-        if content is not None:
-            command.append("--content-stdin")
         try:
-            result = self._call("member", arguments=command, stdin=content or "")
+            result = self.wait(self.service.run(*arguments, stdin=content))
         except HostCallError as error:
             raise Delay(str(error)) from error
-        if result["exit_code"]:
-            raise Delay(f"{' '.join(arguments[:2])}: {result['stderr'].strip()}")
-        if arguments[0] == "help":
-            return result["stdout"]
-        return json.loads(result["stdout"])
+        if result.exit_code:
+            raise Delay(f"{' '.join(arguments[:2])}: {result.stderr.strip()}")
+        return json.loads(result.stdout)
 
     def pages(self, group: str, resource: str, subject: str, **params: Any) -> list:
         items: list[Json] = []
@@ -889,11 +893,14 @@ class Upkeep:
         key: str,
         find: Callable[[str], Any],
         act: Callable[[str], Any],
+        prepare: Callable[[], None] | None = None,
     ) -> Any:
         """Do what must not be done twice. When an earlier run may have done it
         without learning so, what is there decides."""
         done = find(self.marker(key)) if key in self.state["pending"] else None
         if done is None:
+            if prepare:
+                prepare()
             self.state["pending"][key] = stamp()
             self.save()
             done = act(self.marker(key))
@@ -913,15 +920,37 @@ class Upkeep:
         )
         return found[0] if found else None
 
-    def open_ticket(self, key: str, title: str, person: str, body: str) -> Json:
-        def act(marker: str) -> Json:
-            return self.host.member(
-                *("ticket", "create", "--tracker", self.path, "--title", title),
-                *("--assignee", person, "--lane", "ready", "--human-approved"),
-                content=f"{body}\n\n<!-- {marker} -->",
-            )
+    @contextmanager
+    def ticket_step(self, title: str) -> Iterator[None]:
+        try:
+            yield
+        except (Delay, OSError) as error:
+            self.host.ticket_errors.append(f"{self.name}: {title}: {error}")
+            raise TicketFailure(f"{title}: {error}") from error
 
-        return self.once(key, self.marked, act)
+    def open_ticket(
+        self,
+        key: str,
+        title: str,
+        person: str,
+        body: str,
+        attachment: Callable[[], str] | None = None,
+    ) -> Json:
+        def prepare() -> None:
+            nonlocal body
+            if attachment:
+                with self.ticket_step(title):
+                    body += f"\n\n資料: {attachment()}"
+
+        def act(marker: str) -> Json:
+            with self.ticket_step(title):
+                return self.host.member(
+                    *("ticket", "create", "--tracker", self.path, "--title", title),
+                    *("--assignee", person, "--lane", "ready", "--human-approved"),
+                    content=f"{body}\n\n<!-- {marker} -->",
+                )
+
+        return self.once(key, self.marked, act, prepare)
 
     def comment(
         self, key: str, group: str, url: str, body: str, revision: int = 0
@@ -2078,6 +2107,7 @@ class Upkeep:
         """Ask on a new ticket. What was asked before stays until that is there."""
         number = rec["alert"]["number"]
         parts = [row(rec["alert"]), rec["alert"]["message"]]
+        attachment = None
         if role == "owner":
             parts += [
                 f"メンバーだけでは決められませんでした。\n\n{note}",
@@ -2098,11 +2128,12 @@ class Upkeep:
             }
             if role == "final":
                 material["judgements"] = rec["judgements"]
-            link = self.attach_file(f"codeql-{number}-{role}", material)
+
+            attachment = partial(self.attach_file, f"codeql-{number}-{role}", material)
             parts += [
                 TASKS[role],
                 note,
-                f"判定するコミット: `{rec['head_sha']}`\n\n資料: {link}",
+                f"判定するコミット: `{rec['head_sha']}`",
                 "コードは変えず、resolve-codeql-alerts スキルの「Answering a judgement request」に従って、このチケットへのコメントで回答してください。チケットは仕組みが閉じます。",
             ]
         ticket = self.open_ticket(
@@ -2110,6 +2141,7 @@ class Upkeep:
             f"CodeQL の指摘 #{number} の判定: {ROLES[role]}",
             person,
             "\n\n".join(part for part in parts if part),
+            attachment,
         )
         account = (ticket["assignee"] or {}).get("name", "")
         self.withdraw(rec)
@@ -2541,11 +2573,12 @@ class Upkeep:
 
     def details(self, alerts: list[Json], pull: int, head: str) -> str:
         evidence = {str(a["number"]): self.material(a, pull, head) for a in alerts}
+        link = self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
         if not pull:
             self.state["materials"].update(
                 {n: self.coverage(item) for n, item in evidence.items()}
             )
-        return self.attach_file(f"codeql-findings-{pull}-{head[:12]}", evidence)
+        return link
 
     @staticmethod
     def coverage(item: Json) -> Json:
@@ -2921,6 +2954,7 @@ class Upkeep:
                 self.progress[url] = self.follow_up(tickets[url], batch, analyzed)
             except Delay, Problem:
                 self.progress[url] = UNREAD
+        failed = []
         for (rule, person), found in groups.items():
             rows = [
                 row(alert) + (f"\n  {alert['why']}" if alert["why"] else "")
@@ -2939,20 +2973,24 @@ class Upkeep:
                 )
                 for alert in found
             }
-            ticket = self.open_ticket(
-                f"finding:{'-'.join(f'{number}.{n}' for number, n in tried.items())}",
-                f"CodeQL の指摘に対応する: {rule}（{len(found)} 件）",
-                person,
-                f"`{self.branch}` の {analyzed[:12] or '以前の解析'} で見つかった指摘です。\n\n{bullets(rows)}\n\n"
-                + (
-                    f"対応中の PR（続きはここで進める）:\n{bullets(sorted(repairs))}\n\n"
-                    if repairs
-                    else ""
+            try:
+                ticket = self.open_ticket(
+                    f"finding:{'-'.join(f'{number}.{n}' for number, n in tried.items())}",
+                    f"CodeQL の指摘に対応する: {rule}（{len(found)} 件）",
+                    person,
+                    f"`{self.branch}` の {analyzed[:12] or '以前の解析'} で見つかった指摘です。\n\n{bullets(rows)}\n\n"
+                    + (
+                        f"対応中の PR（続きはここで進める）:\n{bullets(sorted(repairs))}\n\n"
+                        if repairs
+                        else ""
+                    )
+                    + "resolve-codeql-alerts スキルの「Handling a finding」に従ってください。原因ごとに 1 つの PR で直し、"
+                    "依存更新など別の変更を混ぜないでください。",
+                    partial(self.details, found, 0, analyzed or self.main),
                 )
-                + f"資料: {self.details(found, 0, analyzed or self.main)}\n\n"
-                "resolve-codeql-alerts スキルの「Handling a finding」に従ってください。原因ごとに 1 つの PR で直し、"
-                "依存更新など別の変更を混ぜないでください。",
-            )
+            except TicketFailure as error:
+                failed.append(str(error))
+                continue
             self.notes.append(f"新しく割り当てました（{person}）: {ticket['url']}")
             for number, n in tried.items():
                 known[number], self.state["tried"][number] = ticket["url"], n
@@ -2961,6 +2999,9 @@ class Upkeep:
                     rec["again"] = ""
             self.save()
         self.save()
+        if failed:
+            # Keep the final channel report for the pass that knows all tickets.
+            raise Delay("\n".join(failed))
         return checked, Counter(alert["severity"] for alert in alerts)
 
     def pull_findings(self) -> None:
@@ -3150,9 +3191,8 @@ def _moment(at: str) -> datetime:
     return datetime.fromisoformat(at)
 
 
-def maintain(call: Callable[..., Any], person: str) -> str:
+def maintain(host: Host) -> str:
     """Run one pass over every repository the command is registered for."""
-    host = Host(call, person)
     texts = []
     for repository in host.op("repositories"):
         try:
@@ -3163,13 +3203,13 @@ def maintain(call: Callable[..., Any], person: str) -> str:
             )
         except Moved:
             texts.append(f"{repository['repository']}: 別の実行が先に進めました。")
+    if host.ticket_errors:
+        raise RuntimeError("\n".join(host.ticket_errors))
     return "\n\n".join(texts)
 
 
-def main(context: Any) -> str:
-    client = command_window()
-    assert client is not None
-    return maintain(client.call, context.person.person_id)
+async def main(context: Any) -> str:
+    return await asyncio.to_thread(maintain, Host(context))
 
 
 if __name__ == "__main__":
