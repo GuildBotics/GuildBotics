@@ -25,7 +25,9 @@ func (a *API) registrationProtection(path string) string {
 	if path == a.identityRoot || sameDirectory(path, a.identityRoot) {
 		return "identity"
 	}
-	if current := a.Selected().Workspace; path == current || sameDirectory(path, current) {
+	// An earlier version could register the selected directory in a second case
+	// on Windows, which can be forgotten.
+	if current := a.Selected().Workspace; path == current || !base.SamePath(path, current) && sameDirectory(path, current) {
 		return "active"
 	}
 	return ""
@@ -182,6 +184,9 @@ func (a *API) storage(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		next, e := environment.NewWorkspaceLocation(req.To, a.intelligenceHome())
+		if e == nil {
+			next, e = workspace.Spelled(a.data, next)
+		}
 		if e == nil {
 			e = a.moveStorage(app, req.Name, root, next)
 		}

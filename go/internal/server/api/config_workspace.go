@@ -264,6 +264,9 @@ func (a *API) selectWorkspace(requested, lang string) switchResult {
 	if err != nil {
 		return switchResult{refused: &commands.Refusal{Status: 400, Code: "unsafe_host_path", Reason: environment.Spoken(err, lang)}}
 	}
+	if root, err = workspace.Spelled(a.data, root); err != nil {
+		return switchResult{err: err}
+	}
 	// Recheck under the final lock: another switch may have completed
 	// before we acquired exclusive access.
 	previous := a.Selected().Workspace

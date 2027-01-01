@@ -380,13 +380,18 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 		if target == "" {
 			target = location
 		}
-		moves[location] = target
-		if targets[i], err = base.HostDirectory(target, true); err != nil {
+		if target, err = base.HostDirectory(target, true); err != nil {
 			return err
 		}
-		if slices.Contains(targets[:i], targets[i]) {
+		if slices.ContainsFunc(targets[:i], func(other string) bool { return base.SamePath(other, target) }) {
 			return invalid
 		}
+		if i > 0 {
+			if target, err = workspace.Spelled(data, target); err != nil {
+				return err
+			}
+		}
+		moves[location], targets[i] = target, target
 	}
 	// Staging writes into each workspace and beside the code host, so no
 	// destination may lie inside another before anything is written.
@@ -637,9 +642,14 @@ func liveRoots(data string) (dataRoots, error) {
 	if err != nil {
 		return dataRoots{}, err
 	}
-	registered = slices.DeleteFunc(registered, func(root string) bool { return root == identity })
 	slices.Sort(registered)
-	roots := append([]string{identity}, slices.Compact(registered)...)
+	roots := []string{identity}
+	for _, root := range registered {
+		// Windows can hold one directory in two cases.
+		if !slices.ContainsFunc(roots, func(other string) bool { return base.SamePath(other, root) }) {
+			roots = append(roots, root)
+		}
+	}
 	return dataRoots{Files: roots, Locations: roots}, nil
 }
 

@@ -71,7 +71,10 @@ func (e cliEntry) workspace(ctx context.Context, action string, options workspac
 		if err != nil {
 			return err
 		}
-		if err := e.useWorkspace(ctx, data, root); err != nil {
+		if root, err = workspace.Spelled(data, root); err == nil {
+			err = e.useWorkspace(ctx, data, root)
+		}
+		if err != nil {
 			return client.RegistryError(err, e.language)
 		}
 	} else {

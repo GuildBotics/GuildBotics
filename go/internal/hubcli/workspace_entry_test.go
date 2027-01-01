@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -96,6 +97,37 @@ func TestWorkspaceCLISelectsAndReportsWithoutReadingBrokenGrants(t *testing.T) {
 				t.Errorf("missing %s: %s", field, got)
 			}
 		}
+	}
+}
+
+func TestWorkspaceCLIRegistersADirectoryOnceInAnyCase(t *testing.T) {
+	t.Parallel()
+	root := realTempDir(t)
+	named, other := filepath.Join(root, "Work"), filepath.Join(root, "work")
+	if err := os.Mkdir(named, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{named}
+	if _, err := os.Stat(other); os.IsNotExist(err) {
+		// Linux tells the cases apart: these are two workspaces.
+		if err := os.Mkdir(other, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		want = []string{other, named}
+	}
+	// The shared settings are in the workspace, named in the other case.
+	env := cliTestEnv(t).With("LANGUAGE", "en", base.HomeEnv, filepath.Join(root, "machine"), base.IdentityRootEnv, other)
+	for _, path := range []string{other, named} {
+		if out, err := basetest.Command(t, "guildbotics", env, "workspace", "use", path).CombinedOutput(); err != nil {
+			t.Fatalf("use %s: %v %s", path, err, out)
+		}
+	}
+	data := filepath.Join(root, "machine", "data")
+	if got, err := workspace.Registered(data); err != nil || !slices.Equal(got, want) {
+		t.Errorf("registered %v: %v", got, err)
+	}
+	if got, err := workspace.ReadActive(data); err != nil || got != named {
+		t.Errorf("selected %q: %v", got, err)
 	}
 }
 

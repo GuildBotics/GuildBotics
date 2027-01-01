@@ -40,6 +40,7 @@ device	go/internal/base/home.go rootFrom path x1
 component	go/internal/base/hostdir_windows.go Dir.Link os.Link x1
 component	go/internal/base/hostdir_windows.go Dir.Remove os.Remove x1
 component	go/internal/base/hostdir_windows.go Dir.removeTree os.RemoveAll x1
+component	go/internal/base/hostpath.go DiskName filepath.EvalSymlinks x1
 component	go/internal/base/hostpath.go HostDirectory os.Lstat x1
 component	go/internal/base/hostpath.go PathWithin filepath.EvalSymlinks x1
 component	go/internal/base/hostpath.go PathWithin os.Stat x2

@@ -39,6 +39,9 @@ func Restore(data, root, configDir string) (string, error) {
 	if err != nil || workspace == "" {
 		return "", err
 	}
+	if workspace, err = Spelled(data, workspace); err != nil {
+		return "", err
+	}
 	return workspace, Register(data, workspace)
 }
 
@@ -141,6 +144,27 @@ func registryError(path string, err error) error {
 	return &RegistryError{path, err}
 }
 
+// Spelled is the plain path workspace as the registry spells it, else as the
+// disk does. Other records name a workspace by its registered spelling, so
+// selecting it in another case must not change that.
+func Spelled(data, workspace string) (string, error) {
+	locations, err := Registered(data)
+	if err != nil {
+		return "", err
+	}
+	// An earlier version could register one directory in two cases.
+	if slices.Contains(locations, workspace) {
+		return workspace, nil
+	}
+	named := base.DiskName(workspace)
+	for _, location := range locations {
+		if base.SamePath(location, named) {
+			return location, nil
+		}
+	}
+	return named, nil
+}
+
 // Register remembers workspace in the machine's registry.
 func Register(data, workspace string) error {
 	_, err := Add(data, workspace)
@@ -155,7 +179,7 @@ func Add(data, workspace string) (bool, error) {
 	}
 	added := false
 	_, err = updateRegistry(data, func(locations []string) ([]string, bool) {
-		if slices.Contains(locations, workspace) {
+		if slices.ContainsFunc(locations, func(l string) bool { return base.SamePath(l, workspace) }) {
 			return locations, false
 		}
 		added = true
