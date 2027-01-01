@@ -190,45 +190,94 @@ func TestRelocateCopiedHub(t *testing.T) {
 	}
 }
 
-// A Hub without upstream accounts has only its webhook to tell a wrong old
-// path by.
-func TestRelocateRefusesAnotherPathsWebhook(t *testing.T) {
-	machine, host, identity := realTempDir(t), realTempDir(t), realTempDir(t)
-	t.Setenv(base.HomeEnv, machine)
-	t.Setenv(base.IdentityRootEnv, identity)
-	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
-	t.Setenv("LANGUAGE", "en")
-	keys := &relocationKeys{}
-	invoke := func(out *bytes.Buffer, args []string) int {
-		return runCLI(args, out, out, func(string, string) config.Keychain { return keys })
-	}
-	vault := branvilvault.New(identity, machine, keys)
-	old := filepath.Join(machine, "gone")
-	oldHost := filepath.Join(old, "code")
-	source, dest := branvil.NewSecrets(vault, oldHost).Webhook(), branvil.NewSecrets(vault, host).Webhook()
-	const value = "http://127.0.0.1/fixture"
-	if err := vault.Set(source, value); err != nil {
+// Another code host keeps its webhook in the same identity. The copied
+// data tells a wrong old path, with or without a webhook to move.
+func TestRelocateChecksTheOldCodeHost(t *testing.T) {
+	git, err := exec.LookPath("git")
+	if err != nil {
 		t.Fatal(err)
 	}
-	relocate := func(from string) (int, string) {
-		var out bytes.Buffer
-		code := invoke(&out, []string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", from})
-		return code, out.String()
-	}
-	if code, out := relocate(filepath.Join(old, "wrong")); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_missing")) {
-		t.Fatalf("exit %d: %s", code, out)
-	}
-	if got, found, err := vault.Get(source); err != nil || !found || got != value {
-		t.Fatal("changed webhook", found, err)
-	}
-	// The second run is a retry of a finished one.
-	for range 2 {
-		if code, out := relocate(oldHost); code != 0 {
-			t.Fatalf("exit %d: %s", code, out)
-		}
-		if got, found, err := vault.Get(dest); err != nil || !found || got != value {
-			t.Fatal("missing webhook", found, err)
-		}
+	for _, set := range []bool{true, false} {
+		t.Run(map[bool]string{true: "webhook", false: "no webhook"}[set], func(t *testing.T) {
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			machine, identity, next := realTempDir(t), realTempDir(t), realTempDir(t)
+			data, old := filepath.Join(machine, "data"), filepath.Join(machine, "gone")
+			before := filepath.Join(old, "workspace")
+			at, other := filepath.Join(old, "code"), filepath.Join(machine, "other")
+			must(os.MkdirAll(at, 0700))
+			must(os.MkdirAll(other, 0700))
+			t.Setenv(base.HomeEnv, machine)
+			t.Setenv(base.IdentityRootEnv, identity)
+			t.Setenv("LANGUAGE", "en")
+			must(workspace.WriteActive(data, before))
+			keys := &relocationKeys{}
+			vault := branvilvault.New(identity, machine, keys)
+			hook := func(host string) string { return branvil.NewSecrets(vault, host).Webhook() }
+			hooks := map[string]string{hook(other): "http://127.0.0.1/other"}
+			if set {
+				hooks[hook(at)] = "http://127.0.0.1/moved"
+			}
+			for name, value := range hooks {
+				must(vault.Set(name, value))
+			}
+			cfg, err := branvil.LoadConfig("", at)
+			must(err)
+			svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+			must(err)
+			must(svc.RegisterExecutionRoot(before, "Original"))
+			must(svc.Close())
+
+			check := func(host, root string) {
+				t.Helper()
+				for name, value := range hooks {
+					if got, found, err := vault.Get(name); err != nil || !found || got != value {
+						t.Fatal("webhook", found, err)
+					}
+				}
+				if roots, err := workspace.Registered(data); err != nil || !slices.Equal(roots, []string{root}) {
+					t.Fatal(roots, err)
+				}
+				if roots, err := executionRoots(host); err != nil || !slices.Equal(roots, []string{root}) {
+					t.Fatal(roots, err)
+				}
+			}
+			relocate := func(from string) (int, string) {
+				var out bytes.Buffer
+				code := runCLI([]string{"server", "hub-data", "relocate", "--from-home", old, "--from-code-host", from, "--workspace", before + "=" + next},
+					&out, &out, func(string, string) config.Keychain { return keys })
+				return code, out.String()
+			}
+			// The second move follows without a start in between.
+			root := before
+			for _, host := range []string{filepath.Join(machine, "first"), filepath.Join(machine, "second")} {
+				must(os.Rename(at, host))
+				t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
+				for _, wrong := range []string{filepath.Join(old, "wrong"), other} {
+					if code, out := relocate(wrong); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", at)) {
+						t.Fatalf("exit %d: %s", code, out)
+					}
+					check(host, root)
+				}
+				if set {
+					hooks[hook(host)] = hooks[hook(at)]
+					delete(hooks, hook(at))
+				}
+				root = next
+				// The second run is a retry of a finished one.
+				for range 2 {
+					if code, out := relocate(at); code != 0 {
+						t.Fatalf("exit %d: %s", code, out)
+					}
+					check(host, root)
+				}
+				at = host
+			}
+		})
 	}
 }
 
