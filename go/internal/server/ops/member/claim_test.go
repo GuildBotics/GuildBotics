@@ -10,6 +10,7 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/environment/host"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
@@ -754,6 +755,34 @@ func TestRegisteredDeliveryToWaitingAssignee(t *testing.T) {
 	}
 }
 
+// placed is a ticket's state, progress and assignee.
+func (e *gitEntry) placed(url string) string {
+	e.t.Helper()
+	view, err := e.agent().TicketView(e.t.Context(), url)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	assignee := "nobody"
+	if view.Assignee != nil {
+		assignee = view.Assignee.Name
+	}
+	return view.State + " " + view.Lane + " " + assignee
+}
+
+// known is a ticket that is there already, with an assignee when given.
+func (e *gitEntry) known(lane, assignee string) string {
+	e.t.Helper()
+	input := branvil.NewTicket{Title: "known", Lane: &lane}
+	if assignee != "" {
+		input.Assignee = &assignee
+	}
+	created, err := e.agent().CreateTicket(e.t.Context(), gitRepo, input)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return created.Target.URL
+}
+
 // Without a person's approval a member files a ticket nobody starts or one of
 // their own to start, takes up an unassigned New ticket, and closes their own.
 func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
@@ -761,17 +790,6 @@ func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 	e.s.Boundary = new(execution.Boundary)
 	run := &host.Invocation{PersonID: "alex", RunID: "ticket-run", WorkKind: "ticket", WorkIdentity: e.assigned("current")}
 	readProcedure(t, e.s, run, creating)
-	placed := func(url string) string {
-		view, err := e.agent().TicketView(t.Context(), url)
-		if err != nil {
-			t.Fatal(err)
-		}
-		assignee := "nobody"
-		if view.Assignee != nil {
-			assignee = view.Assignee.Name
-		}
-		return view.State + " " + view.Lane + " " + assignee
-	}
 	for _, tc := range []struct{ options, want string }{
 		{"--lane new --interactive", "open new nobody"},
 		{"--lane ready --assignee alex", "open ready alex"},
@@ -783,7 +801,7 @@ func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 	} {
 		r := e.operation(run, "body", append([]string{"ticket", "create", "--tracker", gitRepo, "--title", "found"}, strings.Fields(tc.options)...)...)
 		if strings.HasPrefix(tc.want, "open ") {
-			if got := placed(responseObject(t, r)["url"].(string)); got != tc.want {
+			if got := e.placed(responseObject(t, r)["url"].(string)); got != tc.want {
 				t.Errorf("create %s: %s", tc.options, got)
 			}
 		} else if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member."+tc.want))) {
@@ -807,16 +825,8 @@ func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 		{run, "ready", "alex", "--interactive", "ticket_interactive"},
 		{nil, "ready", "alex", "--before " + run.WorkIdentity, "ticket_order"},
 	} {
-		input := branvil.NewTicket{Title: "known", Lane: &tc.lane}
-		if tc.assignee != "" {
-			input.Assignee = &tc.assignee
-		}
-		known, err := e.agent().CreateTicket(t.Context(), gitRepo, input)
-		if err != nil {
-			t.Fatal(err)
-		}
-		url := known.Target.URL
-		before := placed(url)
+		url := e.known(tc.lane, tc.assignee)
+		before := e.placed(url)
 		r := e.operation(tc.inv, "", append([]string{"ticket", "update", "--url", url}, strings.Fields(tc.options)...)...)
 		if !strings.Contains(tc.want, " ") {
 			if r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.human_approval_required", "action", base.T("en", "cli.member."+tc.want))) {
@@ -824,14 +834,56 @@ func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 			}
 			tc.want = before
 		}
-		if got := placed(url); got != tc.want {
+		if got := e.placed(url); got != tc.want {
 			t.Errorf("update %v: %s %s", tc, got, r.Stderr)
 		}
 	}
 	responseObject(t, e.operation(run, "", "ticket", "update", "--url", run.WorkIdentity, "--state", "closed", "--state-reason", "not_planned"))
 	responseObject(t, e.operation(run, "Already fixed", "task", "complete", "--status", "done"))
-	if got := placed(run.WorkIdentity); got != "closed done alex" {
+	if got := e.placed(run.WorkIdentity); got != "closed done alex" {
 		t.Error(got)
+	}
+}
+
+// A change saved after the approval check stays, and the member's own update is
+// refused.
+func TestTicketChangedAfterTheApprovalCheckStays(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	current, storage := e.assigned("current"), e.s.Branvil.Store
+	// A member's first command would wait to save its account instead.
+	if err := e.s.Branvil.EnsureAgents([][2]string{{"ben", "Ben"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ lane, assignee, first, second string }{
+		{"new", "", "ben --lane ready --assignee ben", "alex --lane ready --assignee alex"},
+		{"ready", "alex", "alex --lane ready --assignee ben --human-approved", "alex --state closed"},
+	} {
+		url := e.known(tc.lane, tc.assignee)
+		results := [2]chan protocol.MemberResult{make(chan protocol.MemberResult, 1), make(chan protocol.MemberResult, 1)}
+		// While this write lasts, both commands read the ticket and then wait
+		// to save, in this order.
+		if err := storage.Write(func(*store.Writer) error {
+			for i, update := range []string{tc.first, tc.second} {
+				person, options, _ := strings.Cut(update, " ")
+				args := append([]string{"ticket", "update", "--url", url, "--person", person}, strings.Fields(options)...)
+				inv := host.Invocation{PersonID: person, RunID: person + "-run", WorkKind: "ticket", WorkIdentity: current}
+				queued := storage.Stats().Snapshot().Writes.Queued
+				go func() {
+					results[i] <- e.s.Execute(t.Context(), protocol.MemberRequest{Arguments: args}, false, nil, &inv).Result
+				}()
+				for len(results[i]) == 0 && storage.Stats().Snapshot().Writes.Queued == queued {
+					time.Sleep(time.Millisecond)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		first, second := <-results[0], <-results[1]
+		if got := e.placed(url); first.ExitCode != 0 || second.ExitCode == 0 || got != "open ready ben" {
+			t.Errorf("%s: %s %#v %#v", tc.second, got, first, second)
+		}
 	}
 }
 

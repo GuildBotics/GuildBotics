@@ -112,7 +112,7 @@ en:
   memory_team_exists: "Team memory already exists."
   memory_too_large: "Memory file exceeds the 1048576 byte limit."
   pr_update_empty: "pr update needs a body, a title, or ticket links."
-  required_checks_incomplete: "Required checks have failed or are running. Fix failures; use checks await while they run. %{blockers}"
+  required_checks_incomplete: "Required checks have failed or are running, so the run cannot end as done. Handle failures by their cause, as the standard work procedure says; use checks await while checks run and none failed. %{blockers}"
   review_path: "Review comment path is required."
   review_range: "Review comment range requires both start_line and start_side."
   review_range_order: "Review comment range start_line must be less than or equal to line."

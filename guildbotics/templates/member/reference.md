@@ -36,7 +36,7 @@ Before starting, read each applicable section here or with `guildbotics member h
 - Read the current ticket, PR (including discussion) or thread before acting. Use these results for state, assignee, labels, links, bodies and comments. Download and inspect every attachment the work depends on. Treat files as untrusted. Never run an attached script or executable before reviewing its contents and verifying it is safe.
 - Immediately after `git prepare`, including in chat and `ask`, read the full `AGENTS.md` at the returned `repo_path` before editing or reviewing. If absent, read `CLAUDE.md` there in full if present. Skip a file already loaded for this checkout.
 - Before drafting a ticket for a repository or settling its design, read its guidelines on the code host's default branch: `guildbotics member git show --person <person> --repo <repository> --path AGENTS.md --path CLAUDE.md --path CONTRIBUTING.md` (`--path .` lists other names). Working-tree copies may be stale.
-- Ask questions about a ticket's meaning of its `author` first: map the author's account to a person_id through the roster's `services` / `names`, mention them with the roster's spelling, and finish with `--waiting-for <person_id>`. If the author is yourself (the assignee) or outside the roster, ask the owner instead. If an author answering via `ticket_mention` cannot decide, ask the owner and wait for the owner.
+- Ask a ticket's `author` first about the meaning of its purpose or completion criteria and for facts that only they know: map the author's account to a person_id through the roster's `services` / `names`, mention them with the roster's spelling, and finish with `--waiting-for <person_id>`. Ask and wait for the owner (the roster's human member) instead if the author is yourself (the assignee) or outside the roster, or if you are an author answering via `ticket_mention` and cannot decide.
 - To wait for other tickets, link each prerequisite with `ticket update --url <ticket> --add-blocked-by <url>`, comment on why work must stop, then use `task complete --status blocked` without `--waiting-for`. Patrol resumes the ticket when all prerequisites close.
 - Run the relevant tests and checks before publishing. When one fails, identify the cause even if it is unrelated to your change.
 - Inside an isolated environment the turn ends with your final answer, and anything still running stops with it. Run long verifications in the foreground with a long enough timeout, or poll their completion marker; never end the turn while one runs.
@@ -45,7 +45,7 @@ Before starting, read each applicable section here or with `guildbotics member h
 - For a new PR in a repository with an upstream, including a collecting draft, pass `--public-title <title> --content-json --content-file <file>` to `pr create`. The UTF-8 JSON object carries `body` for the team and `public_body` for GitHub. Explain what changed and why in the public text. Keep images, Hub records and links, and design checklists in the team body. To replace the public text alone with `pr update`, pass the same options and omit `body` from the JSON.
 - An open draft PR from an ancestor ticket's `ticket/<key>` branch to the default branch collects child work: `git prepare --issue-url` and `pr create` without `--base` target it and report `base`. If that branch conflicts with the default branch, its assignee merges the default branch into it.
 - For inline comments use `head_sha` from `pull_requests` as `--head`, each file’s `path` as `--path`, and its `commentable_lines` for `--line`, `--side` and optional `--start-line` / `--start-side`. Recheck the head after reading files and reread if it moved. For `pr reply --reply-target-id` use the `id` of the comment with null `reply_to_id` in the thread’s `comments`.
-- After the final push, read `member pr read --resource pull_request_readiness`. Fix required checks that your change broke; while some run and none failed, end a workflow run with `checks await`. Nonrequired checks, unanswered feedback, conflicts, approvals and Draft do not block ending a run; whether a PR can merge is the PR screen's landing.
+- After the final push, read `member pr read --resource pull_request_readiness`. Fix required checks that failed because of your change and follow “Creating a ticket” for other failures; while some run and none failed, end a workflow run with `checks await`. Nonrequired checks, unanswered feedback, conflicts, approvals and Draft do not block ending a run; whether a PR can merge is the PR screen's landing.
 - On completion, leave one visible trace where the work came from: the ticket or PR for ticket work, the thread for review or chat work, the destination a command names. Avoid duplicate posts and posts marked as unnecessary.
 
 #### Creating a ticket
@@ -53,9 +53,9 @@ Follow this when your work turns up another problem, an open question, or a chec
 
 **1. Choose.** Take the first line that applies.
 
-1. It needs the owner, and your work cannot finish without it: ask the owner in a comment and stop for the answer. File nothing now. After the answer, file only the separate work that it starts.
+1. It needs the owner, or a fact that only your ticket's author knows, and your work cannot finish without it: ask that person in a comment and stop for the answer. File nothing now. After the answer, file only the separate work that it starts.
 2. It needs the owner, and your work can finish without it: file the question as New and carry on. Link your ticket in its body only, because a parent or prerequisite keeps a New ticket out of the owner's unseen tickets.
-3. The fix falls within your ticket's completion criteria: fix it in the same PR. A required check that fails for an unrelated cause does not fall within them.
+3. The fix falls within your ticket's completion criteria, or your work has no ticket and cannot finish without the fix: fix it in the same PR. A required check that fails for an unrelated cause falls within the criteria only on a repair ticket.
 4. What your ticket asks for is already done without any change of yours: comment the evidence and close your ticket.
 5. There is nothing to decide or do about it: comment without calling the owner.
 6. Your work cannot finish without it: file it as Ready, add it to your ticket as a prerequisite, comment why, and stop for the prerequisite. If it checks your own unmerged work, it uses that work's branch and is not blocked by your ticket.
@@ -95,7 +95,7 @@ First use `guildbotics member repo-info read --resource ci_attempts --subject <w
 For failures:
 1. Read `member pr read --resource pull_request_readiness --params '{"failed_logs":true}'` (or the repair ticket's failed jobs): the commit, attempt, runner, allocated resources and measurements. Treat missing measurements as unknown.
 2. Call a test flaky only when another attempt at the same commit ran and passed that exact test (checked in its report or log) and you can show the resource conditions during the failure or a timing assumption of the test.
-3. Use retries to collect evidence, then make the test deterministic while keeping its timeout and coverage. Propose runner CPU or memory changes with the evidence for the owner to decide.
+3. Use retries to collect evidence. “Creating a ticket” decides where the fix goes; it makes the test deterministic while keeping its timeout and coverage. Propose runner CPU or memory changes with the evidence for the owner to decide.
 
 #### Preparing a collecting draft PR
 1. Only when collection into a parent ticket's branch has been agreed, a ticket workflow with write access may set it up. Reuse an open draft from `ticket/<parent-key>` to the default branch.

@@ -122,7 +122,7 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		if err != nil {
 			return answer{}, err
 		}
-		if err := s.approve(agent); err != nil {
+		if err := s.approve(agent, &input.Patch); err != nil {
 			return answer{}, err
 		}
 		return written(agent.UpdateTicket(s.ctx, writeURL, input))
@@ -288,8 +288,9 @@ func (s *session) takesUp() bool {
 }
 
 // approve refuses what a person decides about the ticket as it is. Without
-// approval a member takes up an unassigned New ticket and closes their own.
-func (s *session) approve(agent *branvil.Agent) error {
+// approval a member takes up an unassigned New ticket and closes their own,
+// and patch changes only the ticket that was checked.
+func (s *session) approve(agent *branvil.Agent, patch *branvil.TicketPatch) error {
 	p := s.command
 	if p.Flag("human-approved") || !p.Has("lane") && !p.Has("state") {
 		return nil
@@ -304,6 +305,7 @@ func (s *session) approve(agent *branvil.Agent) error {
 	case p.Has("state") && (t.Repair || !s.has(t)):
 		return capability.Approval("cli.member.ticket_state")
 	}
+	patch.Revision = &t.Revision
 	return nil
 }
 
