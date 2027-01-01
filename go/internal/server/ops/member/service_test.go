@@ -274,7 +274,7 @@ func TestMemberReadOnlyGuestAndFilesStayWithinTheInvocation(t *testing.T) {
 	}
 	select {
 	case request := <-received:
-		mountedGuestCheck(t, "attachment_upload")(request.Argv)
+		checkMountedGuest(t, "attachment_upload", request.Argv)
 		if !slices.Contains(request.Argv, "__init__.py") || request.Cwd != "/workspace" || !bytes.Equal(request.Stdin, nil) {
 			t.Fatalf("%#v", request)
 		}
@@ -937,7 +937,7 @@ func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T
 	}
 	select {
 	case job := <-done:
-		mountedGuestCheck(t, "artifact_archive")(job.Argv)
+		checkMountedGuest(t, "artifact_archive", job.Argv)
 		if !slices.Contains(job.Argv, dest) || !bytes.Equal(job.Stdin, []byte("\x89PNG\r\n\x1a\nraw\x00\xff")) {
 			t.Fatal(job.Argv)
 		}
