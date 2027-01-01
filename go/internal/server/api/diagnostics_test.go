@@ -294,6 +294,12 @@ func TestMemberStatusSharesTicketLimitsUntilUsageRecovers(t *testing.T) {
 		}
 	}
 	known, unknown := map[string]any{"retry_after_at": future}, map[string]any{"retry_after_at": ""}
+	mapping := filepath.Join(f.config(), "team/members/mira/intelligences/brain_mapping.yml")
+	replaceFixtureFile(t, mapping, "agent: {kind: ai_cli, cli_agent: gone}\n")
+	check(map[string]any{member: known, "sky": unknown})
+	if err := os.Remove(mapping); err != nil {
+		t.Fatal(err)
+	}
 	check(map[string]any{"mira": known, member: known, "sky": unknown})
 	_, answers := usageProbes(t, f, "codex")
 	answers["codex"] <- "fixture"

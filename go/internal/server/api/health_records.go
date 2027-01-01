@@ -173,8 +173,8 @@ func (a *API) memberStatus(w http.ResponseWriter, r *http.Request) {
 			}
 			reset, limited, err := current.Ticket(roots, m.PersonID, team.Language)
 			if err != nil {
-				a.diagnosticResult(w, r, nil, err)
-				return
+				a.log.Warn("cannot check ticket limits", "person", m.PersonID, "error", err)
+				continue
 			}
 			if limited {
 				limits[m.PersonID] = map[string]string{"retry_after_at": reset}
