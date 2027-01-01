@@ -65,7 +65,8 @@ interface Props {
   /** Puts a card in its lane just before or after another ticket. */
   onPlace: (card: Card, at: Place) => void;
   onEdit: (edit: Edit, card: string) => void;
-  feedback: { card: string; content: ReactNode } | null;
+  /** What is said of a card: in the panel while it is open, if the change was made there. */
+  feedback: { card: string; inPanel?: boolean; content: ReactNode } | null;
   onAdd: (card: Card, addition: Addition) => void;
   /** A ticket to bring into view once the figure shows it (a new one); `onRevealed` is called then. */
   reveal: string | null;
@@ -75,6 +76,8 @@ interface Props {
     marked: ReadonlySet<string>;
     onClose: () => void;
     onAdd?: () => void;
+    /** Moves a row's ticket to the top of Ready. */
+    onReady: (card: Card) => void;
   } | null;
   /** The cards' places in their assignees' pickup orders (the owner's only). */
   tags: ReadonlyMap<string, PickupTag> | null;
@@ -161,10 +164,10 @@ export function Figure({
   const lit = highlight ? standIn(highlight) : null;
   const feedbackRef = useRef<HTMLDivElement>(null);
   const feedbackCard = feedback?.card ?? null;
-  const feedbackAnchor = feedbackCard && standIn(feedbackCard);
-  // A related ticket is in both: its result is said once, at its card.
+  const madeInPanel = freshPanel && feedback?.inPanel;
+  const feedbackAnchor = !madeInPanel && feedbackCard && standIn(feedbackCard);
   const panelFeedback =
-    !feedbackAnchor && freshPanel?.rows.some((c) => ticketRef(c) === feedbackCard);
+    madeInPanel || (!feedbackAnchor && freshPanel?.rows.some((c) => ticketRef(c) === feedbackCard));
   useEffect(() => {
     if (feedbackAnchor)
       feedbackRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -599,7 +602,7 @@ export function Figure({
                     title={t("relations.topReady")}
                     aria-label={t("relations.topReady")}
                     disabled={!editable}
-                    onClick={() => onLane(card, "ready")}
+                    onClick={() => freshPanel.onReady(card)}
                   >
                     <ListStart size={16} />
                   </ActionIcon>

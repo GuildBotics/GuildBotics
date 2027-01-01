@@ -39,13 +39,15 @@ interface Write {
  */
 type Said = BoardNotice | { tone: "error"; error: unknown };
 
-type NoticeLocation = { card: string } | { assignee: string };
+/** `inPanel`: the change was made from the card's row in the new tickets panel. */
+type NoticeLocation = { card: string; inPanel?: boolean } | { assignee: string };
 type LocatedNotice = { at: NoticeLocation; result: Said };
 
 type Move = {
   card: Card;
   lane: Lane;
   at?: { before: string } | { after: string };
+  inPanel?: boolean;
 };
 
 /** What a new ticket made from a card's menu is made as. */
@@ -325,9 +327,10 @@ export function RelationsView({ workspace }: { workspace: string }) {
     mutationFn: ({ card, lane, at }: Move) =>
       api.tickets.place(card.repository, card.key, { lane, ...at }),
     onMutate: () => setNotice(null),
-    onSettled: async (_ticket, error, { card }) => {
+    onSettled: async (_ticket, error, { card, inPanel }) => {
       await refresh();
-      if (error) setNotice({ at: { card: ticketRef(card) }, result: moveRefusal(error, card, t) });
+      if (error)
+        setNotice({ at: { card: ticketRef(card), inPanel }, result: moveRefusal(error, card, t) });
     },
   });
 
@@ -507,9 +510,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               filterLabel={filter.label}
               moving={move.isPending && move.variables ? ticketRef(move.variables.card) : null}
               editable={complete && !relate.isPending && !reorder.isPending && !move.isPending}
-              feedback={
-                notice && "card" in notice.at ? { card: notice.at.card, content: feedback } : null
-              }
+              feedback={notice && "card" in notice.at ? { ...notice.at, content: feedback } : null}
               onToggle={onToggle}
               onLane={onLane}
               onPlace={onPlace}
@@ -524,6 +525,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
                       marked,
                       onClose: closePanel,
                       onAdd: repo ? () => setAdding({}) : undefined,
+                      onReady: (card) => place({ card, lane: "ready", inPanel: true }),
                     }
                   : null
               }

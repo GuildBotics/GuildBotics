@@ -897,6 +897,51 @@ describe("relations", () => {
     expect(article("6")).toBeVisible();
   });
 
+  it("says a refused move once, where it was made: in the panel or at the figure's card", async () => {
+    const user = userEvent.setup();
+    // #7 is in the closed frame of #1, #8 is drawn by itself.
+    const open = [
+      card("1", "ready", { children: [ref("7")] }),
+      card("7", "new", { parent: ref("1") }),
+      card("8", "new", { blocked_by: [ref("1")] }),
+    ];
+    const refused = apiError(500, "internal", "The move failed.");
+    fakeApi(
+      routes(
+        { open },
+        {
+          "PUT /api/v1/repos/acme/demo/tickets/7/board": refused,
+          "PUT /api/v1/repos/acme/demo/tickets/8/board": refused,
+        },
+      ),
+    );
+    await shown();
+    await toggleFresh(user);
+    const ready = async (key: string) => {
+      await user.click(within(freshRow(key)).getByRole("button", { name: "Move to top of Ready" }));
+      await waitFor(() =>
+        expect(within(freshPanel()).getByRole("alert")).toHaveTextContent(`acme/demo#${key}`),
+      );
+      expect(screen.getAllByRole("alert")).toHaveLength(1);
+    };
+    await ready("8");
+
+    await pickFromMenu(
+      user,
+      "Progress of acme/demo#8: New — click to change",
+      "Ready",
+      article("8"),
+    );
+    expect(await within(anchor("8")).findByRole("alert")).toHaveTextContent("The move failed.");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    // Closing the panel does not lose what it said: the closed parent stands for the ticket.
+    await ready("7");
+    await toggleFresh(user);
+    expect(within(anchor("1")).getByRole("alert")).toHaveTextContent("acme/demo#7");
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+  });
+
   it("remembers a displayed ticket that the earlier read of the open tickets lacks", async () => {
     window.localStorage.setItem("branvil.relations.includeClosed", "true");
     const all = [...READY, card("6", "new")];
