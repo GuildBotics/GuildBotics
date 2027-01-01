@@ -20,6 +20,7 @@ from guildbotics.guest.host_client import HostClient, command_window
 from guildbotics.runtime.chat_service import ChatPostResult, ChatService
 from guildbotics.runtime.code_hosting_service import CodeHostingService
 from guildbotics.runtime.integration_factory import IntegrationFactory
+from guildbotics.runtime.member_service import MemberCommandResult, MemberService
 from guildbotics.runtime.port import ServiceError
 from guildbotics.runtime.resources import RESOURCE_SUBJECTS, ReadPage, ReadSubject
 from guildbotics.runtime.ticket_service import TicketService
@@ -70,6 +71,27 @@ async def _read(
         failure=ServiceError,
     )
     return ReadPage.model_validate(result)
+
+
+class WindowMemberService(MemberService):
+    def __init__(self, client: HostClient, person_id: str) -> None:
+        self._client = client
+        self._person_id = person_id
+
+    async def run(
+        self, *arguments: str, stdin: str | None = None
+    ) -> MemberCommandResult:
+        args = [*arguments, "--person", self._person_id]
+        if stdin is not None:
+            args.append("--content-stdin")
+        return MemberCommandResult.model_validate(
+            await self._client.acall("member", arguments=args, stdin=stdin or "")
+        )
+
+    async def registered(self, operation: str, **arguments: Any) -> Any:
+        return await self._client.acall(
+            "registered", operation=operation, arguments=arguments
+        )
 
 
 class WindowCodeHostingService(CodeHostingService):
@@ -220,6 +242,9 @@ class WindowIntegrationFactory(IntegrationFactory):
 
     def __init__(self, client: HostClient) -> None:
         self._client = client
+
+    def create_member_service(self, person: Person) -> MemberService:
+        return WindowMemberService(self._client, person.person_id)
 
     def create_code_hosting_service(
         self, logger: Logger, person: Person, team: Team

@@ -99,8 +99,27 @@ on the host:
   allowed there.
 - Python runs with GuildBotics' own Python environment and Shell with the tools of
   the environment's base image; never rely on tools or packages installed on the
-  host. `context.get_ticket_service()` there only reads tickets: it neither writes
-  them nor reaches the board.
+  host.
+
+In Python's `async def main(context)`, use `context.get_ticket_service()` for ticket
+reads and `member = context.get_member_service()` for member operations such as filing tickets.
+
+- List operations in the `stdout` of `await member.run("help")`. Pass each argument
+  after `guildbotics member` separately. The service adds `--person` and, when you
+  supply a body with `stdin=`, `--content-stdin`. Use `stdout` when `exit_code` is
+  zero and check `stderr` for the reason on failure.
+- The user who installs and runs the command decides whether it may file tickets.
+  For requested ticket creation, use
+  `await member.run("ticket", "create", "--tracker", repo, "--title", title, "--human-approved", stdin=body)`.
+  Read-only commands cannot write.
+- Commands registered in `[[upstream.registered]]` pass an operation and keyword
+  arguments, for example `await member.registered("state", repository=repo)`,
+  and receive the result directly. See `go/internal/branvil/upstream_registered.go`
+  for the operations and arguments.
+- For host call and registered operation errors, use
+  `from guildbotics.runtime.member_service import HostCallError`. Catch it as
+  `error` for the reason in `str(error)` and the category in `error.category` —
+  `refused`, `conflict`, `unavailable` (delivery uncertain), or `failed`.
 
 Produce valid, focused source with no unrequested capabilities or compatibility
 code. Use `available_commands` only for read-only reference and composition, and

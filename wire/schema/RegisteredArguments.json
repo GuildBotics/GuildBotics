@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The host reads these fields and Branvil checks each operation's arguments.",
+  "properties": {
+    "arguments": {
+      "default": null,
+      "title": "Arguments"
+    },
+    "operation": {
+      "title": "Operation",
+      "type": "string"
+    }
+  },
+  "required": [
+    "operation"
+  ],
+  "title": "RegisteredArguments",
+  "type": "object"
+}

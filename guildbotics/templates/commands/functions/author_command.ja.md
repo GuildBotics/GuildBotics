@@ -80,8 +80,23 @@ GuildBoticsコマンドの正しい意味を維持してください。
   だけ届きます（省略時は拒否）。ネットワークに接続するコマンドは、そこで許可が必要な接続先を
   `description`に書きます。
 - PythonはGuildBotics自身のPython環境で、Shellは隔離環境のベースイメージにあるツールで動きます。
-  hostにインストールしたツールやpackageに依存してはいけません。そこでの`context.get_ticket_service()`は
-  チケットを読むだけで、書き込みもボードの操作もできません。
+  hostにインストールしたツールやpackageに依存してはいけません。
+
+Pythonの`async def main(context)`でチケットを読むには`context.get_ticket_service()`を使えます。
+起票などのメンバーの操作には`member = context.get_member_service()`を使います。
+
+- `await member.run("help")`の`stdout`に操作の一覧があります。`guildbotics member`の後の
+  引数を1つずつ渡します。`--person`は自動で付き、本文を`stdin=`で渡すと`--content-stdin`も付きます。
+  `exit_code`が0なら`stdout`を使い、失敗なら`stderr`で理由を確かめます。
+- 起票してよいかはコマンドを置いて実行させる利用者が決めます。依頼された起票の例は
+  `await member.run("ticket", "create", "--tracker", repo, "--title", title, "--human-approved", stdin=body)`
+  です。読み取り専用のコマンドからは書き込めません。
+- `[[upstream.registered]]`に登録したコマンドは
+  `await member.registered("state", repository=repo)`のように操作名と名前付き引数を渡し、
+  結果を直接受け取ります。操作と引数は`go/internal/branvil/upstream_registered.go`を参照してください。
+- 窓口や登録操作での失敗は`from guildbotics.runtime.member_service import HostCallError`で
+  読み込んだ例外で受け取ります。`str(error)`が理由、`error.category`が拒否（`refused`）、
+  競合（`conflict`）、到達を確認できない場合（`unavailable`）、その他の失敗（`failed`）を示します。
 
 依頼されていないcapabilityや互換コードを加えず、有効で焦点の合ったソースを生成してください。
 `available_commands`は参照・合成判断のためだけに使い、変更対象は`allowed_operations`に限定してください。

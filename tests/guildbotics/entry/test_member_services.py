@@ -18,7 +18,7 @@ from guildbotics.intelligences.decisions.chat_policy import QUESTIONS
 from guildbotics.runtime.member_invocation import ChatSubject, Work
 from guildbotics.runtime.workflow_invocation import ChatTurn, WorkflowInvocation
 from tests.guildbotics.entry.fake_tools import received, rpc_tool
-from tests.guildbotics.entry.host_double import Refused
+from tests.guildbotics.entry.host_double import Gone, Refused
 
 TICKET = "local://tickets/acme/team/demo/T-1"
 PULL = "local://code/acme/team/demo/pulls/3"
@@ -163,6 +163,95 @@ async def test_a_service_is_the_members_command_of_it(
         [*arguments, "--person", "aiko", "--format", "json"] if chat else arguments
     )
     assert run.stdin == stdin
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exit_code,stderr", [(0, ""), (1, "Write refused.")])
+async def test_a_script_requests_one_ticket_and_receives_the_result(
+    guest, host, exit_code, stderr
+):
+    guest.command(
+        "report",
+        """
+async def main(context):
+    member = context.get_member_service()
+    result = await member.run("ticket", "create", "--tracker", "testing/demo",
+                              "--title", "Report", "--human-approved", stdin=context.pipe)
+    return result.stderr if result.exit_code else result.stdout
+""",
+    )
+    host.answer_member(
+        ("ticket", "create"),
+        {
+            "exit_code": exit_code,
+            "stdout": "" if exit_code else TICKET,
+            "stderr": stderr,
+        },
+    )
+    reply = await guest.run("report", pipe="本文")
+    assert reply.failure is None and reply.result == (stderr or TICKET)
+    (run,) = host.members
+    assert run.arguments == [
+        "ticket",
+        "create",
+        "--tracker",
+        "testing/demo",
+        "--title",
+        "Report",
+        "--human-approved",
+        "--person",
+        guest.person_id,
+        "--content-stdin",
+    ]
+    assert run.stdin == "本文"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("category", ["", "refused", "conflict", "unavailable"])
+async def test_a_script_can_distinguish_registered_operation_outcomes(
+    guest, host, category
+):
+    guest.command(
+        "remember",
+        """
+from guildbotics.runtime.member_service import HostCallError
+
+async def main(context):
+    try:
+        return await context.get_member_service().registered(
+            "save", repository="testing/demo", revision=1, value={"last": 7}
+        )
+    except HostCallError as error:
+        return [error.category, str(error)]
+""",
+    )
+
+    def save(arguments):
+        if category == "unavailable":
+            raise Gone()
+        if category:
+            raise Refused("Cannot save.", category)
+        return {"revision": 2}
+
+    host.on("registered", save)
+    reply = await guest.run("remember")
+    assert reply.failure is None
+    if category:
+        assert reply.result[0] == category
+        if category != "unavailable":
+            assert reply.result[1] == "Cannot save."
+    else:
+        assert reply.result == {"revision": 2}
+    assert [args for call, args in host.calls if call == "registered"] == [
+        {
+            "operation": "save",
+            "arguments": {
+                "repository": "testing/demo",
+                "revision": 1,
+                "value": {"last": 7},
+            },
+        }
+    ]
 
 
 def _refuse(arguments: dict[str, Any]) -> None:
