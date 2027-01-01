@@ -303,7 +303,8 @@ async def test_what_the_host_refuses_to_keep_does_not_undo_the_turn(
     assert [record["provider_session_id"] for record in saves] == [THREAD, THREAD]
     assert saves[-1]["turn_count"] == 1
     records = host.names().count("record")
-    assert 1 < records < 10
+    far_fewer_than_tokens = 10
+    assert 1 < records < far_fewer_than_tokens
 
 
 @pytest.mark.asyncio
@@ -324,7 +325,8 @@ async def test_a_turn_whose_host_went_away_fails_the_command(guest, host, tmp_pa
 
     assert reply.failure is not None and reply.failure.cli_agent_result is None
     assert reply.failure.type == "CommandError"
-    assert host.names().count("save") == 2  # The checkpoint, and the end.
+    checkpoint_and_end = 2
+    assert host.names().count("save") == checkpoint_and_end
     assert "record" in host.names()
 
 
@@ -517,8 +519,9 @@ async def test_a_works_turns_continue_its_conversation(guest, host, tmp_path):
         "run-3",
         "run-2",
     )
-    # Each turn speaks to a tool of its own.
-    assert len(argv(log)) == 5
+    # Each turn speaks to a tool of its own; the refused one starts none.
+    turns_started = 5
+    assert len(argv(log)) == turns_started
     assert refused.failure is not None and refused.failure.type == "CommandError"
     assert "no healthy provider session" in refused.failure.message
     saved = host.conversation()
@@ -686,7 +689,8 @@ async def test_a_compacted_session_is_rebuilt_from_the_thread(guest, host, tmp_p
         False,
         "context_compaction",
     )
-    assert len(received(log, "thread/start")) == 2
+    first_and_rebuilt = 2
+    assert len(received(log, "thread/start")) == first_and_rebuilt
     assert 'mode="full"' in prompts(log)[1] and "at 99.1" in prompts(log)[1]
     assert host.conversation().generation == 1
 
@@ -801,7 +805,8 @@ async def test_the_files_the_host_lends_a_turn_are_there_when_it_starts(
 
     assert reply.failure is None
     assert (lent / "auth.json").read_text(encoding="utf-8") == '{"stand_in": true}'
-    assert (lent / "stand-in.json").stat().st_mode & 0o777 == 0o600
+    owner_only = 0o600
+    assert (lent / "stand-in.json").stat().st_mode & 0o777 == owner_only
 
 
 @pytest.mark.asyncio
