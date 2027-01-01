@@ -65,20 +65,12 @@ interface Props {
   /** Puts a card in its lane just before or after another ticket. */
   onPlace: (card: Card, at: Place) => void;
   onEdit: (edit: Edit, card: string) => void;
-  /** What is said of a card: in the panel while it is open, if the change was made there. */
-  feedback: { card: string; inPanel?: boolean; content: ReactNode } | null;
+  feedback: { card: string; content: ReactNode } | null;
   onAdd: (card: Card, addition: Addition) => void;
   /** A ticket to bring into view once the figure shows it (a new one); `onRevealed` is called then. */
   reveal: string | null;
   onRevealed: () => void;
-  freshPanel: {
-    rows: Card[];
-    marked: ReadonlySet<string>;
-    onClose: () => void;
-    onAdd?: () => void;
-    /** Moves a row's ticket to the top of Ready. */
-    onReady: (card: Card) => void;
-  } | null;
+  freshPanel: { marked: ReadonlySet<string>; onClose: () => void; onAdd?: () => void } | null;
   /** The cards' places in their assignees' pickup orders (the owner's only). */
   tags: ReadonlyMap<string, PickupTag> | null;
   onTag: (ref: string, assignee: string) => void;
@@ -164,10 +156,8 @@ export function Figure({
   const lit = highlight ? standIn(highlight) : null;
   const feedbackRef = useRef<HTMLDivElement>(null);
   const feedbackCard = feedback?.card ?? null;
-  const madeInPanel = freshPanel && feedback?.inPanel;
-  const feedbackAnchor = !madeInPanel && feedbackCard && standIn(feedbackCard);
-  const panelFeedback =
-    madeInPanel || (!feedbackAnchor && freshPanel?.rows.some((c) => ticketRef(c) === feedbackCard));
+  const feedbackAnchor = feedbackCard && standIn(feedbackCard);
+  const panelFeedback = freshPanel && graph.fresh.some((c) => ticketRef(c) === feedbackCard);
   useEffect(() => {
     if (feedbackAnchor)
       feedbackRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -548,12 +538,12 @@ export function Figure({
         <aside
           ref={freshRef}
           className={anchorClass("pickup-panel", FRESH)}
-          aria-label={t("relations.fresh", { count: freshPanel.rows.length })}
+          aria-label={t("relations.fresh", { count: graph.fresh.length })}
           onDragOver={onDragOver}
           onDrop={onDrop}
         >
           <PanelHeader
-            title={t("relations.fresh", { count: freshPanel.rows.length })}
+            title={t("relations.fresh", { count: graph.fresh.length })}
             close={t("relations.closeFresh")}
             onClose={freshPanel.onClose}
           />
@@ -565,19 +555,18 @@ export function Figure({
           >
             {t("board.add")}
           </Button>
-          {freshPanel.rows.length === 0 ? (
+          {graph.fresh.length === 0 ? (
             <Text size="sm" c="dimmed" className="empty-row">
               {t("relations.noFresh")}
             </Text>
           ) : (
             <ul className="list pickup-list">
-              {freshPanel.rows.map((card) => (
+              {graph.fresh.map((card) => (
                 <li
                   key={ticketRef(card)}
                   data-ticket={ticketRef(card)}
                   className="list-row pickup-row fresh-row"
-                  // A related ticket is placed by its card in the figure.
-                  {...(!hasRelations(card) && dragProps(card))}
+                  {...dragProps(card)}
                 >
                   {freshPanel.marked.has(ticketRef(card)) ? (
                     <AttentionDot label={t("relations.unseen")} />
@@ -602,7 +591,7 @@ export function Figure({
                     title={t("relations.topReady")}
                     aria-label={t("relations.topReady")}
                     disabled={!editable}
-                    onClick={() => freshPanel.onReady(card)}
+                    onClick={() => onLane(card, "ready")}
                   >
                     <ListStart size={16} />
                   </ActionIcon>

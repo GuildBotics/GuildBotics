@@ -33,7 +33,6 @@ export interface GraphEdge {
 }
 
 export interface Graph {
-  /** New tickets without relations: listed in the panel, not drawn. */
   fresh: Card[];
   level: Level;
   edges: GraphEdge[];
@@ -43,14 +42,11 @@ export interface Graph {
   faint: ReadonlySet<string>;
 }
 
-/** Whether a ticket has a parent, a child, or a dependency, shown or not. */
+/** Whether a ticket has a parent, a child, or a dependency, shown or not: only one without is new. */
 export const hasRelations = (c: Card) =>
   !!c.parent || c.children.length + c.blocked_by.length + c.blocks.length > 0;
 
-export const isNew = (c: Card) => c.state === "open" && c.lane === "new";
-
-/** Whether a ticket is only in the new tickets panel: a related one is drawn in the figure. */
-const isFresh = (c: Card) => isNew(c) && !hasRelations(c);
+export const isFresh = (c: Card) => c.state === "open" && c.lane === "new" && !hasRelations(c);
 
 /** The tickets a ticket is directly related to: its parent, its children, what it waits for, and what waits for it. */
 export const directRelations = (c: Card): TicketRef[] =>

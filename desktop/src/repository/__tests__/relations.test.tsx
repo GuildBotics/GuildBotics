@@ -41,9 +41,6 @@ const CARDS: Card[] = [
   card("5", "done"),
 ];
 
-/** The same figure without new tickets. */
-const READY: Card[] = CARDS.map((c) => (c.lane === "new" ? { ...c, lane: "ready" } : c));
-
 type Routes = Parameters<typeof fakeApi>[0];
 
 function routes(
@@ -102,7 +99,7 @@ async function openParent(user: ReturnType<typeof userEvent.setup>) {
 describe("relations", () => {
   it("is reached from the sidebar and lays out parents, their collapsed dependencies, and tickets without relations", async () => {
     const user = userEvent.setup();
-    const fake = fakeApi(routes({ open: READY }));
+    const fake = fakeApi(routes());
     renderApp("/workspaces/acme/service");
     await user.click(await screen.findByRole("link", { name: "Ticket management" }));
     await screen.findByRole("article", { name: /^acme\/demo#1 / });
@@ -125,7 +122,7 @@ describe("relations", () => {
         .every((r) => r.search.includes("state=open") && r.search.includes("comments=none")),
     ).toBe(true);
 
-    // #5 has no relation but is not new: a card of its own in the figure.
+    // #5 has no relation but is not new: a card of its own in the figure. #1 and #4 are related, so not among the new tickets.
     expect(article("5")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New 0" })).toBeInTheDocument();
   });
@@ -412,7 +409,7 @@ describe("relations", () => {
     expect(article("5")).not.toHaveClass("parent");
   });
 
-  it("counts relations to tickets it does not show: such a ticket is drawn in the figure, and cannot be dropped in the new tickets panel", async () => {
+  it("counts relations to tickets it does not show: such a ticket is not in the new tickets panel, nor can it be dropped there", async () => {
     const user = userEvent.setup();
     // #8 (new) waits for the closed #9 and #7 (ready) has the closed child #6, neither shown; #5 has no relation.
     const open = [
@@ -422,11 +419,10 @@ describe("relations", () => {
     ];
     fakeApi(routes({ open }));
     renderApp("/workspaces/acme/task-flow");
-    await screen.findByRole("button", { name: "New 2" });
+    await screen.findByRole("button", { name: "New 1" });
     await toggleFresh(user);
     const frame = freshPanel();
-    expect(freshRow("5")).toHaveAttribute("draggable", "true");
-    expect(freshRow("8")).not.toHaveAttribute("draggable");
+    expect(freshRow("5")).toBeInTheDocument();
     expect(frame).not.toContainElement(article("8"));
     fireEvent.dragStart(draggable("7"), { dataTransfer: dataTransfer() });
     fireEvent.dragOver(frame);
@@ -787,13 +783,13 @@ describe("relations", () => {
     fakeApi(routes({ open }));
     const { client } = renderApp("/workspaces/acme/task-flow");
     const entry = await screen.findByRole("link", {
-      name: /^Ticket management ?2 unseen, 1 awaiting start$/,
+      name: /^Ticket management ?1 unseen, 1 awaiting start$/,
     });
-    expect(within(entry).getByRole("img")).toHaveAccessibleName("2 unseen, 1 awaiting start");
+    expect(within(entry).getByRole("img")).toHaveAccessibleName("1 unseen, 1 awaiting start");
     const mode = screen.getByRole("combobox", { name: "Mode" });
     expect(mode).toHaveAccessibleDescription("1 awaiting start");
     expect(mode.closest(".mantine-Indicator-root")).toHaveAttribute("title", "1 awaiting start");
-    expect(screen.getByRole("button", { name: "New 2" })).toHaveAccessibleDescription("2 unseen");
+    expect(screen.getByRole("button", { name: "New 1" })).toHaveAccessibleDescription("1 unseen");
     await toggleFresh(user);
     expect(entry).toHaveAccessibleName(/^Ticket management ?1 awaiting start$/);
     await toggleFresh(user);
@@ -815,7 +811,7 @@ describe("relations", () => {
 
   it("marks arrivals until the panel closes and remembers displayed tickets across visits", async () => {
     const user = userEvent.setup();
-    const open = [...READY, card("6", "new")];
+    const open = [...CARDS, card("6", "new")];
     fakeApi(routes({ open }));
     const { client, unmount } = renderApp("/workspaces/acme/task-flow");
     const button = await screen.findByRole("button", { name: "New 1" });
@@ -853,99 +849,10 @@ describe("relations", () => {
     expect(freshRow("9")).toContainElement(dots()[0]!);
   });
 
-  it("lists a related new ticket in the panel until its first showing ends, and always in the figure", async () => {
-    const user = userEvent.setup();
-    const open = [card("4", "ready", { blocks: [ref("6"), ref("7")] })];
-    const fake = fakeApi(
-      routes({ open }, { "PUT /api/v1/repos/acme/demo/tickets/6/board": json(200, {}) }),
-    );
-    const { client } = renderApp("/workspaces/acme/task-flow");
-    const button = await screen.findByRole("button", { name: "New 0" });
-    const entry = within(screen.getByRole("navigation", { name: "Main" })).getByRole("link", {
-      name: /^Ticket management/,
-    });
-    for (const key of ["6", "7"]) open.push(card(key, "new", { blocked_by: [ref("4")] }));
-    act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "7" }, client));
-    await waitFor(() => expect(button).toHaveAccessibleName("New 2"));
-    expect(button).toHaveAccessibleDescription("2 unseen");
-    expect(entry).toHaveAccessibleName(/^Ticket management ?2 unseen$/);
-    expect(article("6")).toBeVisible();
-
-    // Shown in the figure only for the match it waits for, it is not among the rows.
-    const input = screen.getByRole("textbox", { name: "Text" });
-    await fill(user, input, "Title of 4");
-    expect(article("6")).toHaveClass("dim");
-    await user.click(button);
-    expect(button).toHaveAccessibleName("New 0");
-    expect(button).toHaveAccessibleDescription("2 unseen");
-
-    await user.clear(input);
-    await waitFor(() => expect(button).toHaveAccessibleName("New 2"));
-    expect(within(freshRow("6")).getByRole("img", { name: "Unseen" })).toBeVisible();
-    expect(freshRow("6")).not.toHaveAttribute("draggable");
-    expect(button).toHaveAccessibleDescription("");
-    expect(entry).toHaveAccessibleName("Ticket management");
-    await user.click(within(freshRow("6")).getByRole("button", { name: "Move to top of Ready" }));
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/6/board")[0]?.body).toEqual({
-      lane: "ready",
-    });
-
-    await user.click(button);
-    await user.click(button);
-    expect(button).toHaveAccessibleName("New 0");
-    expect(within(freshPanel()).getByText("No new tickets.")).toBeVisible();
-    expect(article("6")).toBeVisible();
-  });
-
-  it("says a refused move once, where it was made: in the panel or at the figure's card", async () => {
-    const user = userEvent.setup();
-    // #7 is in the closed frame of #1, #8 is drawn by itself.
-    const open = [
-      card("1", "ready", { children: [ref("7")] }),
-      card("7", "new", { parent: ref("1") }),
-      card("8", "new", { blocked_by: [ref("1")] }),
-    ];
-    const refused = apiError(500, "internal", "The move failed.");
-    fakeApi(
-      routes(
-        { open },
-        {
-          "PUT /api/v1/repos/acme/demo/tickets/7/board": refused,
-          "PUT /api/v1/repos/acme/demo/tickets/8/board": refused,
-        },
-      ),
-    );
-    await shown();
-    await toggleFresh(user);
-    const ready = async (key: string) => {
-      await user.click(within(freshRow(key)).getByRole("button", { name: "Move to top of Ready" }));
-      await waitFor(() =>
-        expect(within(freshPanel()).getByRole("alert")).toHaveTextContent(`acme/demo#${key}`),
-      );
-      expect(screen.getAllByRole("alert")).toHaveLength(1);
-    };
-    await ready("8");
-
-    await pickFromMenu(
-      user,
-      "Progress of acme/demo#8: New — click to change",
-      "Ready",
-      article("8"),
-    );
-    expect(await within(anchor("8")).findByRole("alert")).toHaveTextContent("The move failed.");
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-
-    // Closing the panel does not lose what it said: the closed parent stands for the ticket.
-    await ready("7");
-    await toggleFresh(user);
-    expect(within(anchor("1")).getByRole("alert")).toHaveTextContent("acme/demo#7");
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-  });
-
   it("remembers a displayed ticket that the earlier read of the open tickets lacks", async () => {
     window.localStorage.setItem("branvil.relations.includeClosed", "true");
-    const all = [...READY, card("6", "new")];
-    fakeApi(routes({ open: READY, all }));
+    const all = [...CARDS, card("6", "new")];
+    fakeApi(routes({ open: CARDS, all }));
     await shown();
     const kept = vi.spyOn(Storage.prototype, "setItem");
     await toggleFresh(userEvent.setup());
@@ -967,7 +874,7 @@ describe("relations", () => {
           failed
             ? apiError(500, "internal", "The board could not be read.")
             : json(200, {
-                items: [...READY, card("6", "new"), card("7", "ready")],
+                items: [...CARDS, card("6", "new"), card("7", "ready")],
                 next_cursor: null,
               }),
       }),
@@ -983,7 +890,7 @@ describe("relations", () => {
 
   it("keeps hidden tickets unseen until they appear in the panel", async () => {
     const user = userEvent.setup();
-    fakeApi(routes({ open: [...READY, card("6", "new"), card("7", "new")] }));
+    fakeApi(routes({ open: [...CARDS, card("6", "new"), card("7", "new")] }));
     await shown();
     const input = screen.getByRole("textbox", { name: "Text" });
     await fill(user, input, "Title of 6");
@@ -1001,7 +908,7 @@ describe("relations", () => {
 
   it("filters the panel without changing the chosen visibility even with no matches", async () => {
     const user = userEvent.setup();
-    fakeApi(routes({ open: [...READY, card("6", "new"), card("7", "new")] }));
+    fakeApi(routes({ open: [...CARDS, card("6", "new"), card("7", "new")] }));
     await shown();
     const input = screen.getByRole("textbox", { name: "Text" });
     await fill(user, input, "none");
@@ -1679,7 +1586,7 @@ describe("relations: order and new tickets", () => {
 
   it("counts unrelated new tickets while closed and shows them only in the panel", async () => {
     const user = userEvent.setup();
-    fakeApi(routes({ open: [...READY, card("6", "new"), card("8", "new")] }));
+    fakeApi(withRepo());
     await shown();
     expect(screen.getByRole("button", { name: "New 2", expanded: false })).toBeVisible();
     await toggleFresh(user);

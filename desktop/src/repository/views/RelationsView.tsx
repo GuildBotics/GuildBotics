@@ -18,7 +18,7 @@ import { hasFilter, NO_FILTER, type CardFilter } from "./board/ordering";
 import { readied, type Change, type Edit } from "./relations/edits";
 import { Figure } from "./relations/Figure";
 import type { Addition, PickupTag } from "./relations/RelationCard";
-import { buildGraph, directRelations, hasRelations, isNew, type Level } from "./relations/graph";
+import { buildGraph, directRelations, isFresh, type Level } from "./relations/graph";
 import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
 import { AttentionCorner } from "../../ui/AttentionDot";
@@ -39,15 +39,13 @@ interface Write {
  */
 type Said = BoardNotice | { tone: "error"; error: unknown };
 
-/** `inPanel`: the change was made from the card's row in the new tickets panel. */
-type NoticeLocation = { card: string; inPanel?: boolean } | { assignee: string };
+type NoticeLocation = { card: string } | { assignee: string };
 type LocatedNotice = { at: NoticeLocation; result: Said };
 
 type Move = {
   card: Card;
   lane: Lane;
   at?: { before: string } | { after: string };
-  inPanel?: boolean;
 };
 
 /** What a new ticket made from a card's menu is made as. */
@@ -215,23 +213,8 @@ export function RelationsView({ workspace }: { workspace: string }) {
   if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
   const { seen, unseen, awaiting, keepSeen } = useTicketAttention(workspace);
   // Of the cards shown, so that a row marked as seen is never forgotten at once.
-  const fresh = useMemo(() => new Set(cards.filter(isNew).map(ticketRef)), [cards]);
+  const fresh = useMemo(() => new Set(cards.filter(isFresh).map(ticketRef)), [cards]);
   const [marked, setMarked] = useState(new Set<string>());
-  // A related new ticket, drawn in the figure, is listed too until the panel that first showed it closes.
-  const rows = useMemo(() => {
-    const unrelated = new Set(graph.fresh);
-    return cards.filter((c) => {
-      const ref = ticketRef(c);
-      return (
-        unrelated.has(c) ||
-        (isNew(c) &&
-          hasRelations(c) &&
-          graph.shown.has(ref) &&
-          !graph.faint.has(ref) &&
-          (!seen.has(ref) || marked.has(ref)))
-      );
-    });
-  }, [cards, graph, seen, marked]);
   const canPrune =
     openCards.isSuccess &&
     !openCards.isFetching &&
@@ -241,8 +224,8 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const showingFresh = side === "fresh" && boardQuery.isSuccess;
   // Only displayed rows count as seen. Keep their dots for this opening of the panel.
   const added = useMemo(
-    () => (showingFresh ? rows.map(ticketRef).filter((ref) => !seen.has(ref)) : []),
-    [showingFresh, rows, seen],
+    () => (showingFresh ? graph.fresh.map(ticketRef).filter((ref) => !seen.has(ref)) : []),
+    [showingFresh, graph.fresh, seen],
   );
   if (added.some((ref) => !marked.has(ref))) setMarked(new Set([...marked, ...added]));
   useEffect(() => {
@@ -327,10 +310,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
     mutationFn: ({ card, lane, at }: Move) =>
       api.tickets.place(card.repository, card.key, { lane, ...at }),
     onMutate: () => setNotice(null),
-    onSettled: async (_ticket, error, { card, inPanel }) => {
+    onSettled: async (_ticket, error, { card }) => {
       await refresh();
-      if (error)
-        setNotice({ at: { card: ticketRef(card), inPanel }, result: moveRefusal(error, card, t) });
+      if (error) setNotice({ at: { card: ticketRef(card) }, result: moveRefusal(error, card, t) });
     },
   });
 
@@ -471,7 +453,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               disabled={!shown}
               onClick={() => showPanel(side === "fresh" ? null : "fresh")}
             >
-              {t("relations.newCount", { count: rows.length })}
+              {t("relations.newCount", { count: graph.fresh.length })}
             </Button>
           </AttentionCorner>
         }
@@ -510,7 +492,9 @@ export function RelationsView({ workspace }: { workspace: string }) {
               filterLabel={filter.label}
               moving={move.isPending && move.variables ? ticketRef(move.variables.card) : null}
               editable={complete && !relate.isPending && !reorder.isPending && !move.isPending}
-              feedback={notice && "card" in notice.at ? { ...notice.at, content: feedback } : null}
+              feedback={
+                notice && "card" in notice.at ? { card: notice.at.card, content: feedback } : null
+              }
               onToggle={onToggle}
               onLane={onLane}
               onPlace={onPlace}
@@ -520,13 +504,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               onRevealed={onRevealed}
               freshPanel={
                 side === "fresh"
-                  ? {
-                      rows,
-                      marked,
-                      onClose: closePanel,
-                      onAdd: repo ? () => setAdding({}) : undefined,
-                      onReady: (card) => place({ card, lane: "ready", inPanel: true }),
-                    }
+                  ? { marked, onClose: closePanel, onAdd: repo ? () => setAdding({}) : undefined }
                   : null
               }
               tags={tags}

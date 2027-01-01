@@ -54,7 +54,7 @@ Follow this when your work turns up another problem, an open question, or a chec
 **1. Choose.** Take the first line that applies.
 
 1. It needs the owner, or a fact that only your ticket's author knows, and your work cannot finish without it: ask that person in a comment and stop for the answer. File nothing now. After the answer, file only the separate work that it starts.
-2. It needs the owner, and your work can finish without it: file the question as New and carry on. Link your ticket in its body only, without a parent or prerequisite.
+2. It needs the owner, and your work can finish without it: file the question as New and carry on. Link your ticket in its body only, because a parent or prerequisite keeps a New ticket out of the owner's unseen tickets.
 3. The fix falls within your ticket's completion criteria, or your work has no ticket, cannot finish without the fix, and patrol can make it: fix it in the same PR. A required check that fails for an unrelated cause falls within the criteria only on a repair ticket.
 4. What your ticket asks for is already done without any change of yours: comment the evidence and close your ticket.
 5. There is nothing to decide or do about it: comment without calling the owner.
