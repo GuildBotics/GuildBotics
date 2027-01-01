@@ -447,6 +447,9 @@ export function CardView({
         {card.state === "open" && card.blocked_by.some((b) => b.state === "open") && (
           <StateBadge tone="warning">{t("board.blocked")}</StateBadge>
         )}
+        {card.awaiting_start && (
+          <StateBadge tone="warning">{t("board.mode.awaitingStart")}</StateBadge>
+        )}
         {(card.interactive || card.interactive_ancestor) && (
           <StateBadge tone="info">
             {card.interactive_ancestor

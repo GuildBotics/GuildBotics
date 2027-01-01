@@ -766,6 +766,49 @@ describe("relations", () => {
     },
   );
 
+  it("keeps interactive starts visible through filters and seeing new tickets until work changes", async () => {
+    const user = userEvent.setup();
+    const open = [
+      card("1", "ready", { interactive: true, children: [ref("2")] }),
+      card("2", "new", {
+        parent: ref("1"),
+        interactive_ancestor: ref("1"),
+        awaiting_start: true,
+        blocks: [ref("3")],
+      }),
+      card("3", "in_progress", { blocked_by: [ref("2")] }),
+      card("4", "ready", { interactive: true }),
+      card("5", "new"),
+    ];
+    fakeApi(routes({ open }));
+    const { client } = renderApp("/workspaces/acme/task-flow");
+    const entry = await screen.findByRole("link", {
+      name: /^Ticket management ?1 unseen, 1 awaiting start$/,
+    });
+    expect(within(entry).getByRole("img")).toHaveAccessibleName("1 unseen, 1 awaiting start");
+    const mode = screen.getByRole("combobox", { name: "Mode" });
+    expect(mode).toHaveAccessibleDescription("1 awaiting start");
+    expect(mode.closest(".mantine-Indicator-root")).toHaveAttribute("title", "1 awaiting start");
+    expect(screen.getByRole("button", { name: "New 1" })).toHaveAccessibleDescription("1 unseen");
+    await toggleFresh(user);
+    expect(entry).toHaveAccessibleName(/^Ticket management ?1 awaiting start$/);
+    await toggleFresh(user);
+    expect(screen.queryByRole("article", { name: /Title of 2/ })).not.toBeInTheDocument();
+    await choose(user, "Mode", "Non-interactive only");
+    expect(mode).toHaveAccessibleDescription("1 awaiting start");
+    await choose(user, "Mode", "Awaiting start");
+    expect(within(article("2")).getByText("Awaiting start")).toBeVisible();
+    expect(article("1")).toHaveClass("dim");
+    expect(article("3")).toHaveClass("dim");
+    expect(screen.queryByText("Title of 4")).not.toBeInTheDocument();
+    open[2] = card("3", "ready", { blocked_by: [ref("2")] });
+    open[1] = { ...open[1]!, awaiting_start: false };
+    act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "3" }, client));
+    await waitFor(() => expect(entry).toHaveAccessibleName("Ticket management"));
+    expect(mode).toHaveAccessibleDescription("");
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
+  });
+
   it("marks arrivals until the panel closes and remembers displayed tickets across visits", async () => {
     const user = userEvent.setup();
     const open = [...CARDS, card("6", "new")];

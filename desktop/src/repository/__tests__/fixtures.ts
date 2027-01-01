@@ -16,6 +16,7 @@ export function card(key: string, lane: Card["lane"], extra: Partial<Card> = {})
     repair: false,
     assignee: null,
     labels: [],
+    awaiting_start: false,
     interactive: false,
     interactive_ancestor: null,
     upstream_issue: null,

@@ -274,3 +274,51 @@ test("adds a blocker by title and keeps it after reload", async ({ page }) => {
   await link.focus();
   await expect(page.getByRole("tooltip", { name: blocker.title })).toContainText(blocker.title);
 });
+
+test("marks an interactive blocker until it is started from its card", async ({ page }) => {
+  const stream = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/events" && r.ok());
+  await openTaskFlow(page);
+  await stream;
+  const api = page.request;
+  const { csrf } = await (await api.get("/api/v1/session")).json();
+  const headers = { "X-GuildBotics-CSRF": csrf };
+  const tickets = "/api/v1/repos/acme%2Fdemo/tickets";
+  const created: string[] = [];
+  const create = async (data: object) => {
+    const response = await api.post(tickets, { headers, data });
+    expect(response.status()).toBe(201);
+    const ticket = await response.json();
+    created.push(ticket.key);
+    return ticket;
+  };
+  try {
+    const work = await create({ title: "Publish results", lane: "in_progress" });
+    const check = await create({ title: "Check on device", lane: "ready", interactive: true });
+    const card = page.getByRole("article", { name: /Check on device/ });
+    await expect(card).toBeVisible();
+    const linked = await api.patch(`${tickets}/${work.key}`, {
+      headers, data: { add_blocked_by: [check.url] },
+    });
+    expect(linked.status()).toBe(200);
+
+    const badge = card.getByText(/^(Awaiting start|開始待ち)$/);
+    const entry = page.getByRole("link", { name: /^(Ticket management|チケット管理)/ });
+    const mode = page.getByRole("combobox", { name: /^(Mode|進め方)$/ });
+    const count = /1 awaiting start|開始待ち 1 件/;
+    await expect(badge).toBeVisible();
+    await expect(entry).toHaveAccessibleName(count);
+    await expect(mode).toHaveAccessibleDescription(count);
+    await card.getByRole("button", { name: /Progress of|の進行状況/ }).click();
+    await page.getByRole("menuitem", { name: /^(In progress|作業中)$/ }).click();
+    await expect(card.getByRole("button", { name: /In progress|作業中/ })).toBeVisible();
+    await expect(badge).toBeHidden();
+    await expect(entry).not.toHaveAccessibleName(count);
+    await expect(mode).toHaveAccessibleDescription("");
+  } finally {
+    // The service journey counts in-progress tickets in this same workspace.
+    for (const key of created) {
+      const closed = await api.patch(`${tickets}/${key}`, { headers, data: { state: "closed" } });
+      expect.soft(closed.status()).toBe(200);
+    }
+  }
+});

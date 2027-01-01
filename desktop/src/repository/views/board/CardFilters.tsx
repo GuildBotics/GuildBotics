@@ -1,6 +1,7 @@
 import { Checkbox, MultiSelect, Pill, Select, TextInput } from "@mantine/core";
 import { Search } from "lucide-react";
 import { useMemo } from "react";
+import { AttentionCorner } from "../../../ui/AttentionDot";
 import { LANES, type Card } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
 import { Person as PersonLabel, usePersonLabel } from "../../components/common";
@@ -19,6 +20,7 @@ const NOBODY = "-";
  */
 export function CardFilters({
   cards,
+  awaiting,
   people,
   repositories,
   filter,
@@ -27,6 +29,7 @@ export function CardFilters({
   onIncludeClosed,
 }: {
   cards: Card[];
+  awaiting?: string;
   people: Person[];
   /** The workspace's repositories. */
   repositories: string[];
@@ -147,20 +150,22 @@ export function CardFilters({
           ]}
         />
       )}
-      <Select<CardFilter["mode"]>
-        aria-label={t("board.filterMode")}
-        className="board-select"
-        value={filter.mode}
-        onChange={(mode) => onFilter({ ...filter, mode: mode ?? "any" })}
-        allowDeselect={false}
-        data={CARD_MODES.map((mode) => ({
-          value: mode,
-          label:
-            mode === "any"
-              ? `${t("board.filterMode")}: ${t("board.any")}`
-              : t(`board.mode.${mode}`),
-        }))}
-      />
+      <AttentionCorner title={awaiting} className="board-select">
+        <Select<CardFilter["mode"]>
+          aria-label={t("board.filterMode")}
+          title={awaiting}
+          value={filter.mode}
+          onChange={(mode) => onFilter({ ...filter, mode: mode ?? "any" })}
+          allowDeselect={false}
+          data={CARD_MODES.map((mode) => ({
+            value: mode,
+            label:
+              mode === "any"
+                ? `${t("board.filterMode")}: ${t("board.any")}`
+                : t(`board.mode.${mode}`),
+          }))}
+        />
+      </AttentionCorner>
       <Checkbox
         className="board-option"
         label={t("board.includeClosed")}

@@ -1,5 +1,6 @@
 // English messages. `ja.ts` must have exactly the same keys.
 
+import boardMessages from "../../../../guildbotics/templates/locales/integrations/branvil/board.json";
 import ciMessages from "../../../../guildbotics/templates/locales/integrations/branvil/ci.json";
 
 export const en = {
@@ -757,6 +758,7 @@ export const en = {
   "token.revokeError": "Could not revoke the token",
   "token.confirmRevoke": "Revoke the token {{label}}?",
 
+  ...boardMessages.en,
   "board.filterMode": "Mode",
   "board.mode.interactive": "Interactive only",
   "board.mode.nonInteractive": "Non-interactive only",

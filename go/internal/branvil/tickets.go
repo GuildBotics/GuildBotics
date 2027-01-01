@@ -1896,8 +1896,9 @@ func (a *App) ticketPulls(c *caller, repoPath, key string, page *pageReq) (Page[
 // requests.
 type CardView struct {
 	*TicketView
-	Comments     []CommentView `json:"comments"`
-	PullRequests []LinkedPull  `json:"pull_requests"`
+	AwaitingStart bool          `json:"awaiting_start"`
+	Comments      []CommentView `json:"comments"`
+	PullRequests  []LinkedPull  `json:"pull_requests"`
 }
 
 // CardQuery filters a board's cards.
@@ -1987,12 +1988,51 @@ func (a *App) mentioned(c *caller, workspace string, q MentionQuery, page *pageR
 	})
 }
 
+// blocksWork follows only open dependencies back to work in progress,
+// including tickets outside the requested board page.
+func blocksWork(r *store.Reader, id ItemID) (bool, error) {
+	seen := map[ItemID]bool{}
+	for next := []ItemID{id}; len(next) > 0; {
+		blocked, err := referrers(r, next[len(next)-1], "blocked_by")
+		if err != nil {
+			return false, err
+		}
+		next = next[:len(next)-1]
+		for _, other := range blocked {
+			if seen[other] {
+				continue
+			}
+			seen[other] = true
+			t, err := ticketByID(r, other)
+			if err != nil {
+				return false, err
+			}
+			if t.State != "open" {
+				continue
+			}
+			if t.Lane == "in_progress" {
+				return true, nil
+			}
+			next = append(next, other)
+		}
+	}
+	return false, nil
+}
+
 func cardView(r *store.Reader, baseURL string, repo *Repo, t *Ticket, comments bool) (*CardView, error) {
 	ticket, err := ticketView(r, baseURL, repo, t)
 	if err != nil {
 		return nil, err
 	}
 	card := &CardView{TicketView: ticket, Comments: []CommentView{}}
+	if t.State == "open" && (t.Lane == "new" || t.Lane == "ready") &&
+		(t.Interactive || ticket.InteractiveAncestor != nil) && len(ticket.Blocks) > 0 &&
+		!slices.ContainsFunc(ticket.BlockedBy, func(b TicketRef) bool { return b.State == "open" }) {
+		card.AwaitingStart, err = blocksWork(r, idOf(t))
+		if err != nil {
+			return nil, err
+		}
+	}
 	if comments {
 		all, err := commentsOf(r, ticketTarget(t))
 		if err != nil {
