@@ -60,6 +60,14 @@ func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil
 }
 
 func (m *member) runTicket(ctx context.Context, r *running, selection *selectedTask, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
+	start, refusal := m.prepareTicket(ctx, r, selection, source, at, request)
+	if refusal != nil {
+		return commands.Ran{}, refusal
+	}
+	return start.Run(ctx)
+}
+
+func (m *member) prepareTicket(ctx context.Context, r *running, selection *selectedTask, source string, at time.Time, request protocol.RunRequest) (*commands.Started, *commands.Refusal) {
 	task, selected := selection.Task, selection.work
 	kind, target, subject, pullURL := selected.kind, selected.target, selected.subject, selected.pullURL
 	store := observability.OpenRunStore(r.opts.Setting.Workspace)
@@ -85,7 +93,7 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 	} {
 		value, err := json.Marshal(raw)
 		if err != nil {
-			return commands.Ran{}, commands.Defect(r.opts.Setting.Log, err, "RuntimeError")
+			return nil, commands.Defect(r.opts.Setting.Log, err, "RuntimeError")
 		}
 		payload[key] = jsontext.Value(value)
 	}
@@ -213,11 +221,11 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		Attributes: map[string]string{"target.kind": target, "target.url": task.URL, "target.label": task.Label, "target.title": task.Title,
 			"target.provider": task.Provider, "service_run_id": r.id},
 	}
-	if source == "routine" {
+	if source != "manual" {
 		work.Interrupted = r.interrupted
 	}
 	work.Place = r.place
-	return m.runCommand(ctx, r, request, work)
+	return r.opts.Runner.StartWork(r.opts.Setting, request, m.language, work)
 }
 
 func (r *running) appendEvidence(store observability.RunStore, id, kind string, payload any) error {
@@ -290,7 +298,7 @@ func (m *member) holdFailure(ctx context.Context, r *running, store observabilit
 	if err := r.appendEvidence(store, id, "work_held", payload); err != nil {
 		r.opts.Setting.Log.Warn("cannot record the failed run's hold", "error", err)
 	}
-	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source != "manual" {
+	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source == "routine" {
 		m.notify(ctx, r, task, execution, id, "failed", result.View.URL, result.View.Body)
 	}
 }

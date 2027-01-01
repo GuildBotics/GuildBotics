@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,18 +204,18 @@ func TestSchedulerRecordsRoutineSlotAndStopsAfterRepeatedFailure(t *testing.T) {
 	}
 }
 
-func TestScheduledFailureLimitDrainsTheRunningCommandBeforeStopping(t *testing.T) {
+func TestScheduledFailuresLeaveOtherCommandsAndPatrolRunning(t *testing.T) {
 	t.Parallel()
 	entered, release := make(chan string, 3), make(chan struct{})
 	var once sync.Once
 	unblock := func() { once.Do(func() { close(release) }) }
-	scheduledAt := time.Now().Truncate(time.Minute)
-	var shift atomic.Int64
-	pkg := must(filepath.Abs("../../../../guildbotics"))
 	guest := envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 		request, err := envtest.Request(entry)
 		if err != nil {
 			return wire.CommandReplyJson{}, err
+		}
+		if request.Name == "check" {
+			return wire.CommandReplyJson{}, nil
 		}
 		entered <- request.Name
 		select {
@@ -224,26 +225,21 @@ func TestScheduledFailureLimitDrainsTheRunningCommandBeforeStopping(t *testing.T
 			return wire.CommandReplyJson{}, nil
 		}
 	})
-	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg,
-		Now: func() time.Time { return scheduledAt.Add(time.Duration(shift.Load())) },
-	}), pkg)
+	f, clock, tick := scheduledFixture(t, guest, "routine_interval_minutes: 1\nmax_consecutive_errors: 1\n", `routine_commands: [check]
+task_schedules:
+  - {command: long, schedules: ['* * * * *']}
+  - {command: nonexistent-command, schedules: ['* * * * *']}
+  - {command: another-missing-command, schedules: ['* * * * *']}
+  - {command: later, schedules: ['* * * * *']}
+`)
 	t.Cleanup(unblock)
-	for _, name := range []string{"long", "later"} {
+	for _, name := range []string{"long", "later", "check"} {
 		replaceFixtureFile(t, configPath(f, "commands/"+name+".md"), "---\nbrain: none\n---\n")
 	}
-	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
-		"scheduled: true\nroutine: false\nevent_queue: false\nmax_consecutive_errors: 1\n")
-	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/config/team/members", member, "member.yml"), `is_active: true
-task_schedules:
-  - command: long
-    schedules: ['* * * * *']
-  - command: nonexistent-command
-    schedules: ['* * * * *']
-  - command: later
-    schedules: ['* * * * *']
-`)
 	f.RunService(t)
-	shift.Store(int64(time.Minute))
+	awaitRun(t, f, member)
+	clock.Advance(time.Minute)
+	tick()
 	select {
 	case name := <-entered:
 		if name != "long" {
@@ -252,17 +248,22 @@ task_schedules:
 	case <-time.After(10 * time.Second):
 		t.Fatal("scheduled work did not start")
 	}
-	until(t, "the second scheduled command fails", func() bool {
-		return serviceState(t, f)["cycle_failure_count"] == float64(1)
+	waitForScheduler(t, f, "keep patrolling", func(state map[string]any) bool {
+		if state["worker_count"] == float64(0) {
+			t.Fatal("scheduled failure stopped patrol")
+		}
+		rows := state["member_routines"].([]any)
+		return len(rows) == 1 && rows[0].(map[string]any)["last_routine_at"] == base.FormatRFC3339(clock.Now())
 	})
 	unblock()
-	waitForScheduler(t, f, "drain and stop", func(state map[string]any) bool { return state["state"] == "stopped" })
+	until(t, "second patrol", func() bool { return len(must(observability.OpenRunStore(f.Workspace()).MemberRecords(member))) == 6 })
+	stopScheduler(t, f, false)
 	records := must(observability.OpenRunStore(f.Workspace()).MemberRecords(member))
 	status := map[string]observability.RunState{}
 	for _, record := range records {
 		status[record.WorkKind] = record.Status
 	}
-	if len(status) != 2 || status["long"] != observability.Succeeded || status["nonexistent-command"] != observability.Failed {
+	if len(status) != 5 || status["long"] != observability.Succeeded || status["later"] != observability.Succeeded || status["check"] != observability.Succeeded || status["nonexistent-command"] != observability.Failed || status["another-missing-command"] != observability.Failed {
 		t.Fatalf("scheduled results %v", status)
 	}
 }
@@ -865,7 +866,8 @@ func TestOwnerStopsScheduledCommand(t *testing.T) {
 	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Guest: guest, Package: pkg,
 		Now: func() time.Time { return start.Add(time.Duration(shift.Load())) },
 	}), pkg)
-	patrolFixture(t, f)
+	host, _ := patrolFixture(t, f)
+	calls := workStopHook(t, host)
 	for _, name := range []string{"cron", "marker"} {
 		replaceFixtureFile(t, configPath(f, "commands/"+name+".md"), "---\nbrain: none\n---\n")
 	}
@@ -905,6 +907,10 @@ func TestOwnerStopsScheduledCommand(t *testing.T) {
 		}
 		return count == 2
 	})
+	// The paused retry must survive a restart without firing before resume.
+	stopScheduler(t, f, false)
+	f.RunService(t)
+	waitForScheduler(t, f, "start after the pause", func(s map[string]any) bool { return len(s["member_routines"].([]any)) == 1 })
 	controlRun(t, f, id, "resume")
 	shift.Store(int64(3 * time.Minute))
 	next()
@@ -914,6 +920,9 @@ func TestOwnerStopsScheduledCommand(t *testing.T) {
 		}
 	}
 	stopScheduler(t, f, true)
+	if len(calls) != 0 {
+		t.Fatal("cancelled command notified")
+	}
 }
 
 func TestRunRecordsOnlyCLISummaryUsage(t *testing.T) {
@@ -1180,5 +1189,199 @@ func TestGuestTranscriptDetailControlsStderrAndDeltas(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func scheduledFixture(t *testing.T, guest envtest.Guest, settings, participation string) (*servertest.Fixture, *manualClock, func()) {
+	t.Helper()
+	clock := &manualClock{now: time.Date(2026, 1, 12, 10, 0, 0, 0, time.Local)}
+	ticks := make(chan time.Time)
+	pkg := must(filepath.Abs("../../../../guildbotics"))
+	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{
+		Package: pkg, Guest: guest, Now: clock.Now, Inherited: func(key string) (string, bool) { return "fixture-secret", key == "OPENAI_API_KEY" }, SchedulerTick: func(time.Duration) <-chan time.Time { return ticks },
+	}), pkg)
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"), "event_queue: false\n"+settings)
+	replaceFixtureFile(t, configPath(f, "team/members/"+member+"/member.yml"), "is_active: true\n"+participation)
+	return f, clock, func() {
+		t.Helper()
+		select {
+		case ticks <- clock.Now():
+		case <-time.After(10 * time.Second):
+			t.Fatal("scheduler stopped taking ticks")
+		}
+	}
+}
+
+func TestScheduledFailuresNotifyOnceUntilSuccess(t *testing.T) {
+	t.Parallel()
+	var succeed atomic.Bool
+	f, clock, tick := scheduledFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		if succeed.Load() {
+			return wire.CommandReplyJson{}, nil
+		}
+		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "private reason with fixture-secret"}}, nil
+	}, "routine: false\n", `task_schedules:
+  - {command: broken limit=private-argument, schedules: ['1,3,5,7 * * * *']}
+  - {command: report topic=private-argument, schedules: ['1,3,5,7 * * * *']}
+`)
+	host, _ := patrolFixture(t, f)
+	calls := workStopHook(t, host)
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members", member, "identity.yml"), "person_id: "+member+"\nname: Fixture Member fixture-secret\nperson_type: agent\n")
+	replaceFixtureFile(t, configPath(f, "commands/broken.md"), "---\ndescription: invalid: yaml\n---\n")
+	replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
+	store := observability.OpenRunStore(f.Workspace())
+	for i := range 4 {
+		succeed.Store(i == 2)
+		f.RunService(t)
+		tick()
+		clock.Advance(time.Minute)
+		tick()
+		until(t, "both schedules settle", func() bool {
+			rows := must(store.MemberRecords(member))
+			return len(rows) == 2*(i+1) && !slices.ContainsFunc(rows, func(r observability.RunRecord) bool { return r.FinishedAt == nil })
+		})
+		stopScheduler(t, f, false)
+		var messages []string
+		for len(calls) > 0 {
+			messages = append(messages, <-calls)
+		}
+		if len(messages) != []int{2, 0, 0, 1}[i] {
+			t.Fatalf("round %d: notices %v", i, messages)
+		}
+		for _, row := range must(store.MemberRecords(member)) {
+			if row.WorkIdentity["slot"] != clock.Now().Format("2006-01-02T15:04:05") || i != 0 && (i != 3 || !strings.HasPrefix(row.WorkKind, "report")) {
+				continue
+			}
+			name := strings.Fields(row.WorkKind)[0]
+			kind := "command_error"
+			if name == "report" {
+				kind = "internal_error"
+			}
+			if !slices.ContainsFunc(messages, func(msg string) bool {
+				return strings.Contains(msg, name) && strings.Contains(msg, "Fixture Member") && strings.Contains(msg, kind) &&
+					strings.Contains(msg, host.Service.BaseURL+"/workspaces/testing/diagnostics?tab=executions&trace_id="+row.RunID) &&
+					!strings.Contains(msg, "private") && !strings.Contains(msg, "fixture-secret")
+			}) {
+				t.Fatalf("missing safe notice for %s: %q", name, messages)
+			}
+		}
+		alerts := f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)["alerts"]
+		commands := map[string]bool{}
+		for _, raw := range diagnosticRows(t, alerts) {
+			if a := diagnosticFields(t, raw); a["code"] == "command_failed" {
+				commands[a["command"].(string)] = true
+			}
+		}
+		if !commands["broken"] || commands["report"] == succeed.Load() {
+			t.Fatalf("round %d: warnings %v", i, commands)
+		}
+		clock.Advance(time.Minute)
+	}
+}
+
+func TestSchedulerRecoversMissedAndInterruptedOccurrencesOnce(t *testing.T) {
+	t.Parallel()
+	var count atomic.Int32
+	started := make(chan struct{})
+	f, clock, tick := scheduledFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		if count.Add(1) == 1 {
+			close(started)
+			select {
+			case <-ctx.Done():
+				return wire.CommandReplyJson{}, ctx.Err()
+			case <-e.Stop.Interrupted:
+				return wire.CommandReplyJson{}, errors.New("shutdown")
+			}
+		}
+		return wire.CommandReplyJson{}, nil
+	}, "routine: false\n", "task_schedules: [{command: report, schedules: ['1,3,5 * * * *','4 * * * *']}]\n")
+	replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
+	host, _ := patrolFixture(t, f)
+	calls := workStopHook(t, host)
+	f.RunService(t)
+	tick()
+	stopScheduler(t, f, false)
+	clock.Advance(6 * time.Minute)
+	f.RunService(t)
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no catch-up after crossing scheduled times")
+	}
+	stopped := make(chan struct{})
+	go func() { f.API.StopService(false, true); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduled work did not interrupt")
+	}
+	if record := awaitRun(t, f, member); record.Status != observability.Interrupted {
+		t.Fatalf("stopped run %v", record.Status)
+	}
+	f.RunService(t)
+	waitForScheduler(t, f, "retry interrupted work", func(state map[string]any) bool { return count.Load() >= 2 })
+	stopScheduler(t, f, false)
+	f.RunService(t)
+	tick()
+	clock.Advance(time.Minute)
+	tick()
+	tick()
+	stopScheduler(t, f, false)
+	if count.Load() != 2 || len(calls) != 0 {
+		t.Fatalf("runs %d, notices %d", count.Load(), len(calls))
+	}
+}
+
+func TestSchedulerNotifiesWhenPatrolStops(t *testing.T) {
+	t.Parallel()
+	f, clock, tick := scheduledFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		return wire.CommandReplyJson{}, errors.New("private failure")
+	}, "routine_interval_minutes: 1\nmax_consecutive_errors: 2\n", "routine_commands: [functions/talk_as hello]\n")
+	host, _ := patrolFixture(t, f)
+	calls := workStopHook(t, host)
+	f.RunService(t)
+	awaitRun(t, f, member)
+	clock.Advance(time.Minute)
+	tick()
+	waitForScheduler(t, f, "stop", func(s map[string]any) bool { return s["state"] == "stopped" })
+	if len(calls) != 1 {
+		t.Fatalf("worker notices %d", len(calls))
+	}
+	if msg := <-calls; !strings.Contains(msg, "Fixture Member") || !strings.Contains(msg, "2") || strings.Contains(msg, "private") {
+		t.Fatal(msg)
+	}
+}
+
+func TestSchedulesContinueAfterMissingAndFailedWebhook(t *testing.T) {
+	t.Parallel()
+	f, clock, tick := scheduledFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		return wire.CommandReplyJson{}, errors.New("fixture failure")
+	}, "routine: false\nmax_consecutive_errors: 1\n", "task_schedules: [{command: report, schedules: ['* * * * *']}]\n")
+	replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
+	host, _ := patrolFixture(t, f)
+	f.RunService(t)
+	tick()
+	advance := func(want float64) {
+		t.Helper()
+		clock.Advance(time.Minute)
+		tick()
+		waitForScheduler(t, f, "record failure", func(s map[string]any) bool { return s["cycle_failure_count"] == want })
+		tick()
+	}
+	advance(1)
+	var failed atomic.Int32
+	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		failed.Add(1)
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer hook.Close()
+	host.Want(200, "PUT", "/admin/webhook", branviltest.OwnerToken, map[string]any{"url": hook.URL})
+	advance(2)
+	calls := workStopHook(t, host)
+	advance(3)
+	advance(4)
+	stopScheduler(t, f, false)
+	if failed.Load() != 1 || len(calls) != 1 {
+		t.Fatalf("failed sends %d, delivered %d", failed.Load(), len(calls))
 	}
 }

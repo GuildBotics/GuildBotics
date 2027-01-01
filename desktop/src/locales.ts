@@ -1402,6 +1402,8 @@ export const resources = {
         openSetup: "Open setup",
         routineIntervalMinutes: "Patrol interval (minutes)",
         maxConsecutiveErrors: "Stop after consecutive failures",
+        maxConsecutiveErrorsDescription:
+          "Counts patrol and event failures for each member. Scheduled commands do not affect the count.",
         openMemberPatrolSettings: "Edit member settings",
         startError: "Scheduler start failed",
         stopError: "Stop failed",
@@ -3031,6 +3033,8 @@ export const resources = {
         openSetup: "設定を開く",
         routineIntervalMinutes: "巡回間隔（分）",
         maxConsecutiveErrors: "連続失敗で停止する回数",
+        maxConsecutiveErrorsDescription:
+          "巡回とイベントの失敗をメンバーごとに数えます。定期実行の成否は回数に影響しません。",
         openMemberPatrolSettings: "メンバー設定を編集",
         startError: "自動運用の開始に失敗しました",
         stopError: "停止に失敗しました",

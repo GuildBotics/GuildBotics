@@ -716,7 +716,7 @@ func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
 			t.Fatal("schedule did not advance while the occurrence ran")
 		}
 		finishPatrol(result)
-		if len(f.member.pending) != 1 || !f.member.pending[0].at.Equal(now) || f.member.pending[0].schedule.line != TicketCommand {
+		if len(f.member.pending) != 1 || !f.member.pending[0].at.Equal(now) || f.member.pending[0].line != TicketCommand {
 			t.Fatalf("the original schedule slot was lost after result %v: %v", result, f.member.pending)
 		}
 		// Remove both the queued retry and the command still in flight.
