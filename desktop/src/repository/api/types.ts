@@ -246,7 +246,7 @@ export interface PullRequest {
   base_sha: string;
   /** Every member's part in the review, as the server decides it. */
   review_states: ReviewState[];
-  /** The statements that wait on the author's answer; none while the pull request awaits none (its author is the owner, or it links an interactive ticket). */
+  /** The statements that wait on the author's answer; none when its author is the owner. */
   unanswered: Unanswered[];
   tickets: TicketLink[];
   diff_error?: "no_merge_base";

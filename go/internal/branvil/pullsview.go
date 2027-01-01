@@ -137,16 +137,11 @@ type Unanswered struct {
 }
 
 // unanswered are the statements on p its author has not answered, the one
-// place it is decided; none while p awaits no answer from its author: the
-// owner wrote it, or it links an interactive ticket of this Branvil (a person
-// works on it with an agent at hand).
+// place it is decided; none when the owner wrote it.
 func unanswered(r *store.Reader, p *Pull, pullURL string) ([]Unanswered, error) {
 	var author Member
 	found, err := r.Get(store.Members, memberKey(p.Author), &author)
 	if err != nil || found && author.Kind == MemberOwner {
-		return nil, err
-	}
-	if worked, err := interactive(r, p); err != nil || worked {
 		return nil, err
 	}
 	a, err := activityOf(r, p, "", pullURL)
