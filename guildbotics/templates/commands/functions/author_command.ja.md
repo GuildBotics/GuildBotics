@@ -93,7 +93,8 @@ Pythonの`async def main(context)`でチケットを読むには`context.get_tic
   です。読み取り専用のコマンドからは書き込めません。
 - `[[upstream.registered]]`に登録したコマンドは
   `await member.registered("state", repository=repo)`のように操作名と名前付き引数を渡し、
-  結果を直接受け取ります。操作と引数は`go/internal/branvil/upstream_registered.go`を参照してください。
+  結果を直接受け取ります。操作と引数は、GuildBotics の
+  [登録操作の実装](https://github.com/GuildBotics/GuildBotics/blob/main/go/internal/branvil/upstream_registered.go)を参照してください。
 - 窓口や登録操作での失敗は`from guildbotics.runtime.member_service import HostCallError`で
   読み込んだ例外で受け取ります。`str(error)`が理由、`error.category`が拒否（`refused`）、
   競合（`conflict`）、到達を確認できない場合（`unavailable`）、その他の失敗（`failed`）を示します。

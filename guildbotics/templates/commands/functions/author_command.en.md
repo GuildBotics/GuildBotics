@@ -114,7 +114,8 @@ reads and `member = context.get_member_service()` for member operations such as 
   Read-only commands cannot write.
 - Commands registered in `[[upstream.registered]]` pass an operation and keyword
   arguments, for example `await member.registered("state", repository=repo)`,
-  and receive the result directly. See `go/internal/branvil/upstream_registered.go`
+  and receive the result directly. See the
+  [GuildBotics implementation of registered operations](https://github.com/GuildBotics/GuildBotics/blob/main/go/internal/branvil/upstream_registered.go)
   for the operations and arguments.
 - For host call and registered operation errors, use
   `from guildbotics.runtime.member_service import HostCallError`. Catch it as
