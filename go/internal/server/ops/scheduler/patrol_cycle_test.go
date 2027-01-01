@@ -2,7 +2,9 @@ package scheduler
 
 import (
 	"context"
+	"encoding/json/jsontext"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -87,6 +89,20 @@ func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
 	return f
 }
 
+// rateLimited is a guest failure that carries the limit's reset time.
+type rateLimited string
+
+func (rateLimited) Error() string { return "synthetic rate limit" }
+
+const (
+	passedReset = rateLimited("2020-01-01T00:00:00Z")
+	futureReset = rateLimited("2099-01-01T00:00:00Z")
+)
+
+func (f *patrolFixture) limit(reset rateLimited) {
+	f.guest = func(wire.CommandFactsJson) error { return reset }
+}
+
 func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 	req, err := envtest.Request(entry)
 	if err != nil {
@@ -103,6 +119,15 @@ func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wi
 	f.calls = append(f.calls, facts.WorkIdentity)
 	if f.guest != nil {
 		if err := f.guest(facts); err != nil {
+			if reset, ok := errors.AsType[rateLimited](err); ok {
+				return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{
+					Type: "CliAgentExecutionError", Message: err.Error(),
+					CliAgentResult: &wire.CommandReplyJsonFailureCliAgentResult{
+						"error_category": jsontext.Value(`"rate_limited"`),
+						"error_details":  jsontext.Value(`{"retry_after_at":"` + string(reset) + `"}`),
+					},
+				}}, nil
+			}
 			return wire.CommandReplyJson{}, err
 		}
 	}
@@ -169,6 +194,101 @@ func TestPatrolRunsTicketAtNextPollAfterPullRefreshFails(t *testing.T) {
 	if got := f.member.cycle(t.Context(), f.run, false, f.now); got != deferred || len(f.calls) != 1 {
 		t.Fatalf("exhausted batch ran before the routine interval: %v %v", got, f.calls)
 	}
+}
+
+func TestPatrolResumesRateLimitedTicketsOnceAfterTheirReset(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	f.run.settings.TicketLimit = 2
+	f.ticket("Stays ready")
+	second := f.ticket("Second ticket").S("url")
+	first := f.ticket("First ticket").S("url")
+	f.limit(passedReset)
+	f.cycle(t.Context(), succeeded, false, first)
+	f.cycle(t.Context(), succeeded, false, second)
+	f.cycle(t.Context(), succeeded, true, "")
+
+	// The stopped tickets fill the limit. Each continues; one stops again.
+	f.cycle(t.Context(), succeeded, false, second)
+	f.guest = nil
+	f.cycle(t.Context(), succeeded, false, first)
+	f.cycle(t.Context(), succeeded, true, "")
+	f.limit(futureReset)
+	f.cycle(t.Context(), succeeded, false, second)
+	f.cycle(t.Context(), succeeded, true, "")
+	f.cycle(t.Context(), succeeded, true, "")
+}
+
+func TestPatrolKeepsRateLimitedTicketStopped(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		reset rateLimited
+	}{
+		{"before the reset", futureReset},
+		{"without a reset", ""},
+		{"with an open dependency", passedReset},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			w := branviltest.NewWorld(t, nil)
+			f := newPatrolFixture(t, w)
+			ticket := f.ticket("Stopped")
+			f.limit(test.reset)
+			f.cycle(t.Context(), succeeded, true, ticket.S("url"))
+			if test.reset == passedReset {
+				path := w.RepoPath() + "/tickets/" + ticket.S("key")
+				w.Want(200, "PATCH", path, w.Owner, map[string]any{"revision": w.OK(path, w.Owner).N("revision"),
+					"add_blocked_by": []string{w.Ticket("Dependency").S("url")}})
+			}
+			f.cycle(t.Context(), succeeded, true, "")
+		})
+	}
+}
+
+func TestPatrolResumesRateLimitedTicketAfterItOpenedAPull(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("merged=%t", merged), func(t *testing.T) {
+			w := branviltest.NewWorld(t, nil)
+			f := newPatrolFixture(t, w)
+			ticket := f.ticket("Stopped").S("url")
+			w.PushChange("feature", "file", "change")
+			var pull branviltest.J
+			f.guest = func(wire.CommandFactsJson) error {
+				pull = w.OpenPull("feature", []any{map[string]any{"url": ticket, "closes": false}})
+				return passedReset
+			}
+			f.cycle(t.Context(), succeeded, true, ticket)
+			if merged {
+				w.Want(200, "POST", w.PullPath(1)+"/merge", w.Owner,
+					map[string]any{"expected_head": pull.S("head_sha"), "expected_base": pull.S("base_sha")})
+			}
+			f.guest = nil
+			f.cycle(t.Context(), succeeded, true, ticket)
+			f.cycle(t.Context(), succeeded, true, "")
+		})
+	}
+}
+
+// Work on a pull with several open tickets belongs to the pull, so its run
+// does not name the stopped ticket.
+func TestPatrolLeavesRateLimitedTicketAfterItsPullWorkFinished(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+		map[string]any{"title": "Other", "assignee": patrolPerson, "lane": "new"}).S("url")
+	ticket := f.ticket("Stopped").S("url")
+	f.limit(passedReset)
+	f.cycle(t.Context(), succeeded, true, ticket)
+	w.PushChange("feature", "file", "change")
+	pull := w.OpenPull("feature", []any{
+		map[string]any{"url": ticket, "closes": false}, map[string]any{"url": other, "closes": false},
+	}).S("url")
+	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	defer reviewer.Close()
+	if _, err := reviewer.CommentPull(t.Context(), pull, "Please check.", nil); err != nil {
+		t.Fatal(err)
+	}
+	f.guest = nil
+	f.cycle(t.Context(), succeeded, false, pull)
+	f.cycle(t.Context(), succeeded, true, "")
 }
 
 func TestPatrolConsumesFailedRefreshesAndRetriesUnavailableOnes(t *testing.T) {

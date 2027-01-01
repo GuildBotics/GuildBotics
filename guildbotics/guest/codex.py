@@ -45,6 +45,7 @@ from guildbotics.intelligences.agent_runtime.models import (
     context_compaction_event,
 )
 from guildbotics.intelligences.agent_runtime.usage_snapshots import (
+    LIMIT_REACHED_PERCENT,
     parse_codex_rate_limits,
 )
 from guildbotics.intelligences.agent_runtime.wire import (
@@ -501,11 +502,17 @@ class CodexAppServerAdapter(JsonRpcAdapter):
         snapshot = parse_codex_rate_limits(result)
         if snapshot.limit_reached:
             details: dict[str, Any] = {}
-            resets = [
-                window.resets_at for window in snapshot.windows if window.resets_at
-            ]
-            if resets:
-                details["retry_after_at"] = min(resets)
+            # Work can continue only once every exhausted window has reset.
+            reset = max(
+                (
+                    window.resets_at
+                    for window in snapshot.windows
+                    if window.used_percent >= LIMIT_REACHED_PERCENT
+                ),
+                default="",
+            )
+            if reset:
+                details["retry_after_at"] = reset
             raise AgentRuntimeError(
                 AgentRuntimeErrorCategory.RATE_LIMITED,
                 "Codex account rate limit is active.",
