@@ -43,6 +43,7 @@ type runKeys struct {
 	Started  string       `json:"started"`
 	Finished *string      `json:"finished"`
 	Running  bool         `json:"running"`
+	Limited  bool         `json:"limited,omitzero"`
 }
 
 // UnmarshalJSONFrom reads keys as serde reads them: an identity or a finish
@@ -66,13 +67,13 @@ type journalEntry struct {
 
 func keysOf(r RunRecord) runKeys {
 	return runKeys{Member: r.MemberID, Identity: r.WorkIdentity, Started: r.StartedAt,
-		Finished: r.FinishedAt, Running: r.Status == Running}
+		Finished: r.FinishedAt, Running: r.Status == Running, Limited: len(r.pendingLimits()) > 0}
 }
 
 func (k runKeys) equal(o runKeys) bool {
 	return k.Member == o.Member && k.Identity.same(o.Identity) && k.Started == o.Started &&
 		(k.Finished == nil) == (o.Finished == nil) && (k.Finished == nil || *k.Finished == *o.Finished) &&
-		k.Running == o.Running
+		k.Running == o.Running && k.Limited == o.Limited
 }
 
 type questionKind int
@@ -86,6 +87,7 @@ const (
 	memberQuestion
 	// runningQuestion: it is still running.
 	runningQuestion
+	limitedQuestion
 )
 
 // question is what a read asks; a run whose keys are unknown answers every
@@ -111,6 +113,8 @@ func (q question) answers(keys runKeys) bool {
 		return !ok || !finished.Before(q.start)
 	case workQuestion:
 		return keys.Member == q.member && keys.Identity.same(q.identity)
+	case limitedQuestion:
+		return keys.Limited
 	case memberQuestion:
 		return keys.Member == q.member
 	}
@@ -174,7 +178,7 @@ func (x runIndex) candidates(q question, writer *base.Writer) ([]string, error) 
 	var dirs []string
 	var err error
 	switch q.kind {
-	case workQuestion, memberQuestion:
+	case workQuestion, memberQuestion, limitedQuestion:
 		dirs, err = children(x.area(), x.records)
 	case runningQuestion:
 		dirs, err = recoverable(x.area(), x.records)

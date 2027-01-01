@@ -540,8 +540,6 @@ type selectedTask struct {
 	limited bool
 }
 
-var errTicketLimit = base.ServiceDiagnostic(base.ServiceUnavailable, "cli.server.ticket_limit_reached", nil)
-
 // Follow open dependencies in either direction. Several paths can
 // converge on the same ticket, which should be read and reported once.
 func (m *member) relatedOpen(ctx context.Context, roots []*branvil.TicketView, links func(*branvil.TicketView) []branvil.TicketRef) ([]*branvil.TicketView, error) {
@@ -571,17 +569,29 @@ func (m *member) relatedOpen(ctx context.Context, roots []*branvil.TicketView, l
 	return related, nil
 }
 
-func (m *member) atTicketLimit(ctx context.Context, r *running, url string) (bool, error) {
+func (m *member) ticketWait(ctx context.Context, r *running, url string) (string, error) {
+	s := r.opts.Setting
+	limits, err := execution.ActiveLimits(s.Workspace, s.Now())
+	if err != nil {
+		return "", err
+	}
+	roots := config.CommandRoots{Config: filepath.Join(s.Workspace, ".guildbotics", "config"), Templates: filepath.Join(r.opts.Runner.PackageDir(), "templates")}
+	if _, limited, err := limits.Ticket(roots, m.person, m.language); err != nil || limited {
+		return "rate_limited", err
+	}
 	count, err := m.tickets.InProgressTicketCount(ctx)
 	if err != nil || count < int(r.settings.TicketLimit) {
-		return false, err
+		return "", err
 	}
 	ticket, err := m.tickets.TicketView(ctx, url)
 	if err != nil {
-		return false, err
+		return "", err
 	}
 	waiting, err := m.relatedOpen(ctx, []*branvil.TicketView{ticket}, func(t *branvil.TicketView) []branvil.TicketRef { return t.Blocks })
-	return !slices.ContainsFunc(waiting, func(t *branvil.TicketView) bool { return t.Lane == "in_progress" }), err
+	if slices.ContainsFunc(waiting, func(t *branvil.TicketView) bool { return t.Lane == "in_progress" }) {
+		return "", err
+	}
+	return "limit", err
 }
 
 // startTicket counts again as it moves a limited ticket: members select at
@@ -590,12 +600,12 @@ func (m *member) startTicket(ctx context.Context, r *running, task *selectedTask
 	r.starting.Lock()
 	defer r.starting.Unlock()
 	if task.limited {
-		full, err := m.atTicketLimit(ctx, r, task.URL)
+		reason, err := m.ticketWait(ctx, r, task.URL)
 		if err != nil {
 			return err
 		}
-		if full {
-			return errTicketLimit
+		if reason != "" {
+			return base.ServiceDiagnostic(base.ServiceUnavailable, "cli.server.ticket_"+reason, nil)
 		}
 	}
 	_, err := m.tickets.MoveTicket(ctx, task.URL, "in_progress")
@@ -634,6 +644,7 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 		return 1
 	})
 	mentions := runhistory.Mentions(m.person, records)
+	var rateLimited bool
 	all = slices.DeleteFunc(all, func(t branvil.Task) bool { return m.attempted[t.URL] || mentions.Processed(&t) })
 candidates:
 	for i, candidate := range all {
@@ -680,12 +691,16 @@ candidates:
 		}
 		limited := !task.Repair && source != "manual" && task.TriggerReason == "ready_lane"
 		if limited {
-			full, err := m.atTicketLimit(ctx, r, task.URL)
-			if err != nil {
-				r.opts.Setting.Log.Warn("cannot measure in-progress ticket load", "person", m.person, "error", err)
+			if rateLimited {
 				continue
 			}
-			if full {
+			reason, err := m.ticketWait(ctx, r, task.URL)
+			if err != nil {
+				r.opts.Setting.Log.Warn("cannot check ticket limits", "person", m.person, "error", err)
+				continue
+			}
+			if reason != "" {
+				rateLimited = reason == "rate_limited"
 				continue
 			}
 		}

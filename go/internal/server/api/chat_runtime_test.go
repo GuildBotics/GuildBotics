@@ -377,7 +377,15 @@ func TestARateLimitedChatRunTellsTheThreadAndWaitsForTheReset(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		const reset = "2099-01-01T00:00:00+00:00"
-		f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+			facts, err := envtest.Facts(e)
+			if err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			key := map[string]string{"person_id": facts.PersonID, "work_kind": facts.WorkKind, "work_identity": facts.WorkIdentity, "adapter": "codex"}
+			if code, _, err := hostCall(ctx, e, "resolve", map[string]any{"key": key, "policy": "auto", "model": ""}); err != nil || code != 200 {
+				return wire.CommandReplyJson{}, fmt.Errorf("resolve: %d %v", code, err)
+			}
 			details := wire.CommandReplyJsonFailureCliAgentResult{
 				"error_category": jsontext.Value(`"rate_limited"`),
 				"error_details":  jsontext.Value(`{"retry_after_at":"` + reset + `","retry_after_text":"in a while"}`),
@@ -400,6 +408,10 @@ func TestARateLimitedChatRunTellsTheThreadAndWaitsForTheReset(t *testing.T) {
 		stopScheduler(t, f, false)
 		queue, _ := chatQueue(t, f)
 		chatTrace(t, f, queue[0], "rate_limited")
+		status := f.Call(t, "GET", api.Prefix+"/members/status", nil)
+		if got := diagnosticFields(t, diagnosticFields(t, status.JSON(t)["rate_limits"])[member]); got["retry_after_at"] != reset {
+			t.Fatal(got)
+		}
 	})
 }
 

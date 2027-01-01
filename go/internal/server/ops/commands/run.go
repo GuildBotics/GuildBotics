@@ -107,6 +107,7 @@ type Ran struct {
 // Started is a run whose member, file and working directory are settled,
 // ready to run.
 type Started struct {
+	cli           execution.CLIResult
 	usage         observability.TokenUsage
 	resources     *sampling.Resources
 	inputAccepted func()
@@ -370,7 +371,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	}
 	s.resources = new(sampling.Resources)
 	err := boundary.Run(ctx, execution.Admission{
-		Resources: s.resources, Usage: &s.usage,
+		Resources: s.resources, Usage: &s.usage, CLI: &s.cli,
 		Workspace: s.setting.Workspace, Identity: s.setting.IdentityRoot, Command: c.Name, Record: s.record,
 		Redactor: s.mask, Key: workKey(c), Additional: s.additional,
 		Now: s.setting.now, Log: s.setting.Log,
@@ -379,6 +380,14 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 			s.place.Hold(c.RunID)
 		}
 		ran, refusal = s.runTraced(ctx)
+		// A workflow can handle a refusal and return success to its worker.
+		if refusal != nil && refusal.FailureCategory == "rate_limited" && s.cli.Tool != "" {
+			s.cli.Limited = true
+			payload := map[string]any{"tool": s.cli.Tool, "model": s.mask.Text(s.cli.Model), "retry_after_at": refusal.RetryAt}
+			if err := s.setting.AppendEvidence(observability.OpenRunStore(s.setting.Workspace), c.RunID, "cli_rate_limited", payload); err != nil {
+				s.setting.Log.Warn("cannot record AI CLI limit", "error", err)
+			}
+		}
 		if err := s.handoffConversation(boundary.Destinations(c.RunID)); err != nil {
 			refusal = Defect(s.setting.Log, err, "RuntimeError")
 		}

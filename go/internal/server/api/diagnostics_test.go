@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -15,8 +16,11 @@ import (
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/server/servertest"
+	"guildbotics/go/internal/wire"
 )
 
 func diagnosticFields(t *testing.T, value any) map[string]any {
@@ -229,36 +233,48 @@ func TestDiagnosticDebugFlagsAreDeviceLocalAndChangeWithWorkspace(t *testing.T) 
 	}
 }
 
-func TestMemberStatusReadsCurrentRateLimitsAndClearsOnLaterAutonomousSuccess(t *testing.T) {
+func TestMemberStatusSharesTicketLimitsUntilUsageRecovers(t *testing.T) {
 	now := time.Date(2026, 9, 29, 10, 0, 0, 0, time.UTC)
-	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }})
+	entered := make(chan string, 1)
+	guest := envtest.Guest(func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		facts, err := envtest.Facts(e)
+		if err == nil && facts.WorkKind == "ticket" {
+			entered <- facts.WorkIdentity
+			err = hostMember(ctx, e, "Done.", "task", "complete", "--status", "done")
+		}
+		return wire.CommandReplyJson{}, err
+	})
+	f := newSetupFixture(t, servertest.Options{Now: func() time.Time { return now }, Guest: guest})
 	f.init(t, nil)
+	for _, id := range []string{"mira", "sky"} {
+		f.add(t, agentSetup(id))
+	}
+	replaceFixtureFile(t, filepath.Join(f.config(), "team/members/sky/intelligences/cli_agent_mapping.yml"), "default: cli_agents/claude/default.yml\n")
+	runFixtureIn(t, f.Fixture, f.pkg)
+	server, path := patrolFixture(t, f.Fixture)
+	setRoutine(t, f.Fixture, patrol, 3)
+	ticket := readyFixtureTicket(t, server, path, "Wait for usage")
 	root := f.Workspace()
-	runs, events := observability.OpenRunStore(root), observability.OpenActivityEvents(root)
+	runs := observability.OpenRunStore(root)
 	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), root)
 	mask := observability.Redactor{}
 	future := now.Add(8 * time.Minute).Format(time.RFC3339)
+	at := now.Add(-48 * time.Hour).Format(time.RFC3339)
 	err := writes.Transaction(func(w *base.Writer) error {
-		for _, person := range []string{"rate-limited", "recovered", "expired"} {
-			retry := future
-			if person == "expired" {
-				retry = now.Add(-time.Minute).Format(time.RFC3339)
-			}
-			if _, err := events.Record(w, map[string]any{"type": "workflow.rate_limited", "person_id": person,
-				"timestamp":  now.Add(-3 * time.Minute).Format(time.RFC3339),
-				"attributes": map[string]any{"rate_limit.retry_after_at": retry},
-				"payload":    map[string]any{"retry_after_at": "ignored", "retry_after_text": "shortly"}}, mask); err != nil {
+		for id, attrs := range map[string]map[string]string{
+			"stopped": {"tool": "codex", "at": at, "retry_after_at": future},
+			"unknown": {"tool": "claude", "at": now.Add(-time.Minute).Format(time.RFC3339)},
+			"old":     {"at": at, "retry_after_at": future},
+		} {
+			run := observability.RunRecord{RunID: id, WorkKind: "manual", ExecutionMode: observability.UserInitiated,
+				MemberID: "mira", DeviceID: "device", Source: "manual", StartedAt: at, Status: observability.Running}
+			if _, err := runs.Start(w, run, mask); err != nil {
 				return err
 			}
-		}
-		for _, pair := range [][2]string{{"recovered", "routine"}, {"rate-limited", "manual"}} {
-			run := observability.RunRecord{RunID: pair[0], WorkKind: "manual", ExecutionMode: observability.Autonomous,
-				MemberID: pair[0], DeviceID: "device", Source: pair[1], StartedAt: now.Add(-time.Minute).Format(time.RFC3339), Status: observability.Running}
-			stored, err := runs.Start(w, run, mask)
-			if err != nil {
+			if _, err := runs.Append(w, run, map[string]any{"kind": "evidence", "evidence_type": "cli_rate_limited", "payload": map[string]any{"tool": attrs["tool"], "retry_after_at": attrs["retry_after_at"]}}, attrs["at"], mask); err != nil {
 				return err
 			}
-			if _, err = runs.Finish(w, stored.RunID, observability.RunFinish{State: observability.Succeeded, Now: now.Format(time.RFC3339)}, mask); err != nil {
+			if _, err := runs.Finish(w, id, observability.RunFinish{State: observability.Failed, Now: attrs["at"]}, mask); err != nil {
 				return err
 			}
 		}
@@ -267,14 +283,44 @@ func TestMemberStatusReadsCurrentRateLimitsAndClearsOnLaterAutonomousSuccess(t *
 	if err != nil {
 		t.Fatal(err)
 	}
-	status := f.result(t, "GET", "/members/status", nil, 200)
-	limits := diagnosticFields(t, status["rate_limits"])
-	if want := (map[string]any{"rate-limited": map[string]any{"retry_after_at": future, "retry_after_text": "shortly"}}); !reflect.DeepEqual(limits, want) {
-		t.Fatalf("limits %v want %v", limits, want)
+	check := func(want map[string]any) {
+		t.Helper()
+		status := f.result(t, "GET", "/members/status", nil, 200)
+		if limits := diagnosticFields(t, status["rate_limits"]); !reflect.DeepEqual(limits, want) {
+			t.Fatalf("limits %v want %v", limits, want)
+		}
+		for _, key := range []string{"active_works", "member_routines"} {
+			diagnosticRows(t, status[key])
+		}
 	}
-	for _, key := range []string{"active_works", "member_routines"} {
-		diagnosticRows(t, status[key])
+	known, unknown := map[string]any{"retry_after_at": future}, map[string]any{"retry_after_at": ""}
+	check(map[string]any{"mira": known, member: known, "sky": unknown})
+	_, answers := usageProbes(t, f, "codex")
+	answers["codex"] <- "fixture"
+	readUsage(t, f, "codex", "?refresh=true")
+	check(map[string]any{"sky": unknown})
+	// A stale reading and an exhausted model window both leave the stop
+	// in place. One newer clear reading on either machine releases it.
+	readers := []environment.ClaudeMachine{
+		{Machine: environment.HubMachine, State: environment.ClaudeReady, Usage: &base.ClaudeUsage{CheckedAt: now, Windows: []base.ClaudeWindow{{Window: "week", UsedPercent: 20}, {Window: "Opus", UsedPercent: 100}}}},
+		{Machine: "remote", State: environment.ClaudeReady, Usage: &base.ClaudeUsage{CheckedAt: now.Add(-2 * time.Minute), Windows: []base.ClaudeWindow{{Window: "week", UsedPercent: 30}}}},
 	}
+	f.API.SetDiagnosticToolService(&toollogin.Service{ClaudeMachines: func(bool) ([]environment.ClaudeMachine, error) { return readers, nil }})
+	readUsage(t, f, "claude", "")
+	check(map[string]any{"sky": unknown})
+	readers[1].Usage.CheckedAt = now
+	readUsage(t, f, "claude", "")
+	check(map[string]any{})
+	f.RunService(t)
+	select {
+	case got := <-entered:
+		if got != ticket {
+			t.Fatal(got)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("patrol did not start after usage recovered")
+	}
+	stopScheduler(t, f.Fixture, false)
 }
 
 func TestWorkspaceSelectionRecoversRunsAndSkipsAnUnreadableHistoryRecord(t *testing.T) {

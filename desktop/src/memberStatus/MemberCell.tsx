@@ -26,7 +26,7 @@ type Member = TeamSummary["members"][number];
 
 export function MemberCell({
   member,
-  observedLimit,
+  observedLimit: limit,
   children,
 }: {
   member: Member;
@@ -87,9 +87,13 @@ export function MemberCell({
     current && reading?.agent === "codex" && reading.reset_credits?.available_count
       ? reading.reset_credits
       : null;
-  const limit = reading && current ? rateLimitFromUsage(reading) : observedLimit;
   const status = limit
-    ? [t("memberStatus.rateLimit"), formatRateLimitReset(limit)].filter(Boolean).join(" ")
+    ? [
+        t("memberStatus.rateLimit"),
+        limit.retry_after_at && formatShortTimestamp(limit.retry_after_at),
+      ]
+        .filter(Boolean)
+        .join(" ")
     : reading && (!current || refreshing)
       ? usageReadingStatus(reading, refreshing, current, t)
       : "";
@@ -239,6 +243,7 @@ function formatShortTimestamp(iso: string): string {
     month: "numeric",
     day: "numeric",
     hour: "2-digit",
+    hourCycle: "h23",
     minute: "2-digit",
   });
 }
@@ -257,30 +262,6 @@ export function formatCompactReset(iso: string, now: Date = new Date()): string 
     return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
   }
   return date.toLocaleDateString([], { month: "numeric", day: "numeric" });
-}
-
-function formatRateLimitReset(rateLimit: MemberRateLimit): string {
-  if (rateLimit.retry_after_at) {
-    return formatShortTimestamp(rateLimit.retry_after_at);
-  }
-  return rateLimit.retry_after_text;
-}
-
-// Translate a measured usage snapshot into the badge shape: active only while
-// the provider reports the limit as reached, resetting at the earliest reset
-// of an exhausted window.
-export function rateLimitFromUsage(usage: CliAgentUsage): MemberRateLimit | null {
-  if (!usage.limit_reached) {
-    return null;
-  }
-  const exhausted = usage.windows.filter(
-    (window) => window.used_percent >= 100 && window.resets_at,
-  );
-  const candidates = exhausted.length
-    ? exhausted
-    : usage.windows.filter((window) => window.resets_at);
-  const retryAfterAt = candidates.map((window) => window.resets_at).sort()[0] ?? "";
-  return { retry_after_at: retryAfterAt, retry_after_text: "" };
 }
 
 // The provider decides which budgets exist (e.g. a plan may have only a

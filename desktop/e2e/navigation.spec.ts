@@ -711,7 +711,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
           })),
         ],
         member_routines: [{ person_id: "mira", last_routine_at: "2026-12-02T08:06:00Z" }],
-        rate_limits: { mira: { retry_after_at: "", retry_after_text: "12:00" } },
+        rate_limits: { mira: { retry_after_at: "2026-12-28T12:00:00Z" } },
       },
     }),
   );
@@ -922,9 +922,8 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
   await expect(mira).not.toContainText("usage limit reset");
   await expect(sam).not.toContainText("usage limit reset");
   await expect(mira.getByRole("meter", { name: "1w 73%" })).toBeVisible();
-  await expect(mira.getByRole("status").getByText("Rate limited 12:00")).toHaveClass(
-    /\bmantine-Badge-label\b/,
-  );
+  const limit = mira.getByRole("status").getByText(/^Rate limited .+/);
+  await expect(limit).toHaveClass(/\bmantine-Badge-label\b/);
   await expect(sam.getByRole("meter")).toHaveCount(0);
   await expect(mira.getByRole("cell").first()).toContainText("Idle · Last patrol");
   await expect(mira.getByRole("cell").nth(1)).toContainText("Interactive via #42");
@@ -1013,6 +1012,7 @@ touchTest("shows concurrent member work and opens details", async ({ page }) => 
     await expect(waitingTicket).toBeInViewport({ ratio: 1 });
     await expect(capacity).toBeInViewport({ ratio: 1 });
     await expectLabelFits(capacity);
+    await expectLabelFits(limit);
     expect(
       await waitingLog.getByText("180 min", { exact: true }).evaluate((elapsed) => {
         const row = elapsed.closest(".member-status-lines")!.getBoundingClientRect();

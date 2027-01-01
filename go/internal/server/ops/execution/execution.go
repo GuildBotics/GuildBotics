@@ -196,6 +196,7 @@ func (b *Boundary) TakeWake(person string) bool {
 }
 
 type Admission struct {
+	CLI                          *CLIResult
 	Usage                        *observability.TokenUsage
 	Resources                    *sampling.Resources
 	Workspace, Identity, Command string
@@ -362,10 +363,19 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 			attributes["cancelled_by"] = "owner"
 			summary = "Stopped by the owner. Work paused."
 		}
+		success := state == observability.Succeeded && a.CLI != nil && a.CLI.Tool != "" && !a.CLI.Limited
+		if success {
+			attributes["cli.tool"], attributes["cli.model"] = a.CLI.Tool, a.CLI.Model
+		}
 		finish := writes.Transaction(func(writer *base.Writer) error {
 			_, err := store.Finish(writer, record.RunID, observability.RunFinish{Resources: a.Resources, Usage: a.Usage,
 				State: state, Summary: summary, Now: base.FormatRFC3339(a.Now()), Attributes: attributes,
 			}, a.Redactor)
+			if err == nil && success {
+				if started, ok := base.ParseTimestamp(record.StartedAt); ok {
+					return clearLimits(store, writer, a.CLI.Tool, &a.CLI.Model, started)
+				}
+			}
 			return err
 		})
 		if state != observability.Deferred {

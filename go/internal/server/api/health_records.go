@@ -2,7 +2,6 @@ package api
 
 import (
 	"net/http"
-	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
@@ -155,54 +154,32 @@ func (a *API) memberStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	now := a.now()
-	start := now.Add(-24 * time.Hour)
-	events, err := observability.OpenActivityEvents(root).ListBetween(start, now)
+	current, err := execution.ActiveLimits(root, now)
 	if err != nil {
 		a.diagnosticResult(w, r, nil, err)
 		return
 	}
-	type rate struct {
-		at, retry time.Time
-		fields    map[string]string
-	}
-	current := map[string]rate{}
-	for _, raw := range events {
-		event := jsonObject(raw)
-		person := jsonTextField(event, "member_id")
-		if person == "" || event["kind"] != "workflow.rate_limited" {
-			continue
-		}
-		field := func(key string) string {
-			if value := jsonTextField(jsonObject(event["attributes"]), "rate_limit."+key); value != "" {
-				return value
-			}
-			return jsonTextField(jsonObject(event["payload"]), key)
-		}
-		at, timeOK := observability.ParseTimestamp(jsonTextField(event, "occurred_at"))
-		retry, retryOK := observability.ParseTimestamp(field("retry_after_at"))
-		if timeOK && retryOK && retry.After(now) && !retry.Before(current[person].retry) {
-			current[person] = rate{at, retry, map[string]string{
-				"retry_after_at": field("retry_after_at"), "retry_after_text": field("retry_after_text"),
-			}}
-		}
-	}
+	limits := map[string]map[string]string{}
 	if len(current) > 0 {
-		runs, err := observability.OpenRunStore(root).RecordsBetween(start, now)
+		roots := config.CommandRoots{Config: configDir(root), Templates: a.intelligenceTemplates()}
+		team, err := config.LoadTeam(roots.Config, a.identityRoot)
 		if err != nil {
 			a.diagnosticResult(w, r, nil, err)
 			return
 		}
-		for _, run := range runs {
-			if limit, ok := current[run.MemberID]; ok && run.Source != "manual" && run.Status == observability.Succeeded {
-				if at, ok := observability.ParseTimestamp(run.StartedAt); ok && at.After(limit.at) {
-					delete(current, run.MemberID)
-				}
+		for _, m := range team.Members {
+			if m.PersonType != "agent" || !m.IsActive {
+				continue
+			}
+			reset, limited, err := current.Ticket(roots, m.PersonID, team.Language)
+			if err != nil {
+				a.diagnosticResult(w, r, nil, err)
+				return
+			}
+			if limited {
+				limits[m.PersonID] = map[string]string{"retry_after_at": reset}
 			}
 		}
-	}
-	limits := make(map[string]map[string]string, len(current))
-	for person, limit := range current {
-		limits[person] = limit.fields
 	}
 	result := map[string]any{"active_works": []any{}, "member_routines": []any{}, "rate_limits": limits}
 	if root == a.Selected().Workspace {

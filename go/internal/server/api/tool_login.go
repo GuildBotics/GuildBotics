@@ -11,8 +11,10 @@ import (
 
 	"github.com/coder/websocket"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/ops/commands"
+	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/vm"
 )
@@ -224,6 +226,7 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 			fail(w, r, http.StatusServiceUnavailable, "config_not_found", nil)
 			return
 		}
+		var available time.Time
 		for _, m := range readers {
 			row := map[string]any{"machine": m.Machine, "usage": nil, "state": m.State}
 			app := a.memberApp()
@@ -265,9 +268,15 @@ func (a *API) toolUsage(w http.ResponseWriter, r *http.Request) {
 					}
 					windows = append(windows, map[string]any{"window": v.Window, "label": label, "window_minutes": minutes, "used_percent": v.UsedPercent, "resets_at": reset})
 				}
+				if !reached && u.CheckedAt.After(available) {
+					available = u.CheckedAt
+				}
 				row["usage"] = map[string]any{"agent": tool.Name, "checked_at": u.CheckedAt, "windows": windows, "limit_reached": reached}
 			}
 			machines = append(machines, row)
+		}
+		if !available.IsZero() {
+			a.usageAvailable(workspace, tool.Name, available)
 		}
 		reply(w, http.StatusOK, map[string]any{"agent": tool.Name, "usage": nil, "check": nil, "refreshing": refreshing, "machines": machines})
 		return
@@ -342,8 +351,28 @@ func (a *API) runUsage(ctx context.Context, probe *usageProbe, active chan struc
 		message = &text
 	} else {
 		probe.usage = value
+		if at, ok := base.ParseTimestamp(jsonTextField(value, "checked_at")); ok && usageAvailable(value) {
+			a.usageAvailable(workspace, tool.Name, at)
+		}
 	}
 	probe.check = map[string]any{
 		"status": status, "message": message, "checked_at": probe.checked.UTC().Format(time.RFC3339), "trace_id": traceID,
+	}
+}
+
+// A credit balance alone does not say how much of the windows was used.
+func usageAvailable(value map[string]any) bool {
+	windows, _ := value["windows"].([]any)
+	for _, raw := range windows {
+		if used, ok := jsonObject(raw)["used_percent"].(float64); !ok || used >= 100 {
+			return false
+		}
+	}
+	return len(windows) > 0
+}
+
+func (a *API) usageAvailable(root, tool string, at time.Time) {
+	if err := execution.UsageAvailable(a.identityRoot, root, tool, at); err != nil {
+		a.log.Warn("cannot clear AI CLI limit", "tool", tool, "error", err)
 	}
 }

@@ -27,15 +27,16 @@ import (
 const patrolPerson = "mira"
 
 type patrolFixture struct {
-	t      *testing.T
-	world  *branviltest.World
-	faults *branviltest.Faults
-	member *member
-	run    *running
-	now    time.Time
-	guest  func(wire.CommandFactsJson) error
-	calls  []string
-	status observability.Completion
+	t          *testing.T
+	world      *branviltest.World
+	faults     *branviltest.Faults
+	member     *member
+	run        *running
+	now        time.Time
+	guest      func(wire.CommandFactsJson) error
+	calls      []string
+	status     observability.Completion
+	cli, model string
 }
 
 func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
@@ -104,7 +105,7 @@ func (f *patrolFixture) limit(reset rateLimited) {
 	f.guest = func(wire.CommandFactsJson) error { return reset }
 }
 
-func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+func (f *patrolFixture) runGuest(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 	req, err := envtest.Request(entry)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
@@ -116,6 +117,12 @@ func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wi
 	facts, err := envtest.Facts(entry)
 	if err != nil {
 		return wire.CommandReplyJson{}, err
+	}
+	if f.cli != "" {
+		key := map[string]string{"person_id": facts.PersonID, "work_kind": facts.WorkKind, "work_identity": facts.WorkIdentity, "adapter": f.cli}
+		if code, _, err := envtest.HostCall(ctx, entry, "resolve", map[string]any{"key": key, "model": f.model, "policy": "auto"}); code != 200 || err != nil {
+			return wire.CommandReplyJson{}, fmt.Errorf("resolve CLI: %d %v", code, err)
+		}
 	}
 	f.calls = append(f.calls, facts.WorkIdentity)
 	if f.guest != nil {
@@ -769,18 +776,7 @@ func TestMembersSelectingTogetherShareOneTicketLimit(t *testing.T) {
 	f := newPatrolFixture(t, w)
 	f.run.settings.TicketLimit = 1
 	s := f.run.opts.Setting
-	for path, body := range map[string]string{
-		filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members/rowan/identity.yml"): "person_id: rowan\nname: Rowan\nperson_type: agent\n",
-		filepath.Join(s.Workspace, ".guildbotics/config/team/members/rowan/member.yml"):      "is_active: true\n",
-	} {
-		if err := base.AtomicWrite(path, []byte(body)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	agent := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	t.Cleanup(agent.Close)
-	rowan := &member{person: "rowan", language: "en", tickets: agent, code: agent,
-		routines: []string{TicketCommand}, attempted: make(map[string]bool)}
+	rowan := f.rowan()
 	first := f.ticket("First")
 	second := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
 		map[string]any{"title": "Second", "assignee": "rowan", "lane": "ready"})
@@ -955,5 +951,165 @@ func TestPatrolStartsTransitiveDependencyAtTicketLimit(t *testing.T) {
 	f.cycle(t.Context(), succeeded, true, "")
 	if count, err := f.member.tickets.InProgressTicketCount(t.Context()); err != nil || count != 2 {
 		t.Fatalf("count %d: %v", count, err)
+	}
+}
+
+func (f *patrolFixture) rowan() *member {
+	t, w := f.t, f.world
+	s := f.run.opts.Setting
+	for path, body := range map[string]string{
+		filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members/rowan/identity.yml"): "person_id: rowan\nname: Rowan\nperson_type: agent\n",
+		filepath.Join(s.Workspace, ".guildbotics/config/team/members/rowan/member.yml"):      "is_active: true\n",
+	} {
+		if err := base.AtomicWrite(path, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	agent := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	t.Cleanup(agent.Close)
+	rowan := &member{person: "rowan", language: "en", tickets: agent, code: agent,
+		routines: []string{TicketCommand}, attempted: make(map[string]bool)}
+	return rowan
+}
+
+func TestPatrolSharesLimitsOnlyWithMatchingTicketModels(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	rowan := f.rowan()
+	s := f.run.opts.Setting
+	configure := func(person, tool, model string) {
+		dir := filepath.Join(s.Workspace, ".guildbotics/config/team/members", person, "intelligences")
+		for name, value := range map[string]string{
+			"cli_agent_mapping.yml":              "default: cli_agents/" + tool + "/custom.yml",
+			"cli_agents/" + tool + "/custom.yml": "parameters: {model: base}\neffort: {high: {model: " + model + "}}",
+		} {
+			if err := base.AtomicWrite(filepath.Join(dir, name), []byte(value)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.cli, f.model = tool, model
+	}
+	configure(patrolPerson, "codex", "one")
+	f.limit(futureReset)
+	f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
+	f.guest = nil
+	f.member = rowan
+	f.run.opts.Runner.Boundary = new(execution.Boundary)
+	f.run.opts.Setting.Recorder = observability.NewRecorder(nil)
+	f.now = f.now.Add(25 * time.Hour)
+	for _, other := range [][2]string{{"codex", "two"}, {"claude", "one"}} {
+		next := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "Next", "assignee": "rowan", "lane": "ready"})
+		configure("rowan", "codex", "one")
+		f.cycle(t.Context(), succeeded, true, "")
+		if got := w.OK(w.RepoPath()+"/tickets/"+next.S("key"), w.Owner).S("lane"); got != "ready" {
+			t.Fatal(got)
+		}
+		configure("rowan", other[0], other[1])
+		f.cycle(t.Context(), succeeded, true, next.S("url"))
+	}
+}
+
+func TestPatrolWaitsForLatestResetAndManualSuccess(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	f.cli = "codex"
+	now := f.now
+	f.limit(rateLimited(now.Add(3 * time.Hour).Format(time.RFC3339)))
+	f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
+	manual := func() {
+		t.Helper()
+		url := f.ticket("Manual").S("url")
+		if got, _ := f.member.patrolCycle(t.Context(), f.run, "manual", f.now, nil); got != succeeded || f.calls[len(f.calls)-1] != url {
+			t.Fatal(got, f.calls)
+		}
+		f.now = f.now.Add(time.Minute)
+	}
+	f.limit(rateLimited(now.Add(time.Hour).Format(time.RFC3339)))
+	manual()
+	next := f.ticket("Waiting").S("url")
+	f.now = now.Add(2 * time.Hour)
+	f.cycle(t.Context(), succeeded, true, "")
+	f.guest = nil
+	manual()
+	f.cycle(t.Context(), succeeded, true, next)
+}
+
+func TestPatrolReportsRateLimitOnceAndStartsSavedInstructionAfterReset(t *testing.T) {
+	for _, known := range []bool{false, true} {
+		t.Run(fmt.Sprint(known), func(t *testing.T) {
+			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+			f.cli = "codex"
+			reset := f.now.Add(time.Hour)
+			f.limit("")
+			if known {
+				reset = reset.Add(time.Hour)
+				f.limit(rateLimited(reset.Format(time.RFC3339)))
+			}
+			f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
+			f.guest = nil
+			chat := &queuedChat{}
+			f.run.opts.Chat = chat
+			f.run.opts.Runner.Boundary = new(execution.Boundary)
+			i := execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "ticket", URL: f.ticket("Requested").S("url"), Event: "event", Text: "start", Thread: "T", Channel: "C", Service: "local"}
+			if err := f.run.appendEvidence(observability.OpenRunStore(f.run.opts.Setting.Workspace), f.records()[0].RunID, "work_instruction", []execution.Instruction{i}); err != nil {
+				t.Fatal(err)
+			}
+			for _, at := range []time.Time{f.now, reset.Add(-time.Minute), reset} {
+				f.now = at
+				f.member.cycle(t.Context(), f.run, false, at)
+				if len(chat.replies) != 1 || chat.replies[0] != "rowan/C/T "+base.T("en", "cli.member.instruction_rate_limited", "url", i.URL) || at.Before(reset) && len(f.calls) != 1 {
+					t.Fatal(at, f.calls, chat.replies)
+				}
+			}
+			if len(f.calls) != 2 || f.calls[1] != i.URL {
+				t.Fatal(f.calls)
+			}
+		})
+	}
+}
+
+func TestPatrolKeepsLimitWhenEarlierWorkSucceeds(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	rowan := f.rowan()
+	f.cli = "codex"
+	started := f.ticket("Already running").S("url")
+	w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "Stops first", "assignee": "rowan", "lane": "ready"})
+	f.guest = func(wire.CommandFactsJson) error {
+		f.now = f.now.Add(time.Minute)
+		f.limit(futureReset)
+		if got, _ := rowan.patrolCycle(t.Context(), f.run, "routine", f.now, nil); got != succeeded || len(f.calls) != 2 {
+			t.Fatal(got, f.calls)
+		}
+		f.now = f.now.Add(time.Minute)
+		return nil
+	}
+	if got, _ := f.member.patrolCycle(t.Context(), f.run, "routine", f.now, nil); got != succeeded || f.calls[0] != started {
+		t.Fatal(got, f.calls)
+	}
+	f.guest = nil
+	f.ticket("Must wait")
+	f.cycle(t.Context(), succeeded, true, "")
+}
+
+func TestPatrolAllowsExistingWorkAndRepairsDespiteLimit(t *testing.T) {
+	f, repair := repairFixture(t)
+	w := f.world
+	f.cli = "codex"
+	f.limit(futureReset)
+	f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
+	next := f.ticket("Wait")
+	path := w.RepoPath() + "/tickets/"
+	f.cycle(t.Context(), succeeded, true, "")
+	continued := f.ticket("Continue")
+	w.Want(200, "PUT", path+continued.S("key")+"/board", w.Owner, map[string]any{"lane": "in_progress"})
+	f.cycle(t.Context(), succeeded, false, continued.S("url"))
+	w.PushChange("feature", "file", "change")
+	pull := w.OpenPull("feature", nil)
+	w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
+	f.cycle(t.Context(), succeeded, false, pull.S("url"))
+	w.Want(200, "PUT", path+repair.S("key")+"/board", w.Owner, map[string]any{"lane": "ready"})
+	f.cycle(t.Context(), succeeded, false, repair.S("url"))
+	if w.OK(path+next.S("key"), w.Owner).S("lane") != "ready" {
+		t.Fatal(f.calls)
 	}
 }
