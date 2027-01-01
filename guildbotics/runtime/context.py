@@ -11,6 +11,7 @@ from guildbotics.runtime.brain_factory import BrainFactory
 from guildbotics.runtime.chat_service import ChatService
 from guildbotics.runtime.code_hosting_service import CodeHostingService
 from guildbotics.runtime.integration_factory import IntegrationFactory
+from guildbotics.runtime.member_service import MemberService
 from guildbotics.runtime.ticket_service import TicketService
 from guildbotics.utils.i18n_tool import set_language
 from guildbotics.utils.import_utils import ClassResolver
@@ -54,6 +55,7 @@ class Context:
         self.clone_paths = dict(clone_paths or {})
         set_language(self.team.project.get_language_code())
         self.person = person
+        self.member_service: MemberService | None = None
         self.ticket_service: TicketService | None = None
         self.chat_service: ChatService | None = None
         self.code_hosting_service: CodeHostingService | None = None
@@ -89,6 +91,14 @@ class Context:
             config,
             class_resolver,
         )
+
+    def get_member_service(self) -> MemberService:
+        """Get the command's member operations."""
+        if self.member_service is None:
+            self.member_service = self.integration_factory.create_member_service(
+                self.person
+            )
+        return self.member_service
 
     def get_ticket_service(self) -> TicketService:
         """Get the configured ticket service for the current member."""

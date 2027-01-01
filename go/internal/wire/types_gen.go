@@ -3229,6 +3229,33 @@ type RecordCompletionMissingResultJson jsontext.Value
 
 type RecordResultJson jsontext.Value
 
+// The host reads these fields and Branvil checks each operation's arguments.
+type RegisteredArgumentsJson struct {
+	// Arguments corresponds to the JSON schema field "arguments".
+	Arguments jsontext.Value `json:"arguments"`
+
+	// Operation corresponds to the JSON schema field "operation".
+	Operation string `json:"operation"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *RegisteredArgumentsJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["operation"]; raw != nil && !ok {
+		return fmt.Errorf("field operation in RegisteredArgumentsJson: required")
+	}
+	type Plain RegisteredArgumentsJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = RegisteredArgumentsJson(plain)
+	return nil
+}
+
 type RequireCompletionArgumentsJson map[string]jsontext.Value
 
 type RequireCompletionResultJson jsontext.Value
@@ -4411,24 +4438,26 @@ type WaitInstructionResultJson struct {
 	Text string `json:"text"`
 }
 
+type IoEntrySpan_0 = SpanContext
+
 // UnmarshalJSON implements json.Unmarshaler.
-func (j *WaitInstructionResultJson) UnmarshalJSON(value []byte) error {
+func (j *Work) UnmarshalJSON(value []byte) error {
 	var raw map[string]interface{}
 	if err := json.Unmarshal(value, &raw); err != nil {
 		return err
 	}
-	if _, ok := raw["id"]; raw != nil && !ok {
-		return fmt.Errorf("field id in WaitInstructionResultJson: required")
+	if _, ok := raw["identity"]; raw != nil && !ok {
+		return fmt.Errorf("field identity in Work: required")
 	}
-	if _, ok := raw["text"]; raw != nil && !ok {
-		return fmt.Errorf("field text in WaitInstructionResultJson: required")
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in Work: required")
 	}
-	type Plain WaitInstructionResultJson
+	type Plain Work
 	var plain Plain
 	if err := json.Unmarshal(value, &plain); err != nil {
 		return err
 	}
-	*j = WaitInstructionResultJson(plain)
+	*j = Work(plain)
 	return nil
 }
 
@@ -4447,24 +4476,6 @@ type Work struct {
 
 	// Kind corresponds to the JSON schema field "kind".
 	Kind string `json:"kind"`
-}
-
-// The chat event a chat workflow run answers, in its source thread.
-type WorkChat struct {
-	// ChannelID corresponds to the JSON schema field "channel_id".
-	ChannelID string `json:"channel_id"`
-
-	// EventID corresponds to the JSON schema field "event_id".
-	EventID string `json:"event_id"`
-
-	// SelfUserID corresponds to the JSON schema field "self_user_id".
-	SelfUserID string `json:"self_user_id"`
-
-	// Service corresponds to the JSON schema field "service".
-	Service string `json:"service"`
-
-	// ThreadID corresponds to the JSON schema field "thread_id".
-	ThreadID string `json:"thread_id"`
 }
 
 // UnmarshalJSON implements json.Unmarshaler.
@@ -4490,25 +4501,8 @@ func (j *WorkChat) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-// The work a command run does, settled by the host that starts the run.
-//
-// “kind“ and “identity“ key the member's conversation with each AI CLI
-// tool; a ticket is identified by its URL, which is also its subject.
-// “chat“ is the subject of a chat workflow run. Nothing the run passes
-// changes any of it.
-type WorkJson struct {
-	// Chat corresponds to the JSON schema field "chat".
-	Chat *WorkJsonChat `json:"chat"`
-
-	// Identity corresponds to the JSON schema field "identity".
-	Identity string `json:"identity"`
-
-	// Kind corresponds to the JSON schema field "kind".
-	Kind string `json:"kind"`
-}
-
 // The chat event a chat workflow run answers, in its source thread.
-type WorkJsonChat struct {
+type WorkChat struct {
 	// ChannelID corresponds to the JSON schema field "channel_id".
 	ChannelID string `json:"channel_id"`
 
@@ -4524,103 +4518,6 @@ type WorkJsonChat struct {
 	// ThreadID corresponds to the JSON schema field "thread_id".
 	ThreadID string `json:"thread_id"`
 }
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkJsonChat) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	var workJsonChat_0 WorkJsonChat_0
-	var errs []error
-	if err := workJsonChat_0.UnmarshalJSON(value); err != nil {
-		errs = append(errs, err)
-	}
-	if len(errs) == 1 {
-		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
-	}
-	type Plain WorkJsonChat
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkJsonChat(plain)
-	return nil
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *WorkJson) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["identity"]; raw != nil && !ok {
-		return fmt.Errorf("field identity in WorkJson: required")
-	}
-	if _, ok := raw["kind"]; raw != nil && !ok {
-		return fmt.Errorf("field kind in WorkJson: required")
-	}
-	type Plain WorkJson
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = WorkJson(plain)
-	return nil
-}
-
-// UnmarshalJSON implements json.Unmarshaler.
-func (j *Work) UnmarshalJSON(value []byte) error {
-	var raw map[string]interface{}
-	if err := json.Unmarshal(value, &raw); err != nil {
-		return err
-	}
-	if _, ok := raw["identity"]; raw != nil && !ok {
-		return fmt.Errorf("field identity in Work: required")
-	}
-	if _, ok := raw["kind"]; raw != nil && !ok {
-		return fmt.Errorf("field kind in Work: required")
-	}
-	type Plain Work
-	var plain Plain
-	if err := json.Unmarshal(value, &plain); err != nil {
-		return err
-	}
-	*j = Work(plain)
-	return nil
-}
-
-// A workflow run the host started.
-//
-// “run_id“ and “work“ are what the host selected the run for: the run
-// its command records to, and the work its grant holds it to. A ticket or
-// chat run has both; any other has neither.
-type WorkflowInvocation struct {
-	// Command corresponds to the JSON schema field "command".
-	Command string `json:"command"`
-
-	// Payload corresponds to the JSON schema field "payload".
-	Payload WorkflowInvocationPayload `json:"payload"`
-
-	// PersonID corresponds to the JSON schema field "person_id".
-	PersonID string `json:"person_id"`
-
-	// RunID corresponds to the JSON schema field "run_id".
-	RunID string `json:"run_id"`
-
-	// Source corresponds to the JSON schema field "source".
-	Source WorkflowInvocationSource `json:"source"`
-
-	// TriggerType corresponds to the JSON schema field "trigger_type".
-	TriggerType WorkflowInvocationTriggerType `json:"trigger_type"`
-
-	// Work corresponds to the JSON schema field "work".
-	Work *WorkflowInvocationWork `json:"work"`
-}
-
-type CommandReplyJsonFailure_0 = CommandFailure
-
-type WorkflowInvocationPayload map[string]jsontext.Value
 
 type WorkflowInvocationSource string
 
@@ -4652,9 +4549,6 @@ func (j *WorkflowInvocationSource) UnmarshalJSON(value []byte) error {
 }
 
 const WorkflowInvocationSourceRoutine WorkflowInvocationSource = "routine"
-
-type SummaryEntryJsonSpan_0 = SpanContext
-
 const WorkflowInvocationSourceScheduled WorkflowInvocationSource = "scheduled"
 const WorkflowInvocationSourceEventQueue WorkflowInvocationSource = "event_queue"
 const WorkflowInvocationSourceManual WorkflowInvocationSource = "manual"
@@ -4691,6 +4585,9 @@ func (j *WorkflowInvocationTriggerType) UnmarshalJSON(value []byte) error {
 const WorkflowInvocationTriggerTypeTicket WorkflowInvocationTriggerType = "ticket"
 const WorkflowInvocationTriggerTypeChat WorkflowInvocationTriggerType = "chat"
 const WorkflowInvocationTriggerTypeScheduled WorkflowInvocationTriggerType = "scheduled"
+
+type SummaryEntryJsonSpan_0 = SpanContext
+
 const WorkflowInvocationTriggerTypeGeneric WorkflowInvocationTriggerType = "generic"
 
 type WorkflowInvocationWork_0 = Work
@@ -4778,7 +4675,33 @@ func (j *WorkflowInvocationWork) UnmarshalJSON(value []byte) error {
 	return nil
 }
 
-type EventEntryJsonSpan_0 = SpanContext
+// A workflow run the host started.
+//
+// “run_id“ and “work“ are what the host selected the run for: the run
+// its command records to, and the work its grant holds it to. A ticket or
+// chat run has both; any other has neither.
+type WorkflowInvocation struct {
+	// Command corresponds to the JSON schema field "command".
+	Command string `json:"command"`
+
+	// Payload corresponds to the JSON schema field "payload".
+	Payload WorkflowInvocationPayload `json:"payload"`
+
+	// PersonID corresponds to the JSON schema field "person_id".
+	PersonID string `json:"person_id"`
+
+	// RunID corresponds to the JSON schema field "run_id".
+	RunID string `json:"run_id"`
+
+	// Source corresponds to the JSON schema field "source".
+	Source WorkflowInvocationSource `json:"source"`
+
+	// TriggerType corresponds to the JSON schema field "trigger_type".
+	TriggerType WorkflowInvocationTriggerType `json:"trigger_type"`
+
+	// Work corresponds to the JSON schema field "work".
+	Work *WorkflowInvocationWork `json:"work"`
+}
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (j *WorkflowInvocation) UnmarshalJSON(value []byte) error {
@@ -4814,13 +4737,7 @@ type CommandRequestJsonInvocation_0 = WorkflowInvocation
 
 type CommandRequestJsonInvocationWork_0 = Work
 
-type WorkChat_0 = ChatSubject
-
 type CommandRequestJsonInvocationWorkChat_0 = ChatSubject
-
-type WorkJsonChat_0 = ChatSubject
-
-type IoEntryJsonSpan_0 = SpanContext
 
 type CredentialEntryJsonSpan_0 = SpanContext
 
@@ -4828,9 +4745,119 @@ type CredentialEntrySpan_0 = SpanContext
 
 type EventEntrySpan_0 = SpanContext
 
-type IoEntrySpan_0 = SpanContext
+type WorkflowInvocationPayload map[string]jsontext.Value
 
 type SummaryEntrySpan_0 = SpanContext
+
+type EventEntryJsonSpan_0 = SpanContext
+
+type IoEntryJsonSpan_0 = SpanContext
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WaitInstructionResultJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["id"]; raw != nil && !ok {
+		return fmt.Errorf("field id in WaitInstructionResultJson: required")
+	}
+	if _, ok := raw["text"]; raw != nil && !ok {
+		return fmt.Errorf("field text in WaitInstructionResultJson: required")
+	}
+	type Plain WaitInstructionResultJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WaitInstructionResultJson(plain)
+	return nil
+}
+
+type WorkChat_0 = ChatSubject
+
+type CommandReplyJsonFailure_0 = CommandFailure
+
+type WorkJsonChat_0 = ChatSubject
+
+// The chat event a chat workflow run answers, in its source thread.
+type WorkJsonChat struct {
+	// ChannelID corresponds to the JSON schema field "channel_id".
+	ChannelID string `json:"channel_id"`
+
+	// EventID corresponds to the JSON schema field "event_id".
+	EventID string `json:"event_id"`
+
+	// SelfUserID corresponds to the JSON schema field "self_user_id".
+	SelfUserID string `json:"self_user_id"`
+
+	// Service corresponds to the JSON schema field "service".
+	Service string `json:"service"`
+
+	// ThreadID corresponds to the JSON schema field "thread_id".
+	ThreadID string `json:"thread_id"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkJsonChat) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	var workJsonChat_0 WorkJsonChat_0
+	var errs []error
+	if err := workJsonChat_0.UnmarshalJSON(value); err != nil {
+		errs = append(errs, err)
+	}
+	if len(errs) == 1 {
+		return fmt.Errorf("all validators failed: %s", errors.Join(errs...))
+	}
+	type Plain WorkJsonChat
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkJsonChat(plain)
+	return nil
+}
+
+// The work a command run does, settled by the host that starts the run.
+//
+// “kind“ and “identity“ key the member's conversation with each AI CLI
+// tool; a ticket is identified by its URL, which is also its subject.
+// “chat“ is the subject of a chat workflow run. Nothing the run passes
+// changes any of it.
+type WorkJson struct {
+	// Chat corresponds to the JSON schema field "chat".
+	Chat *WorkJsonChat `json:"chat"`
+
+	// Identity corresponds to the JSON schema field "identity".
+	Identity string `json:"identity"`
+
+	// Kind corresponds to the JSON schema field "kind".
+	Kind string `json:"kind"`
+}
+
+// UnmarshalJSON implements json.Unmarshaler.
+func (j *WorkJson) UnmarshalJSON(value []byte) error {
+	var raw map[string]interface{}
+	if err := json.Unmarshal(value, &raw); err != nil {
+		return err
+	}
+	if _, ok := raw["identity"]; raw != nil && !ok {
+		return fmt.Errorf("field identity in WorkJson: required")
+	}
+	if _, ok := raw["kind"]; raw != nil && !ok {
+		return fmt.Errorf("field kind in WorkJson: required")
+	}
+	type Plain WorkJson
+	var plain Plain
+	if err := json.Unmarshal(value, &plain); err != nil {
+		return err
+	}
+	*j = WorkJson(plain)
+	return nil
+}
 
 type WorkflowInvocationJsonPayload map[string]jsontext.Value
 

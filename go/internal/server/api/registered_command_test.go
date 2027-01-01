@@ -13,11 +13,66 @@ import (
 	"strings"
 	"testing"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/server/ops/memberruns"
 	"guildbotics/go/internal/wire"
 )
+
+func TestOnlyAnAITurnNeedsTicketCreationSteps(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		request := must(envtest.Request(e))
+		args := []string{"ticket", "create", "--tracker", "testing/demo", "--title", request.Name, "--human-approved"}
+		done := wire.CommandReplyJson{TextOutput: "done"}
+		switch request.Name {
+		case probe:
+			if err := hostMember(ctx, e, "body", args...); err == nil || !strings.Contains(err.Error(), base.T("en", "cli.member.lease.invalid_delegation")) {
+				return done, fmt.Errorf("read-only write: %v", err)
+			}
+			return done, nil
+		case "ask":
+			status, answer, err := hostCall(ctx, e, "begin_turn", map[string]string{"tool": "claude", "cwd": e.Process.Cwd})
+			if err != nil || status != 200 {
+				return done, fmt.Errorf("begin turn: %d %v", status, err)
+			}
+			defer hostCall(ctx, e, "end_turn", map[string]any{"turn_grant": answer["result"].(map[string]any)["turn_grant"]})
+			// Even if the guest claims to be a script, this is a turn's write.
+			status, answer, err = hostCall(ctx, e, "member", map[string]any{
+				"arguments": append(args, "--person", member, "--content-stdin"), "stdin": "body", "script": true,
+			})
+			result, _ := answer["result"].(map[string]any)
+			if err != nil || status != 200 || result["exit_code"] != float64(1) || !strings.Contains(fmt.Sprint(result["stderr"]), "#### Creating a ticket") {
+				return done, fmt.Errorf("first write in turn: %d %v %v", status, result, err)
+			}
+		}
+		return done, hostMember(ctx, e, "body", args...)
+	})
+	server, path := patrolFixture(t, f)
+	replaceFixtureFile(t, configPath(f, "commands/report.py"), upkeepSource)
+	run := func(command string, count int) {
+		t.Helper()
+		answer := f.Call(t, "POST", runPath, map[string]any{"command": command, "message": "hello", "person": member})
+		if answer.Status != 200 || answer.JSON(t)["output"] != "done" {
+			t.Errorf("%s: %d %.400s", command, answer.Status, answer.Body)
+		}
+		if got := len(server.OK(path, branviltest.OwnerToken).Items("items")); got != count {
+			t.Errorf("%s: %d tickets, want %d", command, got, count)
+		}
+	}
+	run(probe, 0)
+	run("report", 1)
+	pkg := claudeMember(t, f, memberruns.HubRunner)
+	signedIn(t, f, environment.ClaudeReady, "one")
+	recipe := must(environment.ClaudeRecipe(filepath.Join(pkg, "templates")))
+	if err := os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(filepath.Join(f.Data(), "msb")), recipe.Name("")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	run("ask", 2)
+}
 
 const (
 	upkeep       = "tools/upkeep"
@@ -53,6 +108,9 @@ func newRegisteredWorld(t *testing.T) *registeredWorld {
 			}
 			_, answer, err := hostCall(ctx, e, operation, payload)
 			if refused, ok := answer["error"].(map[string]any); ok {
+				if message, _ := refused["message"].(string); message == "" {
+					return nil, "", fmt.Errorf("%s refused without a reason", operation)
+				}
 				return nil, fmt.Sprint(refused["category"]), err
 			}
 			return answer["result"], "", err

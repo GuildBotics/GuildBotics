@@ -87,7 +87,8 @@ func (s *session) capabilities() (string, error) {
 // deliver records only section names, never their text. A refusal is also
 // a delivery, so a retry sees precisely the same state as an explicit read.
 func (s *session) deliver(names ...string) ([]string, error) {
-	if len(names) == 0 || s.invocation != nil && s.invocation.Access.ReadOnly {
+	// A script cannot read steps on behalf of a later AI turn.
+	if len(names) == 0 || s.invocation != nil && (s.invocation.Access.ReadOnly || s.invocation.Script) {
 		return nil, nil
 	}
 	var missing []string

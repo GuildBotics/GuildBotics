@@ -255,6 +255,10 @@ func mergeDuplicates(source []byte, marks map[string]map[string]bool) []byte {
 			code[name] = append(code[name], text.String())
 		}
 	}
+	// The generator can emit a decoder before or after its type.
+	for _, declarations := range code {
+		slices.Sort(declarations)
+	}
 	merged := map[string]string{}
 	for _, name := range slices.Sorted(maps.Keys(code)) {
 		m := duplicate.FindStringSubmatch(name)

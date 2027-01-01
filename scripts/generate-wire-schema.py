@@ -56,6 +56,7 @@ HOST_RESULTS = {
     "record": type(None),
     "required_io": type(None),
     "member": wire.MemberCommandResult,
+    "registered": object,
 }
 
 TYPES = (
