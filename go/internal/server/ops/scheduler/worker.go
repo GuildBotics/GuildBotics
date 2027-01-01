@@ -627,10 +627,7 @@ candidates:
 		if r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
 			b := r.opts.Runner.Boundary
 			key := execution.Item(r.opts.Setting.Workspace, m.person, work.kind, work.subject)
-			for _, item := range [...]execution.WorkKey{key, work.authorKey} {
-				if item == (execution.WorkKey{}) {
-					continue
-				}
+			for _, item := range append([]execution.WorkKey{key}, work.additionalKeys...) {
 				paused, err := b.Instructions.Paused(item)
 				if err != nil {
 					return nil, false, err

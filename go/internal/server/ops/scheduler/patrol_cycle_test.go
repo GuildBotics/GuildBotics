@@ -269,26 +269,64 @@ func TestPatrolResumesRateLimitedTicketAfterItOpenedAPull(t *testing.T) {
 
 // Work on a pull with several open tickets belongs to the pull, so its run
 // does not name the stopped ticket.
-func TestPatrolLeavesRateLimitedTicketAfterItsPullWorkFinished(t *testing.T) {
-	w := branviltest.NewWorld(t, nil)
-	f := newPatrolFixture(t, w)
-	other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
-		map[string]any{"title": "Other", "assignee": patrolPerson, "lane": "new"}).S("url")
-	ticket := f.ticket("Stopped").S("url")
-	f.limit(passedReset)
-	f.cycle(t.Context(), succeeded, true, ticket)
-	w.PushChange("feature", "file", "change")
-	pull := w.OpenPull("feature", []any{
-		map[string]any{"url": ticket, "closes": false}, map[string]any{"url": other, "closes": false},
-	}).S("url")
-	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	defer reviewer.Close()
-	if _, err := reviewer.CommentPull(t.Context(), pull, "Please check.", nil); err != nil {
-		t.Fatal(err)
+func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
+	for _, name := range []string{"pull reports", "pull fails", "ticket first", "pull paused until closed"} {
+		t.Run(name, func(t *testing.T) {
+			w := branviltest.NewWorld(t, nil)
+			f := newPatrolFixture(t, w)
+			f.run.opts.Runner.Boundary = new(execution.Boundary)
+			other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+				map[string]any{"title": "Other", "assignee": patrolPerson, "lane": "new"}).S("url")
+			ticket := f.ticket("Stopped").S("url")
+			f.limit(passedReset)
+			f.cycle(t.Context(), succeeded, true, ticket)
+			w.PushChange("feature", "file", "change")
+			pull := w.OpenPull("feature", []any{
+				map[string]any{"url": ticket, "closes": false}, map[string]any{"url": other, "closes": false},
+			}).S("url")
+			comment := func() {
+				w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
+			}
+			// Patrol again while the selected work is still running.
+			during := func(result error) {
+				f.guest = func(wire.CommandFactsJson) error {
+					f.guest = nil
+					if name == "ticket first" {
+						comment()
+					}
+					f.cycle(t.Context(), succeeded, true, "")
+					return result
+				}
+			}
+			switch name {
+			case "pull reports":
+				comment()
+				during(nil)
+				f.cycle(t.Context(), succeeded, false, pull)
+				f.cycle(t.Context(), succeeded, true, "")
+			case "pull fails":
+				comment()
+				during(errors.New("guest failure"))
+				f.cycle(t.Context(), failed, false, pull)
+				f.cycle(t.Context(), succeeded, true, ticket)
+			case "ticket first":
+				during(nil)
+				f.cycle(t.Context(), succeeded, true, ticket)
+				f.cycle(t.Context(), succeeded, true, pull)
+			case "pull paused until closed":
+				pause := execution.Instruction{Action: "pause", Owner: patrolPerson, Kind: "pull_request", URL: pull, Event: "pause", Position: "2020-01-01T00:00:00.000000Z 1"}
+				store := observability.OpenRunStore(f.run.opts.Setting.Workspace)
+				if err := f.run.appendEvidence(store, f.records()[0].RunID, "work_instruction", []execution.Instruction{pause}); err != nil {
+					t.Fatal(err)
+				}
+				f.run.opts.Runner.Boundary = new(execution.Boundary)
+				f.guest = nil
+				f.cycle(t.Context(), succeeded, true, "")
+				w.Want(200, "POST", w.PullPath(1)+"/close", w.Owner, nil)
+				f.cycle(t.Context(), succeeded, true, ticket)
+			}
+		})
 	}
-	f.guest = nil
-	f.cycle(t.Context(), succeeded, false, pull)
-	f.cycle(t.Context(), succeeded, true, "")
 }
 
 func TestPatrolConsumesFailedRefreshesAndRetriesUnavailableOnes(t *testing.T) {

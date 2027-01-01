@@ -27,6 +27,9 @@ type Task struct {
 	MentionAt      *time.Time    `json:"mention_at,omitzero"`
 	Resumes        *AwaitedRun   `json:"resumes"`
 	ReviewRounds   *uint32       `json:"review_rounds,omitzero"`
+	// ContinuedPulls are the open linked pulls of a ticket continued after a rate
+	// limit. Author work on one of them must not run at the same time.
+	ContinuedPulls []string `json:"-"`
 }
 
 type TaskMessage struct {
@@ -366,8 +369,15 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 	}
 	// A hold left here is a rate limit whose reset has passed.
 	resumes := hold != nil && !latest.Completed && !history.finishedPullSince(card.PullRequests, latest.StartedAt)
-	if resumes && blocked {
-		return nil
+	if resumes {
+		if blocked {
+			return nil
+		}
+		for _, p := range card.PullRequests {
+			if p.State == "open" {
+				task.ContinuedPulls = append(task.ContinuedPulls, p.URL)
+			}
+		}
 	}
 	linkedPull := latestLinkedPull(card.PullRequests)
 	switch {

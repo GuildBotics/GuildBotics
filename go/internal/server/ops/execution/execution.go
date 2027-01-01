@@ -194,7 +194,8 @@ type Admission struct {
 	Workspace, Identity, Command string
 	Record                       observability.RunRecord
 	Redactor                     observability.Redactor
-	Key, AdditionalKey           WorkKey
+	Key                          WorkKey
+	AdditionalKeys               []WorkKey
 	Now                          func() time.Time
 	Log                          *slog.Logger
 }
@@ -217,9 +218,11 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 			q.mu.Unlock()
 			return err
 		}
-		if q.control[controlKey].Action == "pause" || q.control[a.AdditionalKey].Action == "pause" {
-			q.mu.Unlock()
-			return ErrPaused
+		for _, key := range append([]WorkKey{controlKey}, a.AdditionalKeys...) {
+			if q.control[key].Action == "pause" {
+				q.mu.Unlock()
+				return ErrPaused
+			}
 		}
 		b.mu.Lock()
 		q.mu.Unlock()
@@ -239,7 +242,7 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 	}
 	active := Active{ID: record.RunID, Source: record.Source, Person: record.MemberID,
 		Command: a.Redactor.Text(a.Command), Started: record.StartedAt, Target: target(record, a.Redactor)}
-	keys := [...]WorkKey{a.Key, a.AdditionalKey}
+	keys := append([]WorkKey{a.Key}, a.AdditionalKeys...)
 	for _, key := range keys {
 		if id, busy := b.work[key]; busy {
 			other := b.active[id]
