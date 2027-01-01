@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -689,6 +691,81 @@ func TestScheduledFailureDiagnostics(t *testing.T) {
 	}
 }
 
+func TestEmptyScheduledPatrolEndsSelectionFailureStreak(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	f.run.opts.Host = w.Service.App
+	calls := make(chan struct{}, 3)
+	hook := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls <- struct{}{} }))
+	defer hook.Close()
+	w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]any{"url": hook.URL})
+	f.run.settings.Scheduled, f.run.settings.Routine = true, false
+	root := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/config")
+	if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"),
+		[]byte("task_schedules: [{command: "+TicketCommand+", schedules: ['* * * * *']}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	for i, want := range []int{1, 1, 1, 2} {
+		if i == 2 {
+			f.faults.Clear()
+		} else {
+			f.faults.Fail("candidates", base.ErrServiceFailed)
+		}
+		f.now = f.now.Add(time.Minute)
+		f.member.cycle(t.Context(), f.run, false, f.now)
+		if len(calls) != want {
+			t.Fatalf("cycle %d: got %d notifications, want %d", i, len(calls), want)
+		}
+	}
+}
+
+func TestScheduledPatrolRetriesAfterCandidateReadOutage(t *testing.T) {
+	for _, phase := range []string{"ticket_view", "linked_tickets"} {
+		t.Run(phase, func(t *testing.T) {
+			w := branviltest.NewWorld(t, nil)
+			f := newPatrolFixture(t, w)
+			f.run.settings.Scheduled, f.run.settings.Routine = true, false
+			f.now = time.Date(2026, time.January, 2, 0, 0, 0, 0, time.Local)
+			root := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/config")
+			if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"),
+				[]byte("task_schedules: [{command: "+TicketCommand+", schedules: ['0 0 * * *']}]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.member.readSchedules(root, wallTime(f.now.Add(-time.Minute)), true); err != nil {
+				t.Fatal(err)
+			}
+			var target string
+			if phase == "ticket_view" {
+				f.run.settings.TicketLimit = 1
+				target = f.ticket("Prerequisite").S("url")
+				path := w.RepoPath() + "/tickets"
+				waiting := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Waiting", "lane": "in_progress", "assignee": "rowan"})
+				w.Want(200, "PATCH", path+"/"+waiting.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{target}})
+			} else {
+				w.PushChange("feature", "file", "change")
+				target = w.OpenPull("feature", nil).S("url")
+				reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+				defer reviewer.Close()
+				if _, err := reviewer.CommentPull(t.Context(), target, "Please check.", nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.faults.Fail(phase, base.ErrServiceUnavailable)
+			f.member.cycle(t.Context(), f.run, false, f.now)
+			if len(f.records()) != 0 {
+				t.Fatal("admitted work during the outage")
+			}
+			f.faults.Clear()
+			f.now = f.now.Add(time.Minute)
+			f.member.cycle(t.Context(), f.run, false, f.now)
+			if !slices.Equal(f.calls, []string{target}) {
+				t.Fatalf("scheduled work after recovery = %v, want %s, reads %v", f.calls, target, f.faults.Calls())
+			}
+		})
+	}
+}
+
 func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
 	for _, result := range []outcome{deferred, failedRepair} {
 		w := branviltest.NewWorld(t, nil)
@@ -729,7 +806,7 @@ func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
 			t.Fatal("schedule did not advance while the occurrence ran")
 		}
 		finishPatrol(result)
-		if len(f.member.pending) != 1 || !f.member.pending[0].at.Equal(now) || f.member.pending[0].schedule.line != TicketCommand {
+		if len(f.member.pending) != 1 || !f.member.pending[0].at.Equal(now) || f.member.pending[0].line != TicketCommand {
 			t.Fatalf("the original schedule slot was lost after result %v: %v", result, f.member.pending)
 		}
 		// Remove both the queued retry and the command still in flight.
@@ -913,6 +990,11 @@ func TestReviewLimitHoldUntilHumanActivity(t *testing.T) {
 	}
 	w.PushChange("topic", "file", "two")
 	f.run.opts.Host = w.Service.App
+	f.faults.Fail("convert_pull_request_to_draft", base.ErrServiceUnavailable)
+	f.cycle(t.Context(), deferred, true, "")
+	if len(f.records()) != 0 {
+		t.Fatal("an unavailable draft conversion held the review")
+	}
 	f.faults.Fail("convert_pull_request_to_draft", base.ErrServiceUnsupported)
 	f.now = time.Now()
 	for range 2 {

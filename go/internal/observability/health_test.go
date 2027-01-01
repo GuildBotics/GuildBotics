@@ -352,7 +352,7 @@ func TestCredentialAlertOpensOnFirstErrorAndClosesOnSuccess(t *testing.T) {
 }
 
 // Repeated failures of a command are one warning counting them, closed by a
-// later success of the member.
+// later success of that command for that member.
 func TestCommandFailureWarnsOnceAndLaterSuccessClosesIt(t *testing.T) {
 	f := newHealthFixture(t)
 	f.record(healthEvent(t, "command.failed"))
@@ -364,6 +364,8 @@ func TestCommandFailureWarnsOnceAndLaterSuccessClosesIt(t *testing.T) {
 	r["trace_id"] = "trace-3"
 	r["command"] = "other"
 	f.record(r)
+	wantAlertCount(t, f.list(), 1)
+	f.record(healthEvent(t, "command.finished"))
 	wantAlertCount(t, f.list(), 0)
 }
 

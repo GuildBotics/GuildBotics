@@ -319,6 +319,7 @@ diagnostic	go/internal/server/ops/memberruns/execution.go finishResult Decode x1
 diagnostic	go/internal/server/ops/memberruns/execution.go replyOf wire.Read x1
 component	go/internal/server/ops/memberruns/execution.go toolCatalog Unmarshal x1
 diagnostic	go/internal/server/ops/memberruns/hub.go Open DecodeJSON x1
+propagated	go/internal/server/ops/scheduler/schedules.go readSchedules Unmarshal x1
 fallback	go/internal/server/ops/scheduler/service.go Service.Start Unmarshal x1
 fallback	go/internal/server/ops/scheduler/service.go statusObject Unmarshal x1
 diagnostic	go/internal/server/ops/scheduler/settings.go ReadSettings Decode x2

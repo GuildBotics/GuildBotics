@@ -52,6 +52,7 @@ var recordKinds = []recordKind{
 		_, err := config.ReadSecretIndex(filepath.Dir(file))
 		return err
 	}},
+	{patterns: []string{"local/schedules/*.json"}, read: readBytes(scheduler.CheckSchedules)},
 	{patterns: []string{"local/service.yml"}, read: func(root, _ string, _ []byte) error {
 		_, err := scheduler.ReadSettings(root)
 		return err

@@ -197,7 +197,15 @@ func (s *Service) Start(ctx context.Context, opts Options) error {
 		events: execution.EventBus{Diagnostics: diagnostics, Now: s.now}, ownSession: !serverSession}
 	s.state = Status{State: "starting", Running: true, Started: &started}
 	run.announce(s.state)
-	members, err := makeMembers(opts, wallTime(s.now().Local()), "")
+	now := wallTime(s.now().Local())
+	members, err := makeMembers(opts, now, "")
+	if err == nil && settings.Scheduled {
+		for _, member := range members {
+			if err = member.restoreSchedules(ws, now); err != nil {
+				break
+			}
+		}
+	}
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -324,6 +332,9 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 					s.state.Failures = &failures
 				}
 				s.mu.Unlock()
+				if source == "scheduled" {
+					return
+				}
 				switch result {
 				case failed:
 					if consecutive < run.settings.ErrorLimit {
@@ -332,6 +343,7 @@ func (s *Service) serve(run *running, stop, ctx context.Context, subscription *b
 							run.events.Publish("scheduler.worker.failed", map[string]any{
 								"source": source, "consecutive_errors": consecutive, "consecutive_error_limit": run.settings.ErrorLimit,
 							}, execution.Origin{Source: "scheduler", Person: member.person, Attributes: map[string]any{"service_run_id": run.id}})
+							member.notifyWorkerStop(ctx, run)
 						}
 					}
 				case succeeded:
