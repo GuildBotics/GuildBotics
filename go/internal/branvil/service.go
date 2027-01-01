@@ -106,8 +106,12 @@ func prepare(startup context.Context, cfg *Config, vault Vault, baseURL, gitPath
 	if err != nil {
 		return nil, err
 	}
-	if err = last.move(app.Layout, app.secrets.place); err != nil {
-		return nil, err
+	// A start at another place moves no secrets, so the record waits for
+	// Relocate.
+	if last.Place == "" {
+		if err = last.move(app.Layout, app.secrets.place); err != nil {
+			return nil, err
+		}
 	}
 	// Every managed repository carries Branvil's configuration even if it
 	// was changed on disk.

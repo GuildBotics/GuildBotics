@@ -11,8 +11,8 @@ import (
 // host without secrets. Backups leave it out: it is this machine's.
 const placeFile = "place.json"
 
-// placeRecord is where the data directory was last started or relocated to,
-// and the place it came to it from.
+// placeRecord is where the data directory was first started or last relocated
+// to, and the place that relocation came from.
 type placeRecord struct {
 	Place string `json:"place"`
 	From  string `json:"from,omitempty"`
@@ -36,8 +36,7 @@ func (l Layout) place() (r placeRecord, err error) {
 }
 
 // check refuses a move to next from a place other than the recorded one. At
-// next already, the move may be a retry, or follow a start there: the place
-// before it is right too.
+// next already, the move may be a retry: the place before it is right too.
 func (r placeRecord) check(from, next string) error {
 	if from == r.Place {
 		return nil

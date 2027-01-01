@@ -89,7 +89,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	must(os.Remove(host))
 	must(os.Rename(oldHost, host))
 	must(os.Remove(old))
-	// A start at the new place before the move keeps the old one known.
+	// A start at the new place before the move keeps the old one recorded.
 	cfg, err = branvil.LoadConfig("", host)
 	must(err)
 	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
@@ -131,8 +131,8 @@ func TestRelocateCopiedHub(t *testing.T) {
 	}
 	must(os.WriteFile(activePath, original, 0600))
 	args[6] = filepath.Join(old, "wrong")
-	if out := run(1); !strings.Contains(out, oldHost+", "+host) {
-		t.Fatalf("missing recorded places: %s", out)
+	if out := run(1); !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", oldHost)) {
+		t.Fatalf("missing recorded place: %s", out)
 	}
 	args[6] = oldHost
 	must(vault.Set(account(dest), "different"))
@@ -265,25 +265,34 @@ func TestRelocateChecksTheOldCodeHost(t *testing.T) {
 				return code, out.String()
 			}
 			root := before
-			refuse := func(host, places string) {
+			refuse := func(host, places string, more ...string) {
 				t.Helper()
-				for _, wrong := range []string{filepath.Join(old, "wrong"), other} {
+				for _, wrong := range append(more, filepath.Join(old, "wrong"), other) {
 					if code, out := relocate(wrong); code != 1 || !strings.Contains(out, base.T("en", "runtime.service_lock.relocation_code_host", "path", places)) {
 						t.Fatalf("exit %d: %s", code, out)
 					}
 					check(host, root)
 				}
 			}
-			// The first move leaves the code host in its place. The others
-			// follow without a start in between.
-			for _, host := range []string{at, filepath.Join(machine, "first"), filepath.Join(machine, "second")} {
-				if host != at {
-					must(os.Rename(at, host))
-				}
+			// The first move leaves the code host in its place. The last
+			// follows without a start in between.
+			first := filepath.Join(machine, "first")
+			for _, host := range []string{at, first, filepath.Join(machine, "second")} {
 				t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", host)
-				refuse(host, at)
 				places := at
-				if host != at {
+				if host == at {
+					refuse(host, at)
+				} else {
+					must(os.Rename(at, host))
+					if host == first {
+						// A start does not move the secrets.
+						cfg, err := branvil.LoadConfig("", host)
+						must(err)
+						svc, err := branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
+						must(err)
+						must(svc.Close())
+					}
+					refuse(host, at, host)
 					places = at + ", " + host
 					if set {
 						hooks[hook(host)] = hooks[hook(at)]
