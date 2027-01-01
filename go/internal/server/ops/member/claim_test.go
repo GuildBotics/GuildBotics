@@ -299,6 +299,40 @@ func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
 	responseObject(t, e.operation(nil, "", "pr", "update", "--url", pr["url"].(string), "--title", "updated"))
 }
 
+func TestInteractiveSessionAnswersItsPull(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	ticket := e.assigned("pair on it")
+	e.interactiveTicket(ticket)
+	e.branch("topic", "file", "topic")
+	pull, err := e.agent().CreatePull(t.Context(), gitRepo, branvil.NewPull{Head: "topic", Base: "main", Title: "topic",
+		Tickets: []branvil.LinkInput{{URL: ticket, Closes: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := pull.Target.URL
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	comment, err := other.CommentPull(t.Context(), url, "question", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	responseObject(t, e.operation(nil, "", "pr", "update", "--url", url, "--title", "updated"))
+	known := protocol.MemberKnown
+	for _, request := range []protocol.MemberRequest{
+		{Arguments: []string{"pr", "comment", "--person", "alex", "--url", url, "--content-stdin"}, Stdin: "answer", InteractiveThreadKey: "reply"},
+		{Arguments: []string{"git", "push", "--person", "alex", "--repo-path", "/caller", "--workspace-mode", "current"}, InteractiveThreadKey: "push", Phase: &known,
+			Data: map[string]any{"remotes": []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"}, "branch": "topic", "operation_id": "push"}},
+	} {
+		request.InteractiveHost = "fixture"
+		wantProcedures(t, e.s.Execute(t.Context(), request, false, nil, nil).Result, handling, fixing)
+	}
+	responseObject(t, e.operation(nil, "", "pr", "reaction", "add", "--url", url, "--comment-id", comment.View.ID, "--reaction", "ack"))
+	if view, err := e.agent().PullView(t.Context(), url); err != nil || len(view.Unanswered) != 0 {
+		t.Fatal(view, err)
+	}
+}
+
 func TestInteractiveCloseRespectsActiveAssignment(t *testing.T) {
 	e := newGitEntry(t)
 	inv := e.chat()

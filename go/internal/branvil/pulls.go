@@ -55,6 +55,9 @@ type PullView struct {
 	ReviewStates   []ReviewState   `json:"review_states"`
 	// Approvals are the members whose review state approves.
 	Approvals uint64 `json:"approvals"`
+	// Interactive is whether an open pull request links a ticket worked
+	// interactively: its author's patrol leaves it to that session.
+	Interactive bool `json:"-"`
 	// Unanswered are the statements that wait on the author's answer.
 	Unanswered   []Unanswered   `json:"unanswered"`
 	Tickets      []LinkView     `json:"tickets"`
@@ -242,6 +245,9 @@ func (a *App) pullView(ctx context.Context, repo *Repo, p *Pull, tips map[string
 		v.Approvals = approvals(v.ReviewStates)
 		// Only an open pull request can still wait on its author.
 		if p.State == "open" {
+			if v.Interactive, err = interactive(r, p); err != nil {
+				return err
+			}
 			v.Unanswered, err = unanswered(r, p, url)
 		}
 		return err

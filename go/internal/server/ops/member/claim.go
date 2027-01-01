@@ -190,9 +190,10 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 		return work, s.forward(p.Author, kind, subject, refusal)
 	}
 	work = [2]string{kind, subject}
+	// The author's patrol answers the feedback, except on interactive work.
 	// Interactive replies and pushes can take the normal reservation after
 	// reading the procedures. Chat still forwards to pending author work.
-	if len(p.Unanswered) > 0 && (s.invocation != nil || !feedback) && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
+	if len(p.Unanswered) > 0 && !p.Interactive && (s.invocation != nil || !feedback) && !s.service.Boundary.Owns(s.holder, execution.Item(s.service.Workspace, s.person.PersonID, kind, subject)) {
 		return work, s.forward(s.person.PersonID, kind, subject, capability.Refusal("cli.member.work_busy", "person", s.person.PersonID, "kind", kind, "url", subject))
 	}
 	if kind == "ticket" {

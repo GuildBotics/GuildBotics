@@ -170,6 +170,24 @@ func TestLandingBlocksUnansweredStatementsUntilTheAuthorAnswers(t *testing.T) {
 	w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(pull))
 }
 
+func TestLandingOfInteractiveWorkAlsoWaitsForTheAuthorsAnswer(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	parent := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Mira, map[string]any{"title": "Pair on it", "interactive": true})
+	child := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Mira, map[string]any{"title": "A part", "parent": parent.S("url")})
+	head := w.PushChange("feature", "f.txt", "one")
+	w.OpenPull("feature", []any{map[string]any{"url": child.S("url"), "closes": true}})
+	path := landPath(w, 1)
+	w.Want(201, "POST", path+"/reviews", w.Rowan, map[string]any{"verdict": "approve", "commit": head, "body": "Please confirm the input."})
+	pull := w.OK(path, w.Mira)
+	if len(pull.Items("unanswered")) != 1 {
+		t.Fatalf("the approval's statement does not await an answer: %s", pull.String())
+	}
+	w.Want(409, "POST", path+"/merge", w.Owner, mergeInputFor(pull))
+	w.Want(201, "POST", path+"/comments", w.Mira, map[string]any{"body": "Confirmed."})
+	w.Want(200, "POST", path+"/merge", w.Owner, mergeInputFor(w.OK(path, w.Mira)))
+}
+
 func TestLandingReportsConflictsOncePerHeadAndRefusesTheMerge(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)

@@ -336,6 +336,10 @@ func TestAgentPullUpdateLinksAndInteractiveAuthorBoundary(t *testing.T) {
 	if got := refresh(a.RefreshPullRequest(ctx, p.URL, history)); got != nil {
 		t.Fatalf("interactive author task %+v", got)
 	}
+	w.PushChange("feature", "f", "g")
+	if got := refresh(b.RefreshPullRequest(ctx, p.URL, history)); got == nil || got.TriggerReason != "pull_request_review" {
+		t.Fatalf("interactive work's reviewer task %+v", got)
+	}
 	update := agentResult[branvil.Written[*branvil.PullView]](t)
 	body := "New body"
 	updated := update(a.UpdatePull(ctx, p.URL, branvil.AgentPullUpdate{Body: &body})).View

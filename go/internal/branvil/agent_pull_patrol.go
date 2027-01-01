@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/branvil/store"
 )
 
 // PatrolSource is the in-process API the host uses to discover and check
@@ -159,17 +158,8 @@ func (a *Agent) pullCandidate(ctx context.Context, c *caller, p *PullView, activ
 	if reason == "" || recipient && reason != "pull_request_review" && reason != "pull_request_feedback" {
 		return nil, nil
 	}
-	if agentFold(p.Author) == me {
-		manual, err := read(a.app.Store, func(r *store.Reader) (bool, error) {
-			pull, err := loadPull(r, repo, p.Number)
-			if err != nil {
-				return false, err
-			}
-			return interactive(r, pull)
-		})
-		if err != nil || manual {
-			return nil, agentError(err, "interactive")
-		}
+	if agentFold(p.Author) == me && p.Interactive {
+		return nil, nil
 	}
 	return &Task{Repair: p.Repair, ID: p.URL, URL: p.URL, Title: p.Title, Provider: "branvil", Label: p.Label,
 		Description: p.Body, Comments: []TaskMessage{}, Status: "in_progress", Assignee: &a.person, PullRequestURL: &p.URL,
