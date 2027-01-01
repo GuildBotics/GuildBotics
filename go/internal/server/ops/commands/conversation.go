@@ -86,6 +86,12 @@ func (t *turns) conversation(call string, args jsontext.Value) (any, *host.CallE
 				"provider": "", "model": "", "effective_model": "", "effective_effort": "", "turn_count": 0, "input_tokens": 0,
 				"output_tokens": 0, "context_used_tokens": 0, "context_size_tokens": 0}
 		}
+		// The request carries the configured model even if the session keeps
+		// a different effective model. An omitted model is its own choice.
+		t.recordMu.Lock()
+		t.started.cli.Tool = stringField(key, "adapter")
+		t.started.cli.Model = stringField(req, "model")
+		t.recordMu.Unlock()
 		if model := stringField(req, "model"); model != "" {
 			record["model"] = model
 		}

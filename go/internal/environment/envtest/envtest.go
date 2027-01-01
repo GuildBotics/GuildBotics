@@ -3,8 +3,13 @@
 package envtest
 
 import (
+	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/wire"
@@ -45,4 +50,35 @@ func Request(entry environment.Entry) (wire.CommandRequestJson, error) {
 func Facts(entry environment.Entry) (wire.CommandFactsJson, error) {
 	var facts wire.CommandFactsJson
 	return facts, wire.Read([]byte(entry.Process.Env["GUILDBOTICS_COMMAND"]), &facts)
+}
+
+// HostCall makes a guest request through the command window.
+func HostCall(ctx context.Context, entry environment.Entry, call string, payload any) (int, map[string]any, error) {
+	origin := strings.Replace(entry.Process.Env["GUILDBOTICS_HOST_URL"], "host.microsandbox.internal", "127.0.0.1", 1)
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return 0, nil, err
+	}
+	request, err := http.NewRequestWithContext(ctx, "POST", origin+"/"+call, bytes.NewReader(data))
+	if err != nil {
+		return 0, nil, err
+	}
+	request.Header.Set("Authorization", "Bearer "+entry.Process.Env["GUILDBOTICS_HOST_TOKEN"])
+	request.Header.Set("Content-Type", "application/json")
+	// Another httptest.Server can close idle default connections outside our synctest bubble.
+	client := http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	response, err := client.Do(request)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer response.Body.Close()
+	data, err = io.ReadAll(response.Body)
+	if err != nil {
+		return 0, nil, err
+	}
+	var answer map[string]any
+	if err := json.Unmarshal(data, &answer); err != nil {
+		return 0, nil, err
+	}
+	return response.StatusCode, answer, nil
 }

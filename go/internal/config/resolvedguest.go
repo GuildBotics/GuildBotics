@@ -241,6 +241,40 @@ func BrainTool(r CommandRoots, person, slot string) (tool string, cli bool, err 
 	return tools[cliSlot], true, nil
 }
 
+// CommandCLI returns the adapter and requested model of a command's brain.
+// A level can override the model set for every turn of the slot.
+func (r CommandRoots) CommandCLI(person, language, command string) (string, string, error) {
+	path, err := r.Resolve(command, language, person)
+	if err != nil {
+		return "", "", err
+	}
+	decl, err := r.Metadata(path)
+	if err != nil {
+		return "", "", err
+	}
+	metadata := decl.Metadata.Plain()
+	brains, err := slotMapping(r, person, "brain")
+	if err != nil {
+		return "", "", err
+	}
+	slot, _ := textOf(metadata["brain"])
+	brain := brains[slot]
+	if objectOf(brain)["kind"] != "ai_cli" {
+		return "", "", nil
+	}
+	_, _, definition, err := resolveBrain(r, person, brain)
+	if err != nil {
+		return "", "", err
+	}
+	model := objectOf(definition["parameters"])["model"]
+	level, _ := textOf(metadata["effort"])
+	if override, ok := objectOf(objectOf(definition["effort"])[lower(strings.TrimSpace(level))])["model"]; ok {
+		model = override
+	}
+	name, _ := textOf(model)
+	return definition["adapter"].(string), name, nil
+}
+
 // ResolveGuest is the guest configuration of a run of person, conforming to
 // wire/schema/ResolvedGuest.json without secrets. The member's clones are
 // workspace's, wherever r read its configuration.

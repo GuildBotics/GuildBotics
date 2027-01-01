@@ -550,6 +550,55 @@ func (s RunStore) MemberRecords(member string) ([]RunRecord, error) {
 	})
 }
 
+// CLILimit is one failed attempt. A retried chat keeps its run ID.
+type CLILimit struct {
+	RunID, Tool, Model, At, RetryAt string
+	index                           int
+}
+
+func (r RunRecord) pendingLimits() []CLILimit {
+	var stops []CLILimit
+	for i, item := range r.ProviderEvidence {
+		if !eqStr(get(item, "type"), "cli_rate_limited") {
+			continue
+		}
+		p := get(item, "payload")
+		tool := asText(get(p, "tool"))
+		if tool != "" && asText(get(p, "cleared_at")) == "" {
+			stops = append(stops, CLILimit{RunID: r.RunID, index: i,
+				Tool: tool, Model: asText(get(p, "model")),
+				At: asText(get(item, "recorded_at")), RetryAt: asText(get(p, "retry_after_at"))})
+		}
+	}
+	return stops
+}
+
+// PendingLimits reads the CLI stops that have no recovery on record.
+func (s RunStore) PendingLimits(writer *base.Writer) ([]CLILimit, error) {
+	runs, err := s.readable(question{kind: limitedQuestion}, writer)
+	if err != nil {
+		return nil, err
+	}
+	var stops []CLILimit
+	for _, r := range runs {
+		stops = append(stops, r.pendingLimits()...)
+	}
+	return stops, nil
+}
+
+// ClearLimit marks a stop read under the same shared write lock.
+func (s RunStore) ClearLimit(writer *base.Writer, stop CLILimit, at time.Time) error {
+	r, err := s.Read(stop.RunID)
+	if err != nil || r == nil {
+		return err
+	}
+	before := keysOf(*r)
+	payload := get(r.ProviderEvidence[stop.index], "payload").(map[string]any)
+	payload["cleared_at"] = base.FormatRFC3339(at)
+	_, err = s.save(writer, &before, *r)
+	return err
+}
+
 func (s RunStore) strict(q question, writer *base.Writer, keep func(RunRecord) bool) ([]RunRecord, error) {
 	ids, err := s.index.candidates(q, writer)
 	if err != nil {

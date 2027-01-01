@@ -161,7 +161,7 @@ describe("member status", () => {
         run("t8", "disabled"),
       ],
       member_routines: [{ person_id: "yuki", last_routine_at: old }],
-      rate_limits: { aiko: { retry_after_at: "", retry_after_text: "shortly" } },
+      rate_limits: { aiko: { retry_after_at: "" }, yuki: { retry_after_at: old } },
     };
     let paused = false;
     let stopping = true;
@@ -176,6 +176,7 @@ describe("member status", () => {
           paused
             ? {
                 ...memberStatus,
+                rate_limits: stopping ? memberStatus.rate_limits : {},
                 active_works: stopping
                   ? memberStatus.active_works
                   : memberStatus.active_works.slice(1),
@@ -263,9 +264,8 @@ describe("member status", () => {
       "data-truncate",
       "end",
     );
-    expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toHaveClass(
-      "mantine-Badge-label",
-    );
+    expect(within(row(/^yuki/)).getByText(/^Rate limited .+/)).toBeVisible();
+    expect(within(row(/^aiko/)).getByText("Rate limited")).toHaveClass("mantine-Badge-label");
     expect(within(running).getByRole("link", { name: /!7 Working on usage/ })).toBeVisible();
     expect(within(running).getByRole("link", { name: /#43 Investigate usage/ })).toBeVisible();
     expect(within(running).getByText("Waiting for capacity")).toBeVisible();
@@ -283,8 +283,8 @@ describe("member status", () => {
       "data-truncate",
       "end",
     );
-    expect(within(row(/^aiko/)).getByText("Rate limited shortly")).toBeVisible();
-    expect(within(details).queryByText("Rate limited shortly")).toBeNull();
+    expect(within(row(/^aiko/)).getByText("Rate limited")).toBeVisible();
+    expect(within(details).queryByText("Rate limited")).toBeNull();
     expect(within(assigned).getByRole("link", { name: "3 more tickets" })).toHaveAttribute(
       "href",
       "/workspaces/acme/task-flow?assignee=aiko&lane=in_progress",
@@ -317,6 +317,7 @@ describe("member status", () => {
     stopping = false;
     await queryClient.invalidateQueries({ queryKey: ["member-status"] });
     expect(await within(running).findByText("Paused")).toBeVisible();
+    expect(within(table).queryByText(/^Rate limited/)).toBeNull();
     expect(api.calls("POST", prefix + "/members/runs/t1/stop")).toHaveLength(1);
     await userEvent.click(within(running).getByRole("button", { name: "Resume" }));
     expect(await within(running).findByRole("button", { name: "Pause" })).toBeVisible();
@@ -515,13 +516,13 @@ describe("member status", () => {
     const row = within(screen.getByRole("row"));
     expect(await row.findAllByRole("meter")).toHaveLength(1);
     expect(row.getByRole("meter", { name: "1w Fable 100%" })).toHaveAttribute("tabindex", "0");
-    expect(row.getByText(/^Rate limited/)).toHaveClass("mantine-Badge-label");
+    expect(row.queryByText(/^Rate limited/)).toBeNull();
     // Keyboard focus on the row's meter shows its details, as hovering does.
     await userEvent.tab();
     await userEvent.tab();
     expect(row.getByRole("meter")).toHaveFocus();
     expect(await screen.findByRole("tooltip")).toHaveTextContent(/^1w Fable · Used 100%/);
-    await userEvent.click(row.getByText(/^Rate limited/));
+    await userEvent.click(row.getByRole("button", { name: "Sample" }));
     const details = within(screen.getAllByRole("row")[1]);
     expect(details.getAllByRole("meter").map((meter) => meter.getAttribute("aria-label"))).toEqual([
       "5h 20%",
@@ -543,9 +544,9 @@ describe("member status", () => {
       "1w Fable",
     ]);
     expect(usage.getAllByRole("row")[3]).toHaveTextContent("100%");
-    // The row keeps its single summary meter and badge.
+    // The row keeps its single summary meter.
     expect(row.getAllByRole("meter")).toHaveLength(1);
-    expect(screen.getAllByText(/^Rate limited/)).toHaveLength(1);
+    expect(screen.queryByText(/^Rate limited/)).toBeNull();
   });
 
   const resetUsage = {

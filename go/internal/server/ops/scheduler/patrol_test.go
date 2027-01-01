@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
@@ -61,7 +62,9 @@ func TestPatrolRefreshesPullsFirstAndRestrictsOnlyNewTicketsByQuota(t *testing.T
 	tickets := &patrolInputs{inProgress: 2, tickets: []branvil.Task{ready, inProgress}}
 	pulls := &patrolInputs{pulls: []branvil.Task{pull}}
 	person := member{person: "mira", tickets: tickets, code: pulls, attempted: map[string]bool{}}
-	run := &running{settings: Settings{TicketLimit: 2}, opts: Options{Setting: commands.Setting{Workspace: t.TempDir(), Log: slog.New(slog.DiscardHandler)}}}
+	run := &running{settings: Settings{TicketLimit: 2}, opts: Options{Setting: commands.Setting{
+		Workspace: t.TempDir(), Log: slog.New(slog.DiscardHandler), Now: func() time.Time { return time.Unix(1_800_000_000, 0) },
+	}}}
 	want := func(source, url string) {
 		t.Helper()
 		task, _, err := person.nextTask(ctx, run, source)

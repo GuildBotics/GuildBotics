@@ -40,7 +40,7 @@ func usageProbes(t *testing.T, f setupFixture, names ...string) (started chan st
 				if account == "" {
 					return vm.PrivateSession{Files: files, Ended: vm.Ended{Code: 1}}, nil
 				}
-				reply := `{"account":"` + account + `","windows":[{"name":"primary","used_percent":12}]}`
+				reply := `{"checked_at":"2026-09-29T10:00:00Z","account":"` + account + `","windows":[{"name":"primary","used_percent":12}]}`
 				return vm.PrivateSession{Files: files, Ended: vm.Ended{Reply: []byte(reply)}}, nil
 			case <-ctx.Done():
 				return vm.PrivateSession{}, ctx.Err()

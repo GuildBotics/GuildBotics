@@ -198,8 +198,8 @@ func (m *member) instructionTask(ctx context.Context, r *running, h branvil.RunH
 	}
 	limited := work.kind == "ticket" && !task.Repair && task.Status == "ready"
 	if limited {
-		if full, err := m.atTicketLimit(ctx, r, task.URL); err != nil || full {
-			return nil, "limit", err
+		if reason, err := m.ticketWait(ctx, r, task.URL); err != nil || reason != "" {
+			return nil, reason, err
 		}
 	}
 	return &selectedTask{Task: task, work: work, limited: limited}, "", nil

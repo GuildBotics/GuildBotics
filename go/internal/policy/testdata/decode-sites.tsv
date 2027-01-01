@@ -157,6 +157,7 @@ fallback	go/internal/environment/claudeusage.go LocalClaude.ReadUsage Unmarshal 
 diagnostic	go/internal/environment/contract_network.go ReadNetwork DecodeJSON x1
 diagnostic	go/internal/environment/contract_network.go ReadNetwork ParseYAML x1
 fixture	go/internal/environment/envtest/envtest.go Facts wire.Read x1
+fixture	go/internal/environment/envtest/envtest.go HostCall Unmarshal x1
 fixture	go/internal/environment/envtest/envtest.go Request wire.Read x1
 propagated	go/internal/environment/host/image_archive.go archiveMember ParseJSON x1
 input	go/internal/environment/host/mcp.go mcp Unmarshal x2

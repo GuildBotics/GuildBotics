@@ -160,7 +160,6 @@ export type RuntimeActiveWork = {
 
 export type MemberRateLimit = {
   retry_after_at: string;
-  retry_after_text: string;
 };
 
 export type MemberStatus = {
