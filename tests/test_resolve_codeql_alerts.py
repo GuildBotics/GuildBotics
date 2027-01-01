@@ -1,6 +1,7 @@
 """The maintenance command of the resolve-codeql-alerts skill, from its calls to
 the host: what it asks of GitHub, and what it says to members."""
 
+import asyncio
 import importlib.util
 import json
 import re
@@ -9,21 +10,28 @@ import sys
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from guildbotics.intelligences.agent_runtime.wire import HostCallError
+from guildbotics.runtime.member_service import HostCallError, MemberCommandResult
 
 Json = dict[str, Any]
 SKILL = Path(__file__).resolve().parents[1] / ".agents/skills/resolve-codeql-alerts"
-_spec = importlib.util.spec_from_file_location(
-    "resolve_codeql_alerts", SKILL / "resolve-codeql-alerts.py"
-)
-assert _spec
-assert _spec.loader
-upkeep = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(upkeep)
+SCRIPT = ".agents/skills/resolve-codeql-alerts/resolve-codeql-alerts.py"
+
+
+def command(name: str) -> Any:
+    spec = importlib.util.spec_from_file_location(name, SKILL / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+upkeep = command("resolve-codeql-alerts")
+loader = command("load-codeql-alerts")
 
 STORE = """package store
 
@@ -54,6 +62,21 @@ CATEGORIES = ["/language:go", "/language:python"]
 OLD = "2026-01-01T00:00:00Z"
 
 
+class Member:
+    def __init__(self, call: Callable[..., Any]) -> None:
+        self.call = call
+
+    async def registered(self, operation: str, **arguments: Any) -> Any:
+        return self.call("registered", operation=operation, arguments=arguments)
+
+    async def run(
+        self, *arguments: str, stdin: str | None = None
+    ) -> MemberCommandResult:
+        assert "--person" not in arguments and "--content-stdin" not in arguments
+        result = self.call("member", arguments=list(arguments), stdin=stdin or "")
+        return MemberCommandResult.model_validate(result)
+
+
 class World:
     """One repository on GitHub and on the code host, with its members."""
 
@@ -76,6 +99,7 @@ class World:
         self.reports: dict[int, Json] = {}
         self.pulls: dict[int, Json] = {}
         self.branches: dict[str, str] = {}
+        self.default_branch = "main"
         self.instances: dict[int, list[str]] = {}
         self.tickets: dict[str, Json] = {}
         self.comments: dict[str, list[Json]] = {}
@@ -280,9 +304,14 @@ class World:
 
     # The host
 
-    def run(self) -> str:
-        self.ticket_procedure = False
-        return upkeep.maintain(self.call, "robot")
+    def run(
+        self, entry: Any = upkeep, *, call: Callable[..., Any] | None = None
+    ) -> str:
+        member = Member(call or self.call)
+        context = SimpleNamespace(
+            person=SimpleNamespace(person_id="robot"), get_member_service=lambda: member
+        )
+        return asyncio.run(entry.main(context))
 
     def call(self, name: str, **arguments: Any) -> Any:
         if name == "member":
@@ -304,7 +333,7 @@ class World:
             {
                 "repository": "acme/app",
                 "path": "team/app",
-                "branch": "main",
+                "branch": self.default_branch,
                 "settings": self.settings,
             }
         ]
@@ -538,7 +567,6 @@ class World:
             for name, value in zip(command, command[1:], strict=False)
             if name.startswith("--")
         }
-        assert options["--person"] == "robot"
         verb = " ".join(word for word in command[:3] if not word.startswith("--"))
         if verb in self.down:
             self.down.remove(verb)
@@ -546,12 +574,7 @@ class World:
         if self.refuses(verb, options):
             return {"exit_code": 1, "stdout": "", "stderr": "unfinished work"}
         answer: Any = {}
-        if command[0] == "help":
-            assert options["--section"] == "Creating a ticket"
-            self.ticket_procedure = True
-            return {"exit_code": 0, "stdout": "#### Creating a ticket\nSteps"}
         if verb == "ticket create":
-            assert self.ticket_procedure
             url = f"http://host/tickets/{len(self.tickets) + 1}"
             answer = self.tickets[url] = {
                 "url": url,
@@ -586,7 +609,7 @@ class World:
         elif verb in ("ticket comment", "pr comment"):
             delivery = "--delivery-revision" in options
             if delivery and self.unconfirmed:
-                return {"exit_code": 0, "stdout": '{"status":"offered"}'}
+                return {"exit_code": 0, "stdout": '{"status":"offered"}', "stderr": ""}
             self.say(
                 options["--url"],
                 "robot",
@@ -650,6 +673,33 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> World:
     world = World()
     monkeypatch.setattr(upkeep, "now", world.now)
     return world
+
+
+def test_loader_follows_the_registered_default_branch(world: World) -> None:
+    assert loader.COMMAND_METADATA == upkeep.COMMAND_METADATA
+    world.default_branch = "stable"
+    first = world.commit(
+        {SCRIPT: "async def main(context): return 'first'"}, branch="stable"
+    )
+    result = world.run(loader)
+    assert first in result and result.endswith("first")
+    second = world.commit(
+        {SCRIPT: "async def main(context): return context.person.person_id"},
+        branch="stable",
+    )
+    result = world.run(loader)
+    assert second in result and result.endswith("robot")
+
+
+@pytest.mark.parametrize("failure", ["absent", "unreadable", "syntax"])
+def test_loader_fails_without_a_usable_script(world: World, failure: str) -> None:
+    if failure == "unreadable":
+        world.fail("file")
+    if failure == "syntax":
+        world.commit({SCRIPT: "async def"})
+    with pytest.raises(RuntimeError, match=world.branches["main"]):
+        world.run(loader)
+    assert not world.writes and not world.tickets
 
 
 # The analysis of the default branch
@@ -1151,11 +1201,44 @@ def test_a_lost_answer_does_not_start_the_analysis_twice(world: World) -> None:
 # Findings
 
 
+def test_failed_ticket_creation_saves_other_findings_before_failing(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return world.now().astimezone(tz)
+
+    monkeypatch.setattr("datetime.datetime", Clock)
+    commit = world.commit(
+        {SCRIPT: (SKILL / "resolve-codeql-alerts.py").read_text("utf-8")}
+    )
+    world.alert(7)
+    world.alert(8, "go/command-injection")
+    world.analyze(7, 8)
+    world.down.add("ticket create")
+    with pytest.raises(RuntimeError, match="ticket create.*not reachable") as failure:
+        world.run(loader)
+    assert commit in str(failure.value) and not world.posts
+    [other] = world.opened("yuki")
+    assert world.state["findings"] == {"8": other["url"]}
+    world.run(loader)
+    world.run(loader)
+    assert set(world.tickets) == set(world.state["findings"].values())
+    assert world.state["findings"] == {
+        "7": world.request("yuki", "path-injection")["url"],
+        "8": other["url"],
+    }
+    [report] = world.posts
+    assert all(url in report for url in world.tickets)
+
+
 def test_a_finding_is_followed_until_a_repair_resolves_it(world: World) -> None:
     world.alert(7)
     world.analyze(7)
     world.lost.add("ticket create")
-    assert "no answer" in world.run()
+    with pytest.raises(RuntimeError, match="no answer"):
+        world.run()
     # The ticket is there although its answer was lost, also a day later.
     world.commit({"note": "0"})
     world.analyze(7)
@@ -1194,7 +1277,8 @@ def test_a_ticket_with_a_lost_answer_keeps_its_findings(world: World) -> None:
     world.alert(7)
     world.analyze(7)
     world.lost.add("ticket create")
-    world.run()
+    with pytest.raises(RuntimeError, match="no answer"):
+        world.run()
     # Another finding of the same rule would be grouped with it.
     world.alert(8)
     world.analyze(7, 8)
@@ -1239,7 +1323,8 @@ def test_a_repair_that_did_not_help_is_handed_back_once(
     merge_repair(world)
     world.analyze(7)
     getattr(world, failure).add("ticket create")
-    world.run()
+    with pytest.raises(RuntimeError, match="ticket create"):
+        world.run()
     world.run()
     [ticket] = world.opened("yuki")
     assert "解消していません" in ticket["body"]
@@ -1253,7 +1338,8 @@ def test_a_lost_ticket_is_closed_when_nothing_needs_it(world: World) -> None:
     world.alert(7)
     world.analyze(7)
     world.lost.add("ticket create")
-    world.run()
+    with pytest.raises(RuntimeError, match="no answer"):
+        world.run()
     world.change(7, "fixed", "")
     world.analyze()
     world.run()
@@ -1268,7 +1354,8 @@ def test_an_answer_of_the_owner_reaches_a_lost_ticket(world: World) -> None:
     question["state"] = "open"
     world.analyze(7)
     world.lost.add("ticket create")
-    world.run()
+    with pytest.raises(RuntimeError, match="no answer"):
+        world.run()
     world.say(question["url"], "boss", "直してください。")
     world.run()
     world.run()
@@ -1543,7 +1630,11 @@ def test_an_incomplete_answer_is_asked_again_once(world: World, failure: str) ->
     world.judge(ticket["url"], "aiko", opinion(world, ticket) | {"checks": {}})
     for _ in range(3):
         world.down.add(failure)
-        world.run()
+        if failure == "ticket create":
+            with pytest.raises(RuntimeError, match="ticket create"):
+                world.run()
+        else:
+            world.run()
     world.down.clear()
     world.run()
     assert "checks.scope" in world.request("aiko", "独立")["body"]
@@ -1666,7 +1757,13 @@ def whole_life(world: World, failing: int, *, done: bool) -> tuple[list, Json]:
 
     def passes(count: int) -> None:
         for _ in range(count):
-            upkeep.maintain(call, "robot")
+            try:
+                world.run(call=call)
+            except RuntimeError as error:
+                assert (
+                    len(calls) >= failing > 0 and calls[failing - 1] == "ticket create"
+                )
+                assert "not reachable" in str(error)
             for ticket in list(world.tickets.values()):
                 url, person = ticket["url"], ticket["assignee"]["name"]
                 if ticket["state"] != "open" or url in answered:

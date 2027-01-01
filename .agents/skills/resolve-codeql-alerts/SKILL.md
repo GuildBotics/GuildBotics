@@ -220,8 +220,19 @@ GitHub. What a person decided there is never changed.
 
 The owner decides on it; it needs no change of GuildBotics.
 
-1. Copy `resolve-codeql-alerts.py` from a commit of the default branch to
-   `.guildbotics/config/commands/tools/resolve-codeql-alerts.py` of the workspace.
+1. Install one of these files from a reviewed commit as
+   `.guildbotics/config/commands/tools/resolve-codeql-alerts.py` in the workspace.
+
+   - To follow the repository, copy `load-codeql-alerts.py`. Register exactly
+     one repository for this command, person and hash. Each run reads
+     `.agents/skills/resolve-codeql-alerts/resolve-codeql-alerts.py` at the tip
+     of its default branch and reports the commit it ran. The hash pins only
+     the loader. Every change merged there runs with the registered permissions,
+     so protect that branch and review changes to the script. If it cannot be
+     read or loaded, the run fails.
+   - To pin a version, copy `resolve-codeql-alerts.py` itself. This also works
+     when the repository does not contain the script.
+
    Remove any other definition of the same name, such as an earlier
    `resolve-codeql-alerts.md`: it would run instead.
 2. Add this to the code host's `config.toml` on the Hub, with the SHA-256 of that
@@ -274,6 +285,11 @@ The owner decides on it; it needs no change of GuildBotics.
    The next one goes on from the saved state: an analysis that ran, was retried
    or came late is finished the same day, and what is done is not repeated. One
    can also be started by hand anytime.
+
+   Waiting for an analysis or an assignee is a successful run. If ticket
+   creation fails or its reply is lost, the command finishes the other work,
+   saves progress and fails the run. Check the error and rerun as the same
+   member. The command looks for the ticket before trying to create it again.
 
 ## Reading the report
 
@@ -343,8 +359,11 @@ result and the ticket for confirmation.
 ## Changing, stopping and removing it
 
 - **Change** the criteria or the procedure here, in a PR with
-  `tests/test_resolve_codeql_alerts.py`. After the merge copy the file and
-  update `sha256`; until then the installed version goes on. The saved state
+  `tests/test_resolve_codeql_alerts.py`. With the loader, a merged script
+  runs on the next invocation. Before merging a change that needs a new Hub
+  operation, update the Hub to a version that provides it. To change the
+  loader itself or a pinned script, replace the installed file after the merge
+  and update its registered `sha256`. The saved state
   stays: open findings keep their tickets. `limit-sarif-paths.py` runs only in the
   workflow: a change of it alone takes effect with the merge, and needs neither a
   copy nor a new `sha256`. Keep its limit equal to `RETURNED` of the command.
