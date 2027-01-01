@@ -606,6 +606,102 @@ func TestAMoveRemovesAnyCloneAndTouchesNoOtherWorkspace(t *testing.T) {
 	}
 }
 
+func TestMoveDoesNotClaimAReplacementWhileRegistering(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows prevents renaming the open directory")
+	}
+	f, from, _, _ := storageFixture(t)
+	to := t.TempDir()
+	dir := filepath.Join(to, ".guildbotics")
+	lock := must(base.TryLock(filepath.Join(f.Data(), "workspaces.lock")))
+	done := make(chan servertest.Response, 1)
+	go func() {
+		done <- f.Call(t, "POST", api.Prefix+"/workspace/storage", map[string]any{"name": "example", "action": "move", "from": from, "to": to})
+	}()
+	before := func() map[string]string {
+		defer lock.Release()
+		eventually(t, "destination not created", func() bool {
+			entries, err := os.ReadDir(dir)
+			return err == nil && len(entries) != 0
+		})
+		if err := os.Rename(dir, dir+".original"); err != nil {
+			t.Fatal(err)
+		}
+		// Leave config free so a misplaced copy would succeed there.
+		replaceFixtureFile(t, filepath.Join(dir, "local", "keep"), "other")
+		return treeOf(t, dir)
+	}()
+	if response := <-done; response.Status != 409 {
+		t.Fatalf("move returned %d", response.Status)
+	}
+	if after := treeOf(t, dir); !maps.Equal(before, after) {
+		t.Errorf("replacement changed from %q to %q", before, after)
+	}
+}
+
+func TestMoveRecoveryRemovesMarkersOnlyInTheDirectoriesItChecked(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows prevents renaming the open directories")
+	}
+	f, from, _, _ := storageFixture(t)
+	to := t.TempDir()
+	if err := workspace.Register(f.Data(), to); err != nil {
+		t.Fatal(err)
+	}
+	const marker = ".move-example"
+	dirs := []string{filepath.Join(from, ".guildbotics"), filepath.Join(to, ".guildbotics")}
+	for _, dir := range dirs {
+		replaceFixtureFile(t, filepath.Join(dir, marker), "")
+	}
+	part := filepath.Join(dirs[1], "local")
+	replaceFixtureFile(t, filepath.Join(part, "copy"), "")
+	journal := must(json.Marshal(map[string]any{"Name": "example", "From": from, "To": to, "Marker": marker}))
+	replaceFixtureFile(t, filepath.Join(f.Data(), "workspace-move.json"), string(journal))
+
+	// Hold recovery between discarding the incomplete copy and removing the markers.
+	lock := must(base.TryLock(filepath.Join(f.Data(), "workspaces.lock")))
+	done := make(chan error, 1)
+	go func() { done <- f.API.RecoverStorage() }()
+	func() {
+		defer lock.Release()
+		eventually(t, "incomplete copy still present", func() bool {
+			_, err := os.Lstat(part)
+			return os.IsNotExist(err)
+		})
+		if err := os.Rename(dirs[0], dirs[0]+".original"); err != nil {
+			t.Fatal(err)
+		}
+		replaceFixtureFile(t, filepath.Join(dirs[0], marker), "unrelated")
+		if err := os.Rename(dirs[1], dirs[1]+".original"); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(dirs[1], 0700); err != nil {
+			t.Fatal(err)
+		}
+		old := filepath.Join(dirs[1]+".original", marker)
+		if err := os.Rename(old, old+".saved"); err != nil {
+			t.Fatal(err)
+		}
+		replaceFixtureFile(t, old, "unrelated")
+	}()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{dirs[0], dirs[1] + ".original"} {
+		if data, err := os.ReadFile(filepath.Join(dir, marker)); err != nil || string(data) != "unrelated" {
+			t.Errorf("replacement in %s changed: %q, %v", dir, data, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dirs[0]+".original", marker)); !os.IsNotExist(err) {
+		t.Errorf("original marker remains: %v", err)
+	}
+	if _, err := os.Stat(dirs[1]); err != nil {
+		t.Errorf("replacement directory removed: %v", err)
+	}
+}
+
 // storageFixture is a server with the workspaces example and other, and what
 // asks it to move example.
 func storageFixture(t *testing.T) (f setupFixture, from, other string, move func(to string, want int)) {

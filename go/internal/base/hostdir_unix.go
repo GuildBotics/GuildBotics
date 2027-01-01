@@ -36,7 +36,7 @@ func (d *Dir) RemoveDir(name string) error {
 
 // removeTree removes name under d and what is in it, following no link. What
 // another process removes meanwhile is removed.
-func (d *Dir) removeTree(name string) error {
+func (d *Dir) removeTree(name string, writable bool) error {
 	mode, err := d.Lstat(name)
 	if err != nil {
 		return err
@@ -51,9 +51,12 @@ func (d *Dir) removeTree(name string) error {
 		}
 		return err
 	}
+	if writable && mode.Perm()&0o700 != 0o700 {
+		_ = dir.file.Chmod(0o700)
+	}
 	entries, err := dir.ReadDir()
 	for _, entry := range entries {
-		if failed := dir.removeTree(entry.Name()); !errors.Is(failed, fs.ErrNotExist) {
+		if failed := dir.removeTree(entry.Name(), writable); !errors.Is(failed, fs.ErrNotExist) {
 			err = errors.Join(err, failed)
 		}
 	}

@@ -3,6 +3,8 @@ package base
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -24,6 +26,16 @@ func (d *Dir) ReadDir() ([]os.DirEntry, error) {
 
 // Rename renames from to to, both names under d, replacing what to names.
 func (d *Dir) Rename(from, to string) error { return d.renameTo(from, d, to) }
+
+// DiscardTree removes name if present, making read-only directories in
+// discarded copies (such as a clone's Go module cache) writable as needed.
+func (d *Dir) DiscardTree(name string) error {
+	err := d.removeTree(name, true)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return err
+}
 
 // randomName tells a temporary file from another writer's.
 func randomName() string {

@@ -385,7 +385,7 @@ func (a Area) RemoveAll(path string) error {
 		if _, err := refuseLink(dir, name); err != nil {
 			return err
 		}
-		return dir.removeTree(name)
+		return dir.removeTree(name, false)
 	})
 }
 

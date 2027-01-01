@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
 	"io/fs"
@@ -224,43 +225,17 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 			return fs.ErrExist
 		}
 	}
-	if _, err = base.HostDirectory(from, false); err != nil {
-		return err
-	}
-	// A workspace that was never set up has no .guildbotics to move yet. It is
-	// not kept open, for Windows would not remove it after the move.
-	srcDir, err := base.OpenHostDirectory(source, true)
-	if err != nil {
-		return err
-	}
-	_ = srcDir.Close()
-	dir, err := base.OpenHostDirectory(to, true)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	dest := filepath.Join(to, ".guildbotics")
-	if _, err = os.Lstat(dest); !errors.Is(err, fs.ErrNotExist) {
-		return fs.ErrExist
-	}
-	if err = os.Mkdir(dest, 0700); err != nil {
-		return err
-	}
-	added, err := workspace.Add(a.data, to)
-	if err != nil || !added {
-		_ = os.Remove(dest)
-		return errors.Join(err, fs.ErrExist)
-	}
-	m, err := a.beginMove(name, from, to)
-	if err != nil {
-		_, _ = workspace.Unregister(a.data, to)
-		_ = os.Remove(dest)
+	m := storageMove{Name: name, From: from, To: to, Marker: ".move-" + rand.Text(), Selected: a.Selected().Workspace == from}
+	defer m.source.close()
+	defer m.target.close()
+	if err = a.beginMove(&m); err != nil {
+		m.cleanup(&m.target)
 		return err
 	}
 	committed := false
 	defer func() {
 		if !committed {
-			if err := a.finishMove(m, false); err != nil {
+			if err := a.finishMove(&m, false); err != nil {
 				a.log.Error("cannot discard incomplete copy", "error", err)
 			}
 		}
@@ -273,14 +248,20 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 	defer plan.Close()
 
 	err = base.NewSharedWrites(a.identityRoot, from).Transaction(func(_ *base.Writer) error {
+		if !m.source.current() || !m.target.current() {
+			return fs.ErrInvalid
+		}
 		for _, part := range managedParts {
-			if err := copyStorage(source, dest, part); err != nil {
+			if err := copyStorage(source, m.target.dir.Path(), part); err != nil {
 				return err
 			}
 		}
 		// The index validates each destination directory before rewriting it.
 		if err := m.snapshots(a.data, to, &plan); err != nil {
 			return err
+		}
+		if !m.source.current() || !m.target.current() {
+			return fs.ErrInvalid
 		}
 		if err := app.ChangeExecutionRoot(name, from, to, false); err != nil {
 			return err
@@ -289,7 +270,7 @@ func (a *API) moveStorage(app *branvil.App, name, from, to string) error {
 		if err := plan.Apply(); err != nil {
 			return err
 		}
-		return a.finishMove(m, true)
+		return a.finishMove(&m, true)
 	})
 	return err
 }
