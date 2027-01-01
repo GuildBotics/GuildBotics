@@ -70,7 +70,12 @@ interface Props {
   /** A ticket to bring into view once the figure shows it (a new one); `onRevealed` is called then. */
   reveal: string | null;
   onRevealed: () => void;
-  freshPanel: { marked: ReadonlySet<string>; onClose: () => void; onAdd?: () => void } | null;
+  freshPanel: {
+    rows: Card[];
+    marked: ReadonlySet<string>;
+    onClose: () => void;
+    onAdd?: () => void;
+  } | null;
   /** The cards' places in their assignees' pickup orders (the owner's only). */
   tags: ReadonlyMap<string, PickupTag> | null;
   onTag: (ref: string, assignee: string) => void;
@@ -157,7 +162,9 @@ export function Figure({
   const feedbackRef = useRef<HTMLDivElement>(null);
   const feedbackCard = feedback?.card ?? null;
   const feedbackAnchor = feedbackCard && standIn(feedbackCard);
-  const panelFeedback = freshPanel && graph.fresh.some((c) => ticketRef(c) === feedbackCard);
+  // A related ticket is in both: its result is said once, at its card.
+  const panelFeedback =
+    !feedbackAnchor && freshPanel?.rows.some((c) => ticketRef(c) === feedbackCard);
   useEffect(() => {
     if (feedbackAnchor)
       feedbackRef.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -538,12 +545,12 @@ export function Figure({
         <aside
           ref={freshRef}
           className={anchorClass("pickup-panel", FRESH)}
-          aria-label={t("relations.fresh", { count: graph.fresh.length })}
+          aria-label={t("relations.fresh", { count: freshPanel.rows.length })}
           onDragOver={onDragOver}
           onDrop={onDrop}
         >
           <PanelHeader
-            title={t("relations.fresh", { count: graph.fresh.length })}
+            title={t("relations.fresh", { count: freshPanel.rows.length })}
             close={t("relations.closeFresh")}
             onClose={freshPanel.onClose}
           />
@@ -555,18 +562,19 @@ export function Figure({
           >
             {t("board.add")}
           </Button>
-          {graph.fresh.length === 0 ? (
+          {freshPanel.rows.length === 0 ? (
             <Text size="sm" c="dimmed" className="empty-row">
               {t("relations.noFresh")}
             </Text>
           ) : (
             <ul className="list pickup-list">
-              {graph.fresh.map((card) => (
+              {freshPanel.rows.map((card) => (
                 <li
                   key={ticketRef(card)}
                   data-ticket={ticketRef(card)}
                   className="list-row pickup-row fresh-row"
-                  {...dragProps(card)}
+                  // A related ticket is placed by its card in the figure.
+                  {...(!hasRelations(card) && dragProps(card))}
                 >
                   {freshPanel.marked.has(ticketRef(card)) ? (
                     <AttentionDot label={t("relations.unseen")} />

@@ -868,6 +868,7 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 		result      *TicketUpdated
 		before      *TicketView
 		descendants []TicketRef
+		ready       []startable
 	}
 	out, err := write(a.Store, func(w *store.Writer) (*outcome, error) {
 		r := &w.Reader
@@ -1047,11 +1048,18 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 		if err != nil {
 			return nil, err
 		}
-		return &outcome{&TicketUpdated{view, stateChanged}, before, refs}, nil
+		var ready []startable
+		if stateChanged && t.State == "closed" {
+			if ready, err = startableAfter(r, a.BaseURL, idOf(t)); err != nil {
+				return nil, err
+			}
+		}
+		return &outcome{&TicketUpdated{view, stateChanged}, before, refs, ready}, nil
 	})
 	if err != nil {
 		return nil, err
 	}
+	a.notifyStartable(out.ready)
 	after := out.result.Ticket
 	a.publishTickets(actor, out.before, after)
 	if len(patch.DefineLabels) > 0 {
@@ -1503,6 +1511,7 @@ func (a *App) putOnBoard(c *caller, repoPath, key string, p Placement) (*TicketV
 	if err := checkLane(p.Lane); err != nil {
 		return nil, err
 	}
+	var ready []startable
 	view, err := write(a.Store, func(w *store.Writer) (*TicketView, error) {
 		r := &w.Reader
 		repo, old, err := writableTicket(r, repo, key)
@@ -1537,11 +1546,17 @@ func (a *App) putOnBoard(c *caller, repoPath, key string, p Placement) (*TicketV
 		if err := writeTicket(w, old, t); err != nil {
 			return nil, err
 		}
+		if old.State == "open" && t.State == "closed" {
+			if ready, err = startableAfter(r, a.BaseURL, idOf(t)); err != nil {
+				return nil, err
+			}
+		}
 		return ticketView(r, a.BaseURL, repo, t)
 	})
 	if err != nil {
 		return nil, err
 	}
+	a.notifyStartable(ready)
 	a.publishTickets(actor, view)
 	a.Events.PublishAs("board", workspaceOf(view.Repository), "", actor)
 	return view, nil
@@ -1988,14 +2003,15 @@ func (a *App) mentioned(c *caller, workspace string, q MentionQuery, page *pageR
 	})
 }
 
-// blocksWork follows only open dependencies back to work in progress,
-// including tickets outside the requested board page.
-func blocksWork(r *store.Reader, id ItemID) (bool, error) {
+// waitingWork follows only open dependencies back to the work in progress
+// that waits for id, including tickets outside the requested board page.
+func waitingWork(r *store.Reader, id ItemID) ([]ItemID, error) {
+	var work []ItemID
 	seen := map[ItemID]bool{}
 	for next := []ItemID{id}; len(next) > 0; {
 		blocked, err := referrers(r, next[len(next)-1], "blocked_by")
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		next = next[:len(next)-1]
 		for _, other := range blocked {
@@ -2005,18 +2021,18 @@ func blocksWork(r *store.Reader, id ItemID) (bool, error) {
 			seen[other] = true
 			t, err := ticketByID(r, other)
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 			if t.State != "open" {
 				continue
 			}
 			if t.Lane == "in_progress" {
-				return true, nil
+				work = append(work, other)
 			}
 			next = append(next, other)
 		}
 	}
-	return false, nil
+	return work, nil
 }
 
 func cardView(r *store.Reader, baseURL string, repo *Repo, t *Ticket, comments bool) (*CardView, error) {
@@ -2028,10 +2044,11 @@ func cardView(r *store.Reader, baseURL string, repo *Repo, t *Ticket, comments b
 	if t.State == "open" && (t.Lane == "new" || t.Lane == "ready") &&
 		(t.Interactive || ticket.InteractiveAncestor != nil) && len(ticket.Blocks) > 0 &&
 		!slices.ContainsFunc(ticket.BlockedBy, func(b TicketRef) bool { return b.State == "open" }) {
-		card.AwaitingStart, err = blocksWork(r, idOf(t))
+		work, err := waitingWork(r, idOf(t))
 		if err != nil {
 			return nil, err
 		}
+		card.AwaitingStart = len(work) > 0
 	}
 	if comments {
 		all, err := commentsOf(r, ticketTarget(t))

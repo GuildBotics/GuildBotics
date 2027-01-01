@@ -264,7 +264,8 @@ func (a *App) finishVerification(ctx context.Context, repo *Repo, v *verificatio
 			v.FailingSince = &v.SHA
 		}
 	}
-	closed, err := write(a.Store, func(w *store.Writer) ([]uint64, error) {
+	var ready []startable
+	closed, err := write(a.Store, func(w *store.Writer) ([]ItemID, error) {
 		if err := w.Put(store.CIVerifications, verificationKey(repo.ID, ""), v); err != nil {
 			return nil, err
 		}
@@ -277,11 +278,16 @@ func (a *App) finishVerification(ctx context.Context, repo *Repo, v *verificatio
 		if err := abandonNarrowings(w, repo.ID, at); err != nil {
 			return nil, err
 		}
-		return closeRepairs(w, repo, "", v.SHA)
+		closed, err := closeRepairs(w, repo, "", v.SHA)
+		if err == nil {
+			ready, err = startableAfter(&w.Reader, a.BaseURL, closed...)
+		}
+		return closed, err
 	})
 	if err != nil {
 		return err
 	}
+	a.notifyStartable(ready)
 	a.publishRepairChanges(repo, closed...)
 	a.Events.Publish("verification", repo.Path, "")
 	return nil

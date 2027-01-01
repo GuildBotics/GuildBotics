@@ -174,7 +174,7 @@ func recordRepair(w *store.Writer, repo, branch string, v *verification) error {
 	return w.Put(store.RepairPending, p.key(), p)
 }
 
-func closeRepairs(w *store.Writer, repo *Repo, branch, sha string) ([]uint64, error) {
+func closeRepairs(w *store.Writer, repo *Repo, branch, sha string) ([]ItemID, error) {
 	if err := clearRepairs(w, repo.ID, branch); err != nil {
 		return nil, err
 	}
@@ -185,7 +185,7 @@ func closeRepairs(w *store.Writer, repo *Repo, branch, sha string) ([]uint64, er
 	if branch == "" {
 		branch = repo.DefaultBranch
 	}
-	var closed []uint64
+	var closed []ItemID
 	for _, old := range tickets {
 		t := old
 		at := now()
@@ -215,14 +215,14 @@ func closeRepairs(w *store.Writer, repo *Repo, branch, sha string) ([]uint64, er
 		if err := writeTicket(w, &old, &t); err != nil {
 			return nil, err
 		}
-		closed = append(closed, t.Number)
+		closed = append(closed, idOf(&t))
 	}
 	return closed, nil
 }
 
-func (a *App) publishRepairChanges(repo *Repo, tickets ...uint64) {
-	for _, number := range tickets {
-		a.Events.Publish("ticket", repo.Path, strconv.FormatUint(number, 10))
+func (a *App) publishRepairChanges(repo *Repo, tickets ...ItemID) {
+	for _, id := range tickets {
+		a.Events.Publish("ticket", repo.Path, strconv.FormatUint(id.Number, 10))
 	}
 	if len(tickets) > 0 {
 		a.Events.Publish("board", workspaceOf(repo.Path), "")
@@ -562,7 +562,7 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 		return t.Number, err
 	})
 	if err == nil && number != 0 {
-		a.publishRepairChanges(repo, number)
+		a.publishRepairChanges(repo, ItemID{repo.ID, number})
 		a.Events.Publish("verification", repo.Path, "")
 	}
 	return err

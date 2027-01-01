@@ -346,10 +346,18 @@ func (a *App) clearJournal(id string) error {
 }
 
 func (a *App) finishMerge(ctx context.Context, repo *Repo, entry journalEntry) (*Pull, error) {
-	p, err := write(a.Store, func(w *store.Writer) (*Pull, error) { return applyMerge(w, repo, entry) })
+	var ready []startable
+	p, err := write(a.Store, func(w *store.Writer) (*Pull, error) {
+		p, closed, err := applyMerge(w, repo, entry)
+		if err == nil {
+			ready, err = startableAfter(&w.Reader, a.BaseURL, closed...)
+		}
+		return p, err
+	})
 	if err != nil {
 		return nil, err
 	}
+	a.notifyStartable(ready)
 	a.merges.record(p)
 	if err := a.retireMergedHead(ctx, repo, p); err != nil {
 		return nil, err
@@ -360,13 +368,13 @@ func (a *App) finishMerge(ctx context.Context, repo *Repo, entry journalEntry) (
 	return p, a.clearJournal(entry.ID)
 }
 
-func applyMerge(w *store.Writer, repo *Repo, entry journalEntry) (*Pull, error) {
+func applyMerge(w *store.Writer, repo *Repo, entry journalEntry) (*Pull, []ItemID, error) {
 	if entry.Op.Kind != "merge" {
-		return nil, errInternal("unknown ref journal operation")
+		return nil, nil, errInternal("unknown ref journal operation")
 	}
 	old, err := loadPull(&w.Reader, repo, entry.Op.Number)
 	if err != nil || old.Merged {
-		return old, err
+		return old, nil, err
 	}
 	head := entry.New
 	if entry.Op.Checks != nil {
@@ -375,7 +383,8 @@ func applyMerge(w *store.Writer, repo *Repo, entry journalEntry) (*Pull, error) 
 	return markMergedPull(w, repo, old, old.Upstream, head, entry.Old, entry.New, entry.Op.Checks)
 }
 
-func markMergedPull(w *store.Writer, repo *Repo, old *Pull, upstream *jsontext.Value, head, base, merged string, checks *mergeChecks) (*Pull, error) {
+// markMergedPull records a merge and returns the tickets it closed.
+func markMergedPull(w *store.Writer, repo *Repo, old *Pull, upstream *jsontext.Value, head, base, merged string, checks *mergeChecks) (*Pull, []ItemID, error) {
 	p := clonePull(old)
 	at := now()
 	p.Upstream = upstream
@@ -389,12 +398,12 @@ func markMergedPull(w *store.Writer, repo *Repo, old *Pull, upstream *jsontext.V
 	p.MergeSHA, p.MergedHead, p.MergedBase = &merged, &head, &base
 	p.Revision++
 	if _, err := w.Del(store.Landing, itemKey(repo.ID, p.Number)); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if err := writePull(w, old, p); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	var left []ItemID
+	var left, closed []ItemID
 	for _, link := range p.Tickets {
 		if link.Closes && link.Local != nil {
 			left = append(left, *link.Local)
@@ -403,11 +412,14 @@ func markMergedPull(w *store.Writer, repo *Repo, old *Pull, upstream *jsontext.V
 	for len(left) > 0 {
 		remaining := left[:0]
 		for _, id := range left {
-			closed, err := closeByMerge(w, id, at)
+			settled, changed, err := closeByMerge(w, id, at)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
-			if !closed {
+			if changed {
+				closed = append(closed, id)
+			}
+			if !settled {
 				remaining = append(remaining, id)
 			}
 		}
@@ -416,26 +428,28 @@ func markMergedPull(w *store.Writer, repo *Repo, old *Pull, upstream *jsontext.V
 		}
 		left = remaining
 	}
-	return p, nil
+	return p, closed, nil
 }
 
-func closeByMerge(w *store.Writer, id ItemID, at string) (bool, error) {
+// closeByMerge closes a ticket unless something keeps it open. settled is
+// whether nothing is left to close, changed whether this closed it.
+func closeByMerge(w *store.Writer, id ItemID, at string) (settled, changed bool, err error) {
 	var old Ticket
 	found, err := w.Get(store.Tickets, itemKey(id.Repo, id.Number), &old)
 	if err != nil || !found {
-		return !found, err
+		return !found, false, err
 	}
 	open, err := hasOpenChildren(&w.Reader, id)
 	if err != nil || open || old.Repair != nil {
-		return false, err
+		return false, false, err
 	}
 	t := old
-	if _, err := setState(&w.Reader, &t, "closed", nil, at); err != nil {
-		return false, err
+	if changed, err = setState(&w.Reader, &t, "closed", nil, at); err != nil {
+		return false, false, err
 	}
 	t.UpdatedAt = at
 	t.Revision++
-	return true, writeTicket(w, &old, &t)
+	return true, changed, writeTicket(w, &old, &t)
 }
 
 func (a *App) retireMergedHead(ctx context.Context, repo *Repo, p *Pull) error {

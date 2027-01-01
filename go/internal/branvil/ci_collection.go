@@ -140,7 +140,8 @@ func (a *App) observeCollection(ctx context.Context, repo *Repo, branch, sha, ma
 	if err != nil || state == HeadChecksRunning {
 		return err
 	}
-	closed, err := write(a.Store, func(w *store.Writer) ([]uint64, error) {
+	var ready []startable
+	closed, err := write(a.Store, func(w *store.Writer) ([]ItemID, error) {
 		prior, err := verificationOf(&w.Reader, repo.ID, branch)
 		if err != nil {
 			return nil, err
@@ -156,7 +157,7 @@ func (a *App) observeCollection(ctx context.Context, repo *Repo, branch, sha, ma
 		if prior != nil {
 			v.FailingSince, v.LastVerified = prior.FailingSince, prior.LastVerified
 		}
-		var closed []uint64
+		var closed []ItemID
 		if status == "failed" {
 			if v.FailingSince == nil {
 				v.FailingSince = &sha
@@ -167,12 +168,19 @@ func (a *App) observeCollection(ctx context.Context, repo *Repo, branch, sha, ma
 		} else {
 			v.FailingSince, v.LastVerified = nil, &verifiedCommit{sha, at}
 			closed, err = closeRepairs(w, repo, branch, sha)
+			if err == nil {
+				ready, err = startableAfter(&w.Reader, a.BaseURL, closed...)
+			}
 			if err != nil {
 				return nil, err
 			}
 		}
 		return closed, w.Put(store.CIVerifications, verificationKey(repo.ID, branch), v)
 	})
+	if err != nil {
+		return err
+	}
+	a.notifyStartable(ready)
 	a.publishRepairChanges(repo, closed...)
-	return err
+	return nil
 }

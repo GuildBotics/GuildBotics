@@ -4064,6 +4064,14 @@ pre {
     text-decoration: none;
   }
 
+  .fresh-row:not([draggable]) {
+    cursor: default;
+  }
+
+  .fresh-row:not([draggable]) > a {
+    cursor: pointer;
+  }
+
   .fresh-row > a:hover > :first-child,
   .fresh-row > a:focus-visible > :first-child {
     text-decoration: underline;

@@ -3,7 +3,7 @@ import { useStored } from "../../../ui/storage";
 import { ticketRef } from "../../api/types";
 import { useT } from "../../i18n";
 import { useCards } from "../../query/hooks";
-import { isFresh } from "./graph";
+import { isNew } from "./graph";
 
 /** Ticket references kept in the browser. */
 export function storedRefs(stored: string | null): Set<string> {
@@ -26,7 +26,7 @@ export function useTicketAttention(workspace: string) {
   let unseen = 0;
   let awaiting = 0;
   for (const card of data?.items ?? []) {
-    if (isFresh(card) && !seen.has(ticketRef(card))) unseen++;
+    if (isNew(card) && !seen.has(ticketRef(card))) unseen++;
     if (card.awaiting_start) awaiting++;
   }
   return {

@@ -13,7 +13,7 @@ const pageOf = (items: unknown[]) => ({ items, next_cursor: null });
 
 async function fixture(
   page: Page,
-  { withFilters = false, dense = false, withContext = false, withLinks = false, fresh = 0, delayed = false } = {},
+  { withFilters = false, dense = false, withContext = false, withLinks = false, fresh = 0, related = false, delayed = false } = {},
 ) {
   const origin = new URL(page.url()).origin;
   const ticket = {
@@ -146,6 +146,7 @@ async function fixture(
       lane: "new",
       title: i ? title.repeat(3) : "検索結果を保存する",
       labels: ["UI"],
+      blocked_by: related && i === 1 ? [ready[2]] : [],
     });
   }
   const repo = { path: repository, labels: ["UI"], upstream: null, default_branch: "main" };
@@ -486,17 +487,17 @@ for (const width of [1440, 1024]) {
     await screenshot(page, "flow-new-ticket", width);
   });
 
-  test(`captures a new ticket in the panel at ${width}px`, async ({ page }) => {
+  test(`captures new tickets, one of them related, in the panel at ${width}px`, async ({ page }) => {
     test.skip(!process.env.GUILDBOTICS_SCREENSHOT_DIR, "Set the screenshot output directory");
     await page.setViewportSize({ width, height: 1100 });
-    await fixture(page, { withFilters: true, fresh: 1 });
+    await fixture(page, { withFilters: true, fresh: 2, related: true });
     await page.goto(flowPage + "?assignee=demo-agent&assignee=sample-agent");
-    const button = page.getByRole("button", { name: "新規 1" });
-    await expect(button).toHaveAccessibleDescription("未確認 1 件");
+    const button = page.getByRole("button", { name: "新規 2" });
+    await expect(button).toHaveAccessibleDescription("未確認 2 件");
     await screenshot(page, "button", width);
     await visionScreenshots(page, "button", width);
     await button.click();
-    await expect(page.getByRole("img", { name: "未確認" })).toBeVisible();
+    await expect(page.getByRole("img", { name: "未確認" })).toHaveCount(2);
     await screenshot(page, "after", width);
     await visionScreenshots(page, "unseen", width);
   });

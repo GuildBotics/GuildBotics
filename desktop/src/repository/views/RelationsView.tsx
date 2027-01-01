@@ -18,7 +18,7 @@ import { hasFilter, NO_FILTER, type CardFilter } from "./board/ordering";
 import { readied, type Change, type Edit } from "./relations/edits";
 import { Figure } from "./relations/Figure";
 import type { Addition, PickupTag } from "./relations/RelationCard";
-import { buildGraph, directRelations, isFresh, type Level } from "./relations/graph";
+import { buildGraph, directRelations, hasRelations, isNew, type Level } from "./relations/graph";
 import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
 import { AttentionCorner } from "../../ui/AttentionDot";
@@ -213,8 +213,23 @@ export function RelationsView({ workspace }: { workspace: string }) {
   if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
   const { seen, unseen, awaiting, keepSeen } = useTicketAttention(workspace);
   // Of the cards shown, so that a row marked as seen is never forgotten at once.
-  const fresh = useMemo(() => new Set(cards.filter(isFresh).map(ticketRef)), [cards]);
+  const fresh = useMemo(() => new Set(cards.filter(isNew).map(ticketRef)), [cards]);
   const [marked, setMarked] = useState(new Set<string>());
+  // A related new ticket, drawn in the figure, is listed too until the panel that first showed it closes.
+  const rows = useMemo(() => {
+    const unrelated = new Set(graph.fresh);
+    return cards.filter((c) => {
+      const ref = ticketRef(c);
+      return (
+        unrelated.has(c) ||
+        (isNew(c) &&
+          hasRelations(c) &&
+          graph.shown.has(ref) &&
+          !graph.faint.has(ref) &&
+          (!seen.has(ref) || marked.has(ref)))
+      );
+    });
+  }, [cards, graph, seen, marked]);
   const canPrune =
     openCards.isSuccess &&
     !openCards.isFetching &&
@@ -224,8 +239,8 @@ export function RelationsView({ workspace }: { workspace: string }) {
   const showingFresh = side === "fresh" && boardQuery.isSuccess;
   // Only displayed rows count as seen. Keep their dots for this opening of the panel.
   const added = useMemo(
-    () => (showingFresh ? graph.fresh.map(ticketRef).filter((ref) => !seen.has(ref)) : []),
-    [showingFresh, graph.fresh, seen],
+    () => (showingFresh ? rows.map(ticketRef).filter((ref) => !seen.has(ref)) : []),
+    [showingFresh, rows, seen],
   );
   if (added.some((ref) => !marked.has(ref))) setMarked(new Set([...marked, ...added]));
   useEffect(() => {
@@ -453,7 +468,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
               disabled={!shown}
               onClick={() => showPanel(side === "fresh" ? null : "fresh")}
             >
-              {t("relations.newCount", { count: graph.fresh.length })}
+              {t("relations.newCount", { count: rows.length })}
             </Button>
           </AttentionCorner>
         }
@@ -504,7 +519,12 @@ export function RelationsView({ workspace }: { workspace: string }) {
               onRevealed={onRevealed}
               freshPanel={
                 side === "fresh"
-                  ? { marked, onClose: closePanel, onAdd: repo ? () => setAdding({}) : undefined }
+                  ? {
+                      rows,
+                      marked,
+                      onClose: closePanel,
+                      onAdd: repo ? () => setAdding({}) : undefined,
+                    }
                   : null
               }
               tags={tags}
