@@ -17,7 +17,7 @@ func (d *Dir) Remove(name string) error {
 func (d *Dir) RemoveDir(name string) error { return d.Remove(name) }
 
 // removeTree removes name under d and what is in it, following no junction.
-func (d *Dir) removeTree(name string) error {
+func (d *Dir) removeTree(name string, _ bool) error {
 	path, err := d.child("remove", name)
 	if err != nil {
 		return err

@@ -1,7 +1,6 @@
 package api
 
 import (
-	"crypto/rand"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -22,53 +21,130 @@ import (
 type storageMove struct {
 	Name, From, To, Marker string
 	Selected               bool
+	source, target         moveFolder
 }
+
+const moveDirectory = ".guildbotics"
 
 var managedParts = []string{"config", "state", "local"}
 
 func (a *API) moveJournal() string { return filepath.Join(a.data, "workspace-move.json") }
 
-func (m storageMove) marker(root string) string { return filepath.Join(root, ".guildbotics", m.Marker) }
-
-func (m storageMove) mark(root string) error {
-	f, err := os.OpenFile(m.marker(root), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	return f.Close()
+// Hold each directory and its marker across waits for locks and registry
+// writes. Only the journal fields of storageMove survive a restart.
+type moveFolder struct {
+	parent, dir *base.Dir
+	marker      *os.File
 }
 
-func (a *API) beginMove(name, from, to string) (storageMove, error) {
-	m := storageMove{name, from, to, ".move-" + rand.Text(), a.Selected().Workspace == from}
+func (d *moveFolder) close() {
+	if d.marker != nil {
+		_ = d.marker.Close()
+	}
+	if d.dir != nil {
+		_ = d.dir.Close()
+	}
+	if d.parent != nil {
+		_ = d.parent.Close()
+	}
+}
+
+func sameOpenFile(a, b *os.File) bool {
+	x, err := a.Stat()
+	y, other := b.Stat()
+	return err == nil && other == nil && os.SameFile(x, y)
+}
+
+func (d *moveFolder) marked(name string) bool {
+	file, err := d.dir.OpenRegular(name)
+	if err != nil {
+		return false
+	}
+	defer file.Close()
+	return sameOpenFile(d.marker, file)
+}
+
+func (d *moveFolder) current() bool {
+	current, err := base.OpenHostDirectory(d.dir.Path(), false)
+	if err != nil {
+		return false
+	}
+	defer current.Close()
+	return sameOpenFile(d.dir.File(), current.File())
+}
+
+func (m *storageMove) cleanup(discard *moveFolder) {
+	for _, d := range []*moveFolder{&m.source, &m.target} {
+		if d.marker != nil && d.marked(m.Marker) {
+			_ = d.dir.Remove(m.Marker)
+		}
+	}
+	if discard.dir != nil && discard.current() {
+		// Windows keeps a directory while it or its deleted marker is open.
+		if discard.marker != nil {
+			_ = discard.marker.Close()
+		}
+		_ = discard.dir.Close()
+		_ = discard.parent.RemoveDir(moveDirectory)
+	}
+}
+
+func (m *storageMove) open(start bool) error {
+	open := func(d *moveFolder, root string, destination bool) error {
+		var err error
+		d.parent, err = base.OpenHostDirectory(root, start && destination)
+		if err != nil {
+			return err
+		}
+		if start {
+			// Only the source may already have a managed directory.
+			err = d.parent.Mkdir(moveDirectory, 0700)
+			if err != nil && (destination || !errors.Is(err, fs.ErrExist)) {
+				return err
+			}
+		}
+		d.dir, err = d.parent.OpenDir(moveDirectory)
+		if err != nil {
+			return err
+		}
+		if start {
+			d.marker, err = d.dir.OpenFile(m.Marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		} else {
+			d.marker, err = d.dir.OpenRegular(m.Marker)
+		}
+		return err
+	}
+	if err := open(&m.source, m.From, false); err != nil {
+		return err
+	}
+	return open(&m.target, m.To, true)
+}
+
+func (a *API) beginMove(m *storageMove) error {
+	if err := m.open(true); err != nil {
+		return err
+	}
+	added, err := workspace.Add(a.data, m.To)
+	if err != nil || !added {
+		return errors.Join(err, fs.ErrExist)
+	}
 	data, err := json.Marshal(m)
-	if err == nil {
-		err = m.mark(from)
-	}
-	if err == nil {
-		err = m.mark(to)
-	}
 	if err == nil {
 		err = base.AtomicWrite(a.moveJournal(), data)
 	}
 	if err != nil {
-		_ = os.Remove(m.marker(from))
-		_ = os.Remove(m.marker(to))
+		_, _ = workspace.Unregister(a.data, m.To)
 	}
-	return m, err
+	return err
 }
 
-func (a *API) finishMove(m storageMove, committed bool) error {
-	keep, discard := m.From, m.To
+func (a *API) finishMove(m *storageMove, committed bool) error {
+	discard := &m.target
 	if committed {
-		keep, discard = m.To, m.From
+		discard = &m.source
 	}
-	for _, root := range []string{keep, discard} {
-		if _, err := base.HostDirectory(filepath.Join(root, ".guildbotics"), false); err != nil {
-			return err
-		}
-		if _, found, err := base.ReadHostFileIfPresent(m.marker(root)); err != nil || !found {
-			return fs.ErrInvalid
-		}
+	if !m.source.marked(m.Marker) || !m.target.marked(m.Marker) || committed && !m.target.current() {
+		return fs.ErrInvalid
 	}
 	if committed && m.Selected && a.Selected().Workspace == m.From {
 		if err := workspace.WriteActive(a.data, m.To); err != nil {
@@ -76,43 +152,19 @@ func (a *API) finishMove(m storageMove, committed bool) error {
 		}
 		a.selection.Store(&Selected{Workspace: m.To})
 	}
-	dir, err := os.OpenRoot(filepath.Join(discard, ".guildbotics"))
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
 	for _, part := range managedParts {
-		allowRemoval(dir, part)
-		if err = dir.RemoveAll(part); err != nil {
+		if err := discard.dir.DiscardTree(part); err != nil {
 			return err
 		}
 	}
-	if _, err = workspace.Unregister(a.data, discard); err != nil {
+	if _, err := workspace.Unregister(a.data, discard.parent.Path()); err != nil {
 		return err
 	}
-	if err = os.Remove(a.moveJournal()); err != nil {
+	if err := os.Remove(a.moveJournal()); err != nil {
 		return err
 	}
-	_ = os.Remove(m.marker(keep))
-	_ = os.Remove(m.marker(discard))
-	// Windows keeps a directory that is still open.
-	_ = dir.Close()
-	_ = os.Remove(filepath.Join(discard, ".guildbotics"))
+	m.cleanup(discard)
 	return nil
-}
-
-// allowRemoval makes the directories of part writable where it can: a clone
-// may hold ones that are not, such as Go's module cache. Whether part can be
-// removed is for its removal to say.
-func allowRemoval(dir *os.Root, part string) {
-	_ = filepath.WalkDir(filepath.Join(dir.Name(), part), func(path string, d fs.DirEntry, err error) error {
-		if err == nil && d.IsDir() {
-			if rel, err := filepath.Rel(dir.Name(), path); err == nil {
-				_ = dir.Chmod(rel, 0700)
-			}
-		}
-		return nil
-	})
 }
 
 // RecoverStorage runs under the selection lock before services start.
@@ -160,12 +212,17 @@ func (a *API) RecoverStorage() error {
 			return err
 		}
 	}
-	return a.finishMove(m, root == m.To)
+	defer m.source.close()
+	defer m.target.close()
+	if err = m.open(false); err != nil {
+		return err
+	}
+	return a.finishMove(&m, root == m.To)
 }
 
 // The runtime is optional. A workspace without snapshots can move even
 // when the runtime has never been provisioned on this Hub.
-func (m storageMove) snapshots(data, root string, plan *relocation.RuntimeMove) error {
+func (m *storageMove) snapshots(data, root string, plan *relocation.RuntimeMove) error {
 	if _, err := os.Lstat(environment.SnapshotsDir(root)); errors.Is(err, fs.ErrNotExist) {
 		return nil
 	} else if err != nil {
