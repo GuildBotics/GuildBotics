@@ -82,6 +82,8 @@ async def test_a_ticket_run_is_one_turn_in_the_members_clone(
         "workflows/ticket_driven_workflow",
         invocation=_invocation(
             ISSUE_URL,
+            "dependencies_closed",
+            task={"closed_dependencies": [ISSUE_URL + "5", ISSUE_URL + "6"]},
             chat_instructions=[{"text": "方針変更", "thread_id": "origin-thread"}],
         ),
         work_kind="ticket",
@@ -97,6 +99,8 @@ async def test_a_ticket_run_is_one_turn_in_the_members_clone(
     assert begin["cwd"] == read_log(workflow)[0]["cwd"] == str(checkout)
     assert received(workflow, "turn/start")[0]["cwd"] == str(checkout)
     prompt = _prompt(workflow)
+    assert "dependencies_closed" in prompt
+    assert ISSUE_URL + "5" in prompt and ISSUE_URL + "6" in prompt
     assert "方針変更" in prompt and "origin-thread" in prompt
     assert str(checkout) in prompt and "topic" in prompt
     assert "guildbotics_execution_mode=workflow" in prompt

@@ -6,3 +6,4 @@ en:
   review_limit: "%{name} reached the automatic re-review limit for %{item}. The PR is now a draft and waits for a human to mark it Ready for review: %{url}"
   body: "%{body}"
   excerpt: "%{body}… (Read the rest in the comment.)"
+  dependencies: "Dependencies that need attention"

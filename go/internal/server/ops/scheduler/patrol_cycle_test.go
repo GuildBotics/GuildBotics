@@ -35,6 +35,7 @@ type patrolFixture struct {
 	now    time.Time
 	guest  func(wire.CommandFactsJson) error
 	calls  []string
+	status observability.Completion
 }
 
 func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
@@ -66,7 +67,7 @@ func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(ws), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f := &patrolFixture{t: t, world: w, now: time.Now().UTC().Truncate(time.Minute).Add(time.Minute)}
+	f := &patrolFixture{t: t, world: w, status: observability.Done, now: time.Now().UTC().Truncate(time.Minute).Add(time.Minute)}
 	if _, err := workspace.EnsureWorkspaceIdentity(identity, ws, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +136,7 @@ func (f *patrolFixture) runGuest(_ context.Context, entry environment.Entry) (wi
 	err = base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
 		_, err := observability.OpenRunStore(s.Workspace).RecordCompletion(writer, facts.RunID, observability.RunCompletion{
 			MemberID: facts.PersonID, Now: base.FormatRFC3339(f.now),
-			Result: observability.RunResult{SubjectType: "ticket", SubjectURL: facts.WorkIdentity, Status: observability.Done},
+			Result: observability.RunResult{SubjectType: "ticket", SubjectID: facts.WorkIdentity, SubjectURL: facts.WorkIdentity, Status: f.status},
 		}, observability.Redactor{})
 		return err
 	})
@@ -269,17 +270,29 @@ func TestPatrolResumesRateLimitedTicketAfterItOpenedAPull(t *testing.T) {
 
 // Work on a pull with several open tickets belongs to the pull, so its run
 // does not name the stopped ticket.
-func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
-	for _, name := range []string{"pull reports", "pull merges before it reports", "pull fails", "ticket first", "pull paused until closed"} {
+func TestPatrolTakesTurnsBetweenResumedTicketAndItsPull(t *testing.T) {
+	for _, name := range []string{"pull reports", "pull merges before it reports", "pull fails", "ticket first", "dependency closed", "pull paused until closed"} {
 		t.Run(name, func(t *testing.T) {
 			w := branviltest.NewWorld(t, nil)
 			f := newPatrolFixture(t, w)
 			f.run.opts.Runner.Boundary = new(execution.Boundary)
 			other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
 				map[string]any{"title": "Other", "assignee": patrolPerson, "lane": "new"}).S("url")
-			ticket := f.ticket("Stopped").S("url")
-			f.limit(passedReset)
-			f.cycle(t.Context(), succeeded, true, ticket)
+			stopped := f.ticket("Stopped")
+			ticket := stopped.S("url")
+			if name == "dependency closed" {
+				f.now, _ = base.ParseTimestamp(stopped.S("assignee", "assigned_at"))
+				f.status = observability.Blocked
+				f.cycle(t.Context(), succeeded, true, ticket)
+				f.status = observability.Done
+				dep := w.Ticket("Dependency")
+				path := w.RepoPath() + "/tickets/"
+				w.Want(200, "PATCH", path+stopped.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{dep.S("url")}})
+				w.Want(200, "PATCH", path+dep.S("key"), w.Owner, map[string]any{"state": "closed"})
+			} else {
+				f.limit(passedReset)
+				f.cycle(t.Context(), succeeded, true, ticket)
+			}
 			w.PushChange("feature", "file", "change")
 			opened := w.OpenPull("feature", []any{
 				map[string]any{"url": ticket, "closes": false}, map[string]any{"url": other, "closes": false},
@@ -293,7 +306,7 @@ func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
 				f.guest = func(wire.CommandFactsJson) error {
 					f.guest = nil
 					switch name {
-					case "ticket first":
+					case "ticket first", "dependency closed":
 						comment()
 					case "pull merges before it reports":
 						w.Want(201, "POST", w.PullPath(1)+"/comments", w.Mira, map[string]any{"body": "Checked."})
@@ -315,7 +328,7 @@ func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
 				during(errors.New("guest failure"))
 				f.cycle(t.Context(), failed, false, pull)
 				f.cycle(t.Context(), succeeded, true, ticket)
-			case "ticket first":
+			case "ticket first", "dependency closed":
 				during(nil)
 				f.cycle(t.Context(), succeeded, true, ticket)
 				f.cycle(t.Context(), succeeded, true, pull)
@@ -923,5 +936,24 @@ func TestReviewLimitHoldUntilHumanActivity(t *testing.T) {
 	view, err := author.PullView(t.Context(), url)
 	if err != nil || !view.Draft {
 		t.Fatalf("did not resume: %+v %v", view, err)
+	}
+}
+
+func TestPatrolStartsTransitiveDependencyAtTicketLimit(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	f.run.settings.TicketLimit = 1
+	path := w.RepoPath() + "/tickets"
+	full := f.ticket("Counts toward the limit")
+	f.cycle(t.Context(), succeeded, true, full.S("url"))
+	needed := f.ticket("Needed")
+	f.ticket("Unrelated")
+	middle := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Intermediate", "lane": "new", "blocked_by": []string{needed.S("url")}})
+	root := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Interactive", "lane": "in_progress", "interactive": true, "assignee": "rowan"})
+	w.Want(200, "PATCH", path+"/"+root.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{middle.S("url")}})
+	f.cycle(t.Context(), succeeded, true, needed.S("url"))
+	f.cycle(t.Context(), succeeded, true, "")
+	if count, err := f.member.tickets.InProgressTicketCount(t.Context()); err != nil || count != 2 {
+		t.Fatalf("count %d: %v", count, err)
 	}
 }

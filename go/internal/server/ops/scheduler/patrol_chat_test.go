@@ -303,6 +303,31 @@ func TestCommandFeedbackReservesAuthorWork(t *testing.T) {
 	}
 }
 
+func TestCommandFeedbackWaitsForPatrolledDependencyWithoutNotifying(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	f.run.members = []*member{f.member}
+	dep := f.ticket("Dependency")
+	item := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{
+		"title": "Waiting", "assignee": patrolPerson, "lane": "in_progress",
+	})
+	w.Want(200, "PATCH", w.RepoPath()+"/tickets/"+item.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{dep.S("url")}})
+	head := w.PushChange("topic", "file", "change")
+	url := w.OpenPull("topic", []any{map[string]any{"url": item.S("url"), "closes": false}}).S("url")
+	const command, prior = "tools/update-dependencies", "command-origin"
+	f.awaitPull(head, url, command, prior, observability.RunRecord{RunID: prior, WorkKind: command, WorkIdentity: observability.WorkIdentity{"run_id": prior}})
+	w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
+	f.status = observability.Blocked
+	var id string
+	f.guest = func(facts wire.CommandFactsJson) error { id = facts.RunID; return nil }
+	f.cycle(t.Context(), succeeded, false, prior)
+	setting := f.run.opts.Setting
+	event, err := setting.Recorder.Diagnostics(setting.Workspace).Event(id, "work_stop.suppressed")
+	if err != nil || event == nil {
+		t.Fatalf("suppression %v: %v", event, err)
+	}
+}
+
 // Both a completed head and a new instruction can wake the same chat-created PR.
 func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 	w := branviltest.NewWorld(t, nil)

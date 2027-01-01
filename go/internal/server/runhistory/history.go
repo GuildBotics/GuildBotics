@@ -19,10 +19,13 @@ func Read(person string, records []observability.RunRecord) branvil.RunHistory {
 		if record.MemberID != person {
 			continue
 		}
-		run := branvil.RecordedRun{RunID: record.RunID, URL: record.WorkIdentity["ticket_url"], Completed: record.Result != nil}
+		run := branvil.RecordedRun{Kind: record.WorkKind, RunID: record.RunID, URL: record.WorkIdentity["ticket_url"], Completed: record.Result != nil}
 		if record.Result != nil {
-			run.Kind, run.Subject = record.WorkKind, record.Result.SubjectID
-			run.Pending = record.Result.Status == observability.Blocked || record.Result.Status == observability.Asking || record.Result.Status == observability.AwaitingChecks
+			run.Subject = record.Result.SubjectID
+			if record.Result.Status != observability.Done {
+				run.Pending = base.WorkflowStatusReason(record.Result.Status)
+				run.WaitingFor = record.Result.WaitingFor
+			}
 		}
 		if started, ok := base.ParseTimestamp(record.StartedAt); ok {
 			run.StartedAt = &started
