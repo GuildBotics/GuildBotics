@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -18,6 +19,7 @@ import (
 	"guildbotics/go/internal/server/ops/execution"
 	memberops "guildbotics/go/internal/server/ops/member"
 	"guildbotics/go/internal/server/ops/toollogin"
+	"guildbotics/go/internal/server/runhistory"
 	"guildbotics/go/internal/wire"
 )
 
@@ -39,8 +41,9 @@ func TestInstructFromMember(t *testing.T) {
 	f.member.requests = make(chan func(context.Context, bool))
 	service := memberops.Service{Workspace: s.Workspace, IdentityRoot: s.IdentityRoot, Data: s.Data, MachineName: "test", Keychain: configtest.UntouchableKeychain(t), Branvil: w.Service.App, Now: s.Now, Recorder: s.Recorder, Boundary: b, Offer: f.run.opts.Runner.Offer, Instruct: scheduler.Instruct}
 	const original = "  今回は返信だけ\n順番を維持\n"
+	option := "--issue-url"
 	issue := func(url string) protocol.MemberResult {
-		return service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, "--issue-url", url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
+		return service.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{"task", "instruct", "--person", patrolPerson, option, url, "--content-stdin"}, Stdin: original}, false, nil, nil).Result
 	}
 	decode := func(res protocol.MemberResult) map[string]any {
 		t.Helper()
@@ -159,5 +162,36 @@ func TestInstructFromMember(t *testing.T) {
 	f.run.opts.Runner.ToolLogin = &toollogin.Service{Data: s.Data}
 	if got := send(f.ticket("unchosen").S("url"), true); got["status"] != "not_started" || got["message"] != base.T("en", "cli.member.instruct_tool") {
 		t.Errorf("without its tool: %v", got)
+	}
+
+	// Patrol leaves a pull request without a ticket stopped; an instruction resumes it.
+	f.run.opts.Runner.ToolLogin, f.member.toolProblems = nil, nil
+	w.PushChange("no-ticket", "file", "other")
+	pull = w.OpenPull("no-ticket", nil).S("url")
+	option = "--pr-url"
+	f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
+		return envtest.Guest(func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			req, err := envtest.Request(entry)
+			if err != nil || req.Name != TicketCommand {
+				return wire.CommandReplyJson{}, err
+			}
+			run = req.Invocation.RunID
+			inv := &host.Invocation{PersonID: patrolPerson, RunID: run, WorkKind: "pull_request", WorkIdentity: pull}
+			for _, args := range [][]string{{"pr", "comment", "--url", pull}, {"task", "complete", "--status", "blocked"}} {
+				if r := service.Execute(ctx, protocol.MemberRequest{Arguments: append(args, "--person", patrolPerson, "--content-stdin"), Stdin: "The runner is down"}, false, nil, inv).Result; r.ExitCode != 0 {
+					t.Error(r.Stderr)
+				}
+			}
+			return wire.CommandReplyJson{}, nil
+		}), nil
+	}
+	for range 2 {
+		if got := send(pull, true); got["status"] != "started" || got["url"] != pull || got["run_id"] != run {
+			t.Fatal(got)
+		}
+		if task, err := f.member.code.RefreshPullRequest(t.Context(), pull, runhistory.Read(patrolPerson, f.records())); err != nil || task != nil {
+			t.Fatal("patrol resumed the stopped pull request", task, err)
+		}
+		f.now = f.now.Add(time.Minute)
 	}
 }

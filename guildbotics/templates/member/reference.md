@@ -55,7 +55,7 @@ Follow this when your work turns up another problem, an open question, or a chec
 
 1. It needs the owner, or a fact that only your ticket's author knows, and your work cannot finish without it: ask that person in a comment and stop for the answer. File nothing now. After the answer, file only the separate work that it starts.
 2. It needs the owner, and your work can finish without it: file the question as New and carry on. Link your ticket in its body only, because a parent or prerequisite keeps a New ticket out of the owner's unseen tickets.
-3. The fix falls within your ticket's completion criteria, or your work has no ticket and cannot finish without the fix: fix it in the same PR. A required check that fails for an unrelated cause falls within the criteria only on a repair ticket.
+3. The fix falls within your ticket's completion criteria, or your work has no ticket, cannot finish without the fix, and patrol can make it: fix it in the same PR. A required check that fails for an unrelated cause falls within the criteria only on a repair ticket.
 4. What your ticket asks for is already done without any change of yours: comment the evidence and close your ticket.
 5. There is nothing to decide or do about it: comment without calling the owner.
 6. Your work cannot finish without it: file it as Ready, add it to your ticket as a prerequisite, comment why, and stop for the prerequisite. If it checks your own unmerged work, it uses that work's branch and is not blocked by your ticket.
@@ -72,7 +72,7 @@ It needs the owner only when one of these holds. Decide everything else yourself
 
 Your work cannot finish when its completion criteria or a required check cannot be met without it. A check that passes when you rerun it does not stop your work.
 
-Before you stop, finish the work that does not depend on it. To stop for an answer, end with `task complete --status asking --waiting-for <person you asked>`. To stop for the prerequisite, end with `task complete --status blocked` without `--waiting-for`. The host notifies the owner when patrol cannot complete the prerequisite. If both apply, stop for the answer. In a chat or an interactive session, ask or tell the human there instead of ending with `task complete`. Call the owner once per matter, and do not call again while you wait.
+Before you stop, finish the work that does not depend on it. To stop for an answer, end with `task complete --status asking --waiting-for <person you asked>`. To stop for the prerequisite, end with `task complete --status blocked` without `--waiting-for`. The host notifies the owner when patrol cannot complete the prerequisite. If both apply, stop for the answer. A PR without a ticket, such as one from a chat request, cannot have a prerequisite, so patrol does not resume it when the interactive ticket closes. Write in that ticket's body, or in a comment if it was already there, that whoever completes it then resumes the PR with `task instruct --person <you> --pr-url <pull>`. In a chat or an interactive session, ask or tell the human there instead of ending with `task complete`. Call the owner once per matter, and do not call again while you wait.
 
 Close your own ticket only as line 4 says, or when it is a prerequisite you filed or took up and its completion criteria are met without a PR, so that the waiting ticket resumes. Otherwise leave it open when you finish, because the merge of your PR or a human closes it.
 
