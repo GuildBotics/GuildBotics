@@ -270,7 +270,7 @@ func TestPatrolResumesRateLimitedTicketAfterItOpenedAPull(t *testing.T) {
 // Work on a pull with several open tickets belongs to the pull, so its run
 // does not name the stopped ticket.
 func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
-	for _, name := range []string{"pull reports", "pull fails", "ticket first", "pull paused until closed"} {
+	for _, name := range []string{"pull reports", "pull merges before it reports", "pull fails", "ticket first", "pull paused until closed"} {
 		t.Run(name, func(t *testing.T) {
 			w := branviltest.NewWorld(t, nil)
 			f := newPatrolFixture(t, w)
@@ -281,9 +281,10 @@ func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
 			f.limit(passedReset)
 			f.cycle(t.Context(), succeeded, true, ticket)
 			w.PushChange("feature", "file", "change")
-			pull := w.OpenPull("feature", []any{
+			opened := w.OpenPull("feature", []any{
 				map[string]any{"url": ticket, "closes": false}, map[string]any{"url": other, "closes": false},
-			}).S("url")
+			})
+			pull := opened.S("url")
 			comment := func() {
 				w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
 			}
@@ -291,15 +292,20 @@ func TestPatrolTakesTurnsBetweenRateLimitedTicketAndItsPull(t *testing.T) {
 			during := func(result error) {
 				f.guest = func(wire.CommandFactsJson) error {
 					f.guest = nil
-					if name == "ticket first" {
+					switch name {
+					case "ticket first":
 						comment()
+					case "pull merges before it reports":
+						w.Want(201, "POST", w.PullPath(1)+"/comments", w.Mira, map[string]any{"body": "Checked."})
+						w.Want(200, "POST", w.PullPath(1)+"/merge", w.Owner,
+							map[string]any{"expected_head": opened.S("head_sha"), "expected_base": opened.S("base_sha")})
 					}
 					f.cycle(t.Context(), succeeded, true, "")
 					return result
 				}
 			}
 			switch name {
-			case "pull reports":
+			case "pull reports", "pull merges before it reports":
 				comment()
 				during(nil)
 				f.cycle(t.Context(), succeeded, false, pull)

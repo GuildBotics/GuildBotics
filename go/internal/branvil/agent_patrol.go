@@ -27,9 +27,9 @@ type Task struct {
 	MentionAt      *time.Time    `json:"mention_at,omitzero"`
 	Resumes        *AwaitedRun   `json:"resumes"`
 	ReviewRounds   *uint32       `json:"review_rounds,omitzero"`
-	// ContinuedPulls are the open linked pulls of a ticket continued after a rate
+	// ContinuedPulls are the linked pulls of a ticket continued after a rate
 	// limit. Author work on one of them must not run at the same time.
-	ContinuedPulls []string `json:"-"`
+	ContinuedPulls []LinkedPull `json:"-"`
 }
 
 type TaskMessage struct {
@@ -373,11 +373,7 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		if blocked {
 			return nil
 		}
-		for _, p := range card.PullRequests {
-			if p.State == "open" {
-				task.ContinuedPulls = append(task.ContinuedPulls, p.URL)
-			}
-		}
+		task.ContinuedPulls = card.PullRequests
 	}
 	linkedPull := latestLinkedPull(card.PullRequests)
 	switch {

@@ -58,6 +58,13 @@ func Thread(workspace, service, channel, thread string) WorkKey {
 	return WorkKey{"chat", workspace, service, channel, thread}
 }
 
+// Reservation is work a run holds until it ends. A pause of the work refuses
+// the run unless IgnorePause is set.
+type Reservation struct {
+	Key         WorkKey
+	IgnorePause bool
+}
+
 type WorkBusy struct{ Active }
 
 func (e *WorkBusy) Error() string { return "work is already running" }
@@ -195,7 +202,7 @@ type Admission struct {
 	Record                       observability.RunRecord
 	Redactor                     observability.Redactor
 	Key                          WorkKey
-	AdditionalKeys               []WorkKey
+	Additional                   []Reservation
 	Now                          func() time.Time
 	Log                          *slog.Logger
 }
@@ -218,8 +225,8 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 			q.mu.Unlock()
 			return err
 		}
-		for _, key := range append([]WorkKey{controlKey}, a.AdditionalKeys...) {
-			if q.control[key].Action == "pause" {
+		for _, work := range append([]Reservation{{Key: controlKey}}, a.Additional...) {
+			if !work.IgnorePause && q.control[work.Key].Action == "pause" {
 				q.mu.Unlock()
 				return ErrPaused
 			}
@@ -242,9 +249,9 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 	}
 	active := Active{ID: record.RunID, Source: record.Source, Person: record.MemberID,
 		Command: a.Redactor.Text(a.Command), Started: record.StartedAt, Target: target(record, a.Redactor)}
-	keys := append([]WorkKey{a.Key}, a.AdditionalKeys...)
-	for _, key := range keys {
-		if id, busy := b.work[key]; busy {
+	reserved := append([]Reservation{{Key: a.Key}}, a.Additional...)
+	for _, work := range reserved {
+		if id, busy := b.work[work.Key]; busy {
 			other := b.active[id]
 			b.mu.Unlock()
 			return &WorkBusy{Active: other}
@@ -254,9 +261,9 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 		b.mu.Unlock()
 		return ErrDuplicate
 	}
-	for _, key := range keys {
-		if key != (WorkKey{}) {
-			b.work[key] = record.RunID
+	for _, work := range reserved {
+		if work.Key != (WorkKey{}) {
+			b.work[work.Key] = record.RunID
 		}
 	}
 	b.active[record.RunID] = active

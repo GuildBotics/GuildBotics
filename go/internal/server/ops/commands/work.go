@@ -20,7 +20,7 @@ import (
 
 // Work describes an autonomous run at the same boundary as a manual command.
 type Work struct {
-	AdditionalKeys []execution.WorkKey
+	Additional []execution.Reservation
 	// InputAccepted is called once the guest can accept further instructions.
 	InputAccepted                func()
 	Source, Kind, Subject, RunID string

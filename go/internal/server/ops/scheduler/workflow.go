@@ -22,7 +22,7 @@ import (
 
 type ticketWork struct {
 	kind, target, subject, pullURL string
-	additionalKeys                 []execution.WorkKey
+	additional                     []execution.Reservation
 }
 
 func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil.Task) ticketWork {
@@ -43,17 +43,20 @@ func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil
 	} else if task.TriggerReason == "issue_mention" && (task.Assignee == nil || *task.Assignee != m.person) {
 		kind = "ticket_mention"
 	}
-	var additionalKeys []execution.WorkKey
+	var additional []execution.Reservation
 	if awaited := task.Resumes; awaited != nil {
 		if kind != awaited.WorkKind || subject != awaited.WorkIdentity {
-			additionalKeys = append(additionalKeys, execution.Item(workspace, m.person, kind, subject))
+			additional = append(additional, execution.Reservation{Key: execution.Item(workspace, m.person, kind, subject)})
 		}
 		kind, subject = awaited.WorkKind, awaited.WorkIdentity
 	}
-	for _, url := range task.ContinuedPulls {
-		additionalKeys = append(additionalKeys, execution.Item(workspace, m.person, "pull_request", url))
+	for _, pull := range task.ContinuedPulls {
+		// A pull can close while its work still runs, and a pause left on a
+		// closed pull would stop the ticket for good.
+		additional = append(additional, execution.Reservation{
+			Key: execution.Item(workspace, m.person, "pull_request", pull.URL), IgnorePause: pull.State != "open"})
 	}
-	return ticketWork{kind, target, subject, pullURL, additionalKeys}
+	return ticketWork{kind, target, subject, pullURL, additional}
 }
 
 func (m *member) runTicket(ctx context.Context, r *running, selection *selectedTask, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
@@ -205,8 +208,8 @@ func (m *member) runTicket(ctx context.Context, r *running, selection *selectedT
 		return refusal
 	}
 	work := commands.Work{
-		AdditionalKeys: selected.additionalKeys,
-		Source:         source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after, InputAccepted: func() { settle(true) },
+		Additional: selected.additional,
+		Source:     source, Kind: kind, Subject: subject, Identity: slot, Invocation: invocation, Repair: task.Repair, Before: before, After: after, InputAccepted: func() { settle(true) },
 		Attributes: map[string]string{"target.kind": target, "target.url": task.URL, "target.label": task.Label, "target.title": task.Title,
 			"target.provider": task.Provider, "service_run_id": r.id},
 	}

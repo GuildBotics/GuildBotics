@@ -107,24 +107,24 @@ type Ran struct {
 // Started is a run whose member, file and working directory are settled,
 // ready to run.
 type Started struct {
-	usage          observability.TokenUsage
-	resources      *sampling.Resources
-	inputAccepted  func()
-	runner         *Runner
-	setting        Setting
-	language       string
-	roots          config.CommandRoots
-	command        environment.Command
-	trace          observability.Trace
-	record         observability.RunRecord
-	repair         bool
-	after          func(context.Context, *Started, *Refusal) *Refusal
-	additionalKeys []execution.WorkKey
-	before         func(context.Context) error
-	mask           observability.Redactor
-	maskComplete   bool
-	preparation    *Refusal
-	interrupted    <-chan struct{}
+	usage         observability.TokenUsage
+	resources     *sampling.Resources
+	inputAccepted func()
+	runner        *Runner
+	setting       Setting
+	language      string
+	roots         config.CommandRoots
+	command       environment.Command
+	trace         observability.Trace
+	record        observability.RunRecord
+	repair        bool
+	after         func(context.Context, *Started, *Refusal) *Refusal
+	additional    []execution.Reservation
+	before        func(context.Context) error
+	mask          observability.Redactor
+	maskComplete  bool
+	preparation   *Refusal
+	interrupted   <-chan struct{}
 	// label is what the trace and events call the run.
 	label string
 	// failedStatus and failedCode answer a failed command.
@@ -334,7 +334,7 @@ func (r *Runner) start(s Setting, request protocol.RunRequest, language string, 
 	}
 
 	return &Started{
-		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, additionalKeys: work.AdditionalKeys, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
+		runner: r, setting: s, language: language, roots: roots, repair: work.Repair, before: work.Before, additional: work.Additional, inputAccepted: work.InputAccepted, after: work.After, preparation: preparation, interrupted: work.Interrupted,
 		label: label, failedStatus: work.FailedStatus, failedCode: work.FailedCode, result: work.Result,
 		defaultCwd: work.Cwd == "", inputs: inputs, place: work.Place, participantLabels: work.ParticipantLabels,
 		record: observability.RunRecord{SchemaVersion: base.SharedRecordSchemaVersion, RunID: traceID, WorkKind: work.Kind,
@@ -372,7 +372,7 @@ func (s *Started) Run(ctx context.Context) (Ran, *Refusal) {
 	err := boundary.Run(ctx, execution.Admission{
 		Resources: s.resources, Usage: &s.usage,
 		Workspace: s.setting.Workspace, Identity: s.setting.IdentityRoot, Command: c.Name, Record: s.record,
-		Redactor: s.mask, Key: workKey(c), AdditionalKeys: s.additionalKeys,
+		Redactor: s.mask, Key: workKey(c), Additional: s.additional,
 		Now: s.setting.now, Log: s.setting.Log,
 	}, func(ctx context.Context) observability.RunState {
 		if s.place != nil {
