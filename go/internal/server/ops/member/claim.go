@@ -54,7 +54,9 @@ func (s *session) claimAs(person, kind, url string, allowWaiting bool) error {
 	if !ok {
 		return s.forward(person, kind, url, busy)
 	}
-	if kind == "branch" {
+	// Patrol leaves interactive work alone, so a wait that an earlier run
+	// recorded there has no one else to continue it.
+	if kind == "branch" || slices.Contains(s.interactiveWork, url) {
 		return nil
 	}
 	records, err := observability.OpenRunStore(s.service.Workspace).MemberRecords(person)
@@ -127,8 +129,10 @@ func (s *session) ticketClaim(tickets *branvil.Agent, url string, ownerOnly bool
 		}
 	}
 	if t.Assignee == nil && s.command.Name == "ticket update" || s.has(t) {
-		handoff := s.invocation == nil && t.Assignee != nil && (t.Interactive || t.InteractiveAncestor != nil)
-		return s.claimAs(s.person.PersonID, "ticket", t.URL, handoff || s.command.Has("delivery-revision"))
+		if s.invocation == nil && t.Assignee != nil && (t.Interactive || t.InteractiveAncestor != nil) {
+			s.interactiveWork = append(s.interactiveWork, t.URL)
+		}
+		return s.claimAs(s.person.PersonID, "ticket", t.URL, s.command.Has("delivery-revision"))
 	}
 	if t.Assignee != nil && s.invocation != nil && s.invocation.ChatSubject != nil {
 		owner := t.Assignee.Name
@@ -195,6 +199,12 @@ func (s *session) pullClaim(code *branvil.Agent, url string, ownerOnly bool) ([2
 		return work, s.forward(p.Author, kind, subject, refusal)
 	}
 	work = [2]string{kind, subject}
+	if s.invocation == nil && p.Interactive {
+		s.interactiveWork = append(s.interactiveWork, p.URL)
+		for _, link := range p.Tickets {
+			s.interactiveWork = append(s.interactiveWork, link.URL)
+		}
+	}
 	// The author's patrol answers the feedback, except on interactive work.
 	// Interactive replies and pushes can take the normal reservation after
 	// reading the procedures. Chat still forwards to pending author work.

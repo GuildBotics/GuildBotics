@@ -257,6 +257,26 @@ func (e *gitEntry) interactiveTicket(url string) {
 	}
 }
 
+// pushCurrent commits to the seed's checked-out branch and pushes it as an
+// interactive client does.
+func (e *gitEntry) pushCurrent(data map[string]any, branch string) {
+	e.t.Helper()
+	stage(e.t, e.seed, "change")
+	gitIn(e.t, e.seed, "commit", "-qm", "change")
+	data["head"] = gitIn(e.t, e.seed, "rev-parse", "HEAD")
+	delete(data, "operation_id")
+	path := filepath.Join(e.root, "change.bundle")
+	gitIn(e.t, e.seed, "bundle", "create", path, branch)
+	bundle, err := os.ReadFile(path)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	result, _ := e.exchange(protocol.MemberPush, data, bundle)
+	if responseObject(e.t, result)["pushed"] != true {
+		e.t.Fatal(result)
+	}
+}
+
 func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
 	e := newGitEntry(t)
 	e.s.Boundary = new(execution.Boundary)
@@ -282,22 +302,140 @@ func TestCurrentGitClaimsBeforeTheLocalCommitAndReleasesOnExit(t *testing.T) {
 	responseObject(t, result)
 	responseObject(t, update(nil))
 	gitIn(t, e.seed, "checkout", "-qb", branch)
-	stage(t, e.seed, "change")
-	gitIn(t, e.seed, "commit", "-qm", "change")
-	data["head"] = gitIn(t, e.seed, "rev-parse", "HEAD")
-	delete(data, "operation_id")
-	path := filepath.Join(e.root, "change.bundle")
-	gitIn(t, e.seed, "bundle", "create", path, branch)
-	bundle, err := os.ReadFile(path)
+	e.pushCurrent(data, branch)
+	pr := responseObject(t, e.operation(nil, "body", "pr", "create", "--repo", gitRepo, "--head", branch, "--title", "change", "--issue-url", url))
+	responseObject(t, e.operation(nil, "", "pr", "update", "--url", pr["url"].(string), "--title", "updated"))
+}
+
+// awaitingPull is an open pull request of urls whose required checks a run of
+// kind and subject left running; an empty subject is the pull request itself.
+func (e *gitEntry) awaitingPull(branch, kind, subject string, urls ...string) string {
+	e.t.Helper()
+	e.commitMain(".guildbotics-ci.toml", pipeline(true))
+	e.branch(branch, "file", "change")
+	links := make([]branvil.LinkInput, 0, len(urls))
+	for _, url := range urls {
+		links = append(links, branvil.LinkInput{URL: url, Closes: true})
+	}
+	pull, err := e.agent().CreatePull(e.t.Context(), gitRepo, branvil.NewPull{Head: branch, Base: "main", Title: "change", Tickets: links})
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	url := pull.Target.URL
+	if subject == "" {
+		subject = url
+	}
+	work := &host.Invocation{PersonID: "alex", RunID: "waiting", WorkKind: kind, WorkIdentity: subject}
+	responseObject(e.t, e.operation(work, "", "pr", "update", "--url", url, "--title", "waiting"))
+	responseObject(e.t, e.operation(work, "waiting", "checks", "await"))
+	return url
+}
+
+func (e *gitEntry) refusedAsBusy(r protocol.MemberResult, url string) {
+	e.t.Helper()
+	if r.ExitCode == 0 || !strings.Contains(r.Stderr, url) {
+		e.t.Fatal(r)
+	}
+}
+
+func TestInteractiveSessionTakesOverAChecksWait(t *testing.T) {
+	e := newGitEntry(t)
+	e.s.Boundary = new(execution.Boundary)
+	ticket := e.assigned("wait")
+	branch := "ticket/" + lastSegment(ticket)
+	pull := e.awaitingPull(branch, "ticket", ticket, ticket)
+	update := func(inv *host.Invocation) protocol.MemberResult {
+		return e.operation(inv, "", "ticket", "update", "--url", ticket, "--title", "next")
+	}
+	command := &host.Invocation{PersonID: "alex", RunID: "command", WorkKind: "command", WorkIdentity: "report",
+		RegisteredFor: func(string) (bool, error) { return true, nil }}
+	view, err := e.agent().TicketView(t.Context(), ticket)
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, _ = e.exchange(protocol.MemberPush, data, bundle)
-	if responseObject(t, result)["pushed"] != true {
-		t.Fatal(result)
+	e.refusedAsBusy(update(nil), ticket)
+	e.refusedAsBusy(update(command), ticket)
+	e.refusedAsBusy(e.operation(command, "result", "ticket", "comment", "--url", ticket, "--delivery-revision", strconv.FormatUint(view.Revision, 10)), ticket)
+
+	e.interactiveTicket(ticket)
+	e.refusedAsBusy(update(command), ticket)
+	key := execution.Item(e.s.Workspace, "alex", "ticket", ticket)
+	e.s.Boundary.Claim("active", key)
+	e.refusedAsBusy(update(nil), ticket)
+	e.s.Boundary.Release("active")
+
+	responseObject(t, update(nil))
+	responseObject(t, e.operation(nil, "", "pr", "update", "--url", pull, "--title", "updated"))
+	data := map[string]any{"remotes": []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"}, "branch": branch, "operation_id": "commit"}
+	result, _ := e.exchange(protocol.MemberIdentity, data, nil)
+	responseObject(t, result)
+	result, _ = e.exchange(protocol.MemberRelease, data, nil)
+	responseObject(t, result)
+	gitIn(t, e.seed, "checkout", "-q", branch)
+	e.pushCurrent(data, branch)
+
+	patrol := func() *branvil.Task {
+		t.Helper()
+		records, err := observability.OpenRunStore(e.s.Workspace).MemberRecords("alex")
+		if err != nil {
+			t.Fatal(err)
+		}
+		task, err := e.agent().RefreshPullRequest(t.Context(), pull, runhistory.Read("alex", records))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return task
 	}
-	pr := responseObject(t, e.operation(nil, "body", "pr", "create", "--repo", gitRepo, "--head", branch, "--title", "change", "--issue-url", url))
-	responseObject(t, e.operation(nil, "", "pr", "update", "--url", pr["url"].(string), "--title", "updated"))
+	if task := patrol(); task != nil {
+		t.Fatal(task)
+	}
+	if _, err := e.agent().UpdateTicket(t.Context(), ticket, branvil.AgentTicketUpdate{Patch: branvil.TicketPatch{Interactive: new(false)}}); err != nil {
+		t.Fatal(err)
+	}
+	if task := patrol(); task == nil || task.TriggerReason != "pull_request_checks" || task.Resumes == nil || task.Resumes.WorkKind != "ticket" || task.Resumes.WorkIdentity != ticket {
+		t.Fatal(task)
+	}
+	e.refusedAsBusy(update(nil), ticket)
+
+	e.interactiveTicket(ticket)
+	pause := execution.Instruction{Owner: "alex", Kind: "ticket", URL: ticket, Action: "pause", Service: "desktop", Event: "pause", Position: "1"}
+	if err := e.s.Boundary.Instructions.Enqueue(e.s.Workspace, []execution.Instruction{pause}, func([]execution.Instruction) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	e.refusedAsBusy(update(nil), ticket)
+}
+
+func TestInteractiveSessionTakesOverAPullWithOneInteractiveTicket(t *testing.T) {
+	for _, kind := range []string{"pull_request", "ticket"} {
+		t.Run(kind, func(t *testing.T) {
+			e := newGitEntry(t)
+			e.s.Boundary = new(execution.Boundary)
+			// The pull request is its own work with two tickets of its author.
+			waiting, paired, subject := e.assigned("waiting"), e.assigned("paired"), ""
+			interactive := paired
+			if kind == "ticket" {
+				interactive = e.ticket("parent", nil)
+				paired, subject = e.ticket("paired", &interactive), waiting
+			}
+			pull := e.awaitingPull("topic", kind, subject, waiting, paired)
+			update := func(args ...string) protocol.MemberResult {
+				return e.operation(nil, "", append([]string{"pr", "update", "--url", pull}, args...)...)
+			}
+			if r := update("--title", "wrong"); r.ExitCode == 0 {
+				t.Fatal(r)
+			}
+			e.interactiveTicket(interactive)
+			responseObject(t, update("--title", "updated"))
+			responseObject(t, update("--issue-url", waiting, "--issue-url", paired, "--closes-issue"))
+			data := map[string]any{"remotes": []any{e.s.Branvil.BaseURL + "/git/" + gitRepo + ".git"}, "branch": "topic", "operation_id": "commit"}
+			result, _ := e.exchange(protocol.MemberIdentity, data, nil)
+			responseObject(t, result)
+			if kind == "ticket" {
+				// Patrol still selects the ticket itself.
+				e.refusedAsBusy(e.operation(nil, "", "ticket", "update", "--url", waiting, "--title", "wrong"), waiting)
+			}
+		})
+	}
 }
 
 func TestInteractiveSessionAnswersItsPull(t *testing.T) {

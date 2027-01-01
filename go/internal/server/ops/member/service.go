@@ -60,6 +60,7 @@ type session struct {
 	authorTicket     string
 	holder           string
 	mentionAt        string
+	interactiveWork  []string // URLs that patrol leaves to this session
 	service          Service
 	ctx              context.Context
 	invocation       *host.Invocation
