@@ -842,6 +842,61 @@ func TestSimultaneousInteractiveAndBoundCommandsKeepTheirOwnRecords(t *testing.T
 	}
 }
 
+func TestMemberReadsPullFeedbackAndRepliesToTheRoot(t *testing.T) {
+	e := newGitEntry(t)
+	head := e.branch("change", "note.txt", "new\n")
+	url := responseObject(t, e.operation(nil, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "Change"))["url"].(string)
+	read := func(resource string, options ...string) map[string]any {
+		t.Helper()
+		args := append([]string{"pr", "read", "--subject", url, "--resource", resource}, options...)
+		page := responseObject(t, e.operation(nil, "", args...))
+		items := page["items"].([]any)
+		if len(items) != 1 || page["continuation"] != nil {
+			t.Fatalf("%s: %v", resource, page)
+		}
+		return asObject(items[0])
+	}
+	pull := read("pull_requests")
+	file := read("pull_request_files", "--params", `{"page_size":5}`)
+	if pull["head_sha"] != head || pull["changed_files"] != float64(1) || file["patch_complete"] != true {
+		t.Fatal(pull, file)
+	}
+	line := asObject(file["commentable_lines"].([]any)[0])
+	other := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer other.Close()
+	if _, err := other.ReviewComment(t.Context(), url, branvil.NewInline{
+		Commit: head, Path: file["path"].(string), Line: uint64(line["line"].(float64)), Side: line["side"].(string), Body: "Why?",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Review(t.Context(), url, branvil.NewReview{Commit: head, Verdict: "comment", Body: "Review"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.CommentPull(t.Context(), url, "Question", nil); err != nil {
+		t.Fatal(err)
+	}
+	root := asObject(read("pull_request_threads")["comments"].([]any)[0])
+	if parent, ok := root["reply_to_id"]; !ok || parent != nil || root["body"] != "Why?" {
+		t.Fatal(root)
+	}
+	feedback := objectAt(read("pull_request_readiness"), "feedback")
+	for group, item := range map[string]map[string]any{
+		"reviews": read("pull_request_reviews"), "comments": read("pull_request_comments"), "thread_comments": root,
+	} {
+		remarks := objectAt(feedback, group)
+		if remarks["count"] != float64(1) || textAt(item, "id") == "" || objectAt(remarks, "latest")["id"] != item["id"] || textAt(item, "body") == "" {
+			t.Fatal(group, remarks, item)
+		}
+	}
+	readProcedure(t, e.s, nil, handling)
+	readProcedure(t, e.s, nil, fixing)
+	responseObject(t, e.operation(nil, "Answer", "pr", "reply", "--url", url, "--reply-target-id", root["id"].(string)))
+	reply := asObject(read("pull_request_threads")["comments"].([]any)[1])
+	if reply["reply_to_id"] != root["id"] || reply["body"] != "Answer" {
+		t.Fatal(reply)
+	}
+}
+
 func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T) {
 	s := memberFixture(t, true)
 	upload := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{
@@ -853,6 +908,11 @@ func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T
 	}
 	readProcedure(t, s, nil, creating)
 	url := responseObject(t, ownerMember(t, s, attachment["markdown"].(string), "ticket", "create", "--tracker", "acme/demo", "--title", "Attachment", "--human-approved"))["url"].(string)
+	page := responseObject(t, ownerMember(t, s, "", "ticket", "read", "--resource", "ticket_attachments", "--subject", url))
+	listed := asObject(page["items"].([]any)[0])
+	if listed["id"] != attachment["id"] || listed["name"] != "caller.png" {
+		t.Fatal(listed)
+	}
 	dest := filepath.Join(s.Workspace, "visitor-directory")
 	processes := environment.NewGuestProcesses()
 	jobs, err := processes.Take()
@@ -870,7 +930,7 @@ func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T
 		case <-t.Context().Done():
 		}
 	}()
-	got := s.Guest(t.Context(), []string{"ticket", "attachment", "download", "--person", "alex", "--url", url, "--id", attachment["id"].(string), "--dest", dest}, "",
+	got := s.Guest(t.Context(), []string{"ticket", "attachment", "download", "--person", "alex", "--url", url, "--id", listed["id"].(string), "--dest", dest}, "",
 		host.Invocation{PersonID: "alex", Cwd: "/workspace", Access: wire.CommandAccess{ReadOnly: true}}, processes)
 	if got.ExitCode != 1 || got.Stderr != base.T("en", failure.Key, failure.Params...) || got.Stdout != "" {
 		t.Fatalf("%#v", got)

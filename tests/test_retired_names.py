@@ -149,15 +149,9 @@ def test_guest_entry_instructions_use_the_snapshot_interpreter():
         (ROOT / "guildbotics/templates/member/catalog.json").read_text(encoding="utf-8")
     )
     interpreter = f"{catalog['guest_venv']}/bin/python"
-    required = {
-        "guildbotics/templates/member/reference.md",
-        "guildbotics/templates/commands/functions/handle_ticket.en.md",
-        "guildbotics/templates/commands/functions/handle_ticket.ja.md",
-    }
     pattern = re.compile(
         r"([^\s`\"']+)[`\"']?\s+(?:(-P)\s+)?-m\s+guildbotics\.guest\.entry\b"
     )
-    documented = set()
     for name in tracked_files():
         if name.startswith("tests/") or Path(name).suffix not in {
             ".md",
@@ -167,7 +161,4 @@ def test_guest_entry_instructions_use_the_snapshot_interpreter():
         }:
             continue
         paths = pattern.findall((ROOT / name).read_text(encoding="utf-8"))
-        if paths:
-            documented.add(name)
-            assert all(pair == (interpreter, "-P") for pair in paths), (name, paths)
-    assert required <= documented
+        assert all(pair == (interpreter, "-P") for pair in paths), (name, paths)

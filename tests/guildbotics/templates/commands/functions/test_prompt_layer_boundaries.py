@@ -379,7 +379,7 @@ def test_ticket_prompt_clarifies_summary_is_not_a_comment_substitute():
 def test_ticket_prompt_requires_current_pr_readiness_in_both_languages():
     for language in ("en", "ja"):
         body = _prompt_body("handle_ticket", language)
-        assert "repository/pr_checks" in body, language
+        assert "pull_request_readiness" in body, language
         assert (
             "必須チェック" in body
             if language == "ja"
@@ -497,7 +497,7 @@ def test_review_procedure_is_shared_by_workflow_and_interactive_mode():
     for entrypoint in entrypoints:
         assert f"“{heading}”" in entrypoint or f"「{heading}」" in entrypoint
         assert "pr review --event" not in entrypoint
-        assert "include_diff=true" not in entrypoint
+        assert "pull_request_files" not in entrypoint
 
 
 def test_issue_comment_contract_not_in_chat_prompt():
@@ -579,6 +579,28 @@ def test_chat_prompt_extends_checkout_to_repository_guideline_checks():
     assert "標準作業手順" in japanese
     assert "In each run" in english
     assert "毎回" in japanese
+
+
+def test_repository_reads_stay_in_the_member_window():
+    """The shell of an isolated agent may have no host credentials."""
+    grammar_path = REFERENCE_PATH.with_name("grammar.json")
+    for path in [*_agent_facing_files(), grammar_path]:
+        if path.suffix in {".md", ".yml", ".json"}:
+            body = path.read_text(encoding="utf-8")
+            assert "guildbotics.guest.entry" not in body, path
+            for command in re.findall(r"(?<![\w/])repository/\w+", body):
+                assert (FUNCTIONS_DIR.parent / f"{command}.py").is_file(), path
+    grammar = json.loads(grammar_path.read_text(encoding="utf-8"))
+    commands = capability_reference_text().split("### Procedures")[0].splitlines()
+    for group in ("ticket", "pr"):
+        name = f"{group} read"
+        usage = next(line for line in commands if f"guildbotics member {name}" in line)
+        resources = next(
+            opt["choices"]
+            for opt in grammar[name]["options"]
+            if opt["spelling"] == "--resource"
+        )
+        assert all(f"`{resource}`" in usage for resource in resources), name
 
 
 def test_agent_facing_layers_name_only_member_commands_that_exist():
