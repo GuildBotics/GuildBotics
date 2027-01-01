@@ -432,14 +432,14 @@ func (m *member) runLine(ctx context.Context, r *running, line, source string, a
 		work.Invocation = &wire.CommandRequestJsonInvocation{Command: words[0], PersonID: m.person,
 			Source: wire.WorkflowInvocationSource(source), TriggerType: trigger}
 	}
-	return m.submitCommand(ctx, r, source, words[0], false, func(context.Context) (*commands.Started, *commands.Refusal) {
+	return m.submitCommand(ctx, r, source, words[0], nil, func(context.Context) (*commands.Started, *commands.Refusal) {
 		return r.opts.Runner.StartWork(r.opts.Setting, protocol.RunRequest{Command: words[0], Person: &m.person, Args: words[1:]}, m.language, work)
 	}, finish)
 }
 
 // Send notices and update the command's failure streak on the worker, in
 // completion order, even when multiple occurrences are running together.
-func (m *member) submitCommand(ctx context.Context, r *running, source, name string, repair bool, start func(context.Context) (*commands.Started, *commands.Refusal), finish func(outcome)) outcome {
+func (m *member) submitCommand(ctx context.Context, r *running, source, name string, task *selectedTask, start func(context.Context) (*commands.Started, *commands.Refusal), finish func(outcome)) outcome {
 	var started *commands.Started
 	var refusal *commands.Refusal
 	return m.submit(ctx, source, func(ctx context.Context) outcome {
@@ -451,13 +451,22 @@ func (m *member) submitCommand(ctx context.Context, r *running, source, name str
 			_, refusal = started.Run(ctx)
 		}
 		result := m.disposition(ctx, r, name, refusal)
-		if repair && result == failed {
+		if task != nil && task.Repair && result == failed {
 			return failedRepair
 		}
 		return result
 	}, func(result outcome) {
 		if source == "scheduled" {
-			m.scheduledResult(ctx, r, name, started, "", refusal, result)
+			var id string
+			if started != nil {
+				id = started.ID()
+			}
+			if task != nil && result == failed && refusal != nil {
+				m.notify(ctx, r, task.Task, started, workNotice{source: source, id: id, reason: "failed",
+					comment: task.failureComment, summary: m.scheduledFailure(r, name, id, refusal)})
+			} else {
+				m.scheduledResult(ctx, r, name, started, id, refusal, result)
+			}
 		}
 		if finish != nil {
 			finish(result)
@@ -516,7 +525,7 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 			finish(result)
 		}
 	} else if task != nil {
-		result = m.submitCommand(ctx, r, source, TicketCommand, task.Repair, func(ctx context.Context) (*commands.Started, *commands.Refusal) {
+		result = m.submitCommand(ctx, r, source, TicketCommand, task, func(ctx context.Context) (*commands.Started, *commands.Refusal) {
 			return m.prepareTicket(ctx, r, task, source, at, protocol.RunRequest{Command: TicketCommand, Person: &m.person, Args: args})
 		}, func(result outcome) {
 			if result == deferred {
@@ -536,8 +545,13 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 		} else {
 			m.attempted[task.URL] = true
 		}
-	} else if finish != nil {
-		finish(result)
+	} else {
+		if source == "scheduled" {
+			m.scheduledResult(ctx, r, TicketCommand, nil, "", nil, succeeded)
+		}
+		if finish != nil {
+			finish(result)
+		}
 	}
 	if exhausted {
 		clear(m.attempted)
@@ -547,17 +561,55 @@ func (m *member) patrolWithFinish(ctx context.Context, r *running, source string
 
 type selectedTask struct {
 	*branvil.Task
-	work   ticketWork
-	direct *directInput
+	work           ticketWork
+	direct         *directInput
+	failureComment string
 	// limited is whether starting it takes a place under the ticket limit.
 	limited bool
 }
 
 var errTicketLimit = base.ServiceDiagnostic(base.ServiceUnavailable, "cli.server.ticket_limit_reached", nil)
 
-func (m *member) atTicketLimit(ctx context.Context, r *running) (bool, error) {
+// Follow open dependencies in either direction. Several paths can
+// converge on the same ticket, which should be read and reported once.
+func (m *member) relatedOpen(ctx context.Context, roots []*branvil.TicketView, links func(*branvil.TicketView) []branvil.TicketRef) ([]*branvil.TicketView, error) {
+	seen := map[string]bool{}
+	var related []*branvil.TicketView
+	for len(roots) > 0 {
+		current := roots[0]
+		roots = roots[1:]
+		if current.State != "open" {
+			continue
+		}
+		for _, link := range links(current) {
+			if link.State != "open" || seen[link.URL] {
+				continue
+			}
+			seen[link.URL] = true
+			t, err := m.tickets.TicketView(ctx, link.URL)
+			if err != nil {
+				return nil, err
+			}
+			if t.State == "open" {
+				related = append(related, t)
+				roots = append(roots, t)
+			}
+		}
+	}
+	return related, nil
+}
+
+func (m *member) atTicketLimit(ctx context.Context, r *running, url string) (bool, error) {
 	count, err := m.tickets.InProgressTicketCount(ctx)
-	return count >= int(r.settings.TicketLimit), err
+	if err != nil || count < int(r.settings.TicketLimit) {
+		return false, err
+	}
+	ticket, err := m.tickets.TicketView(ctx, url)
+	if err != nil {
+		return false, err
+	}
+	waiting, err := m.relatedOpen(ctx, []*branvil.TicketView{ticket}, func(t *branvil.TicketView) []branvil.TicketRef { return t.Blocks })
+	return !slices.ContainsFunc(waiting, func(t *branvil.TicketView) bool { return t.Lane == "in_progress" }), err
 }
 
 // startTicket counts again as it moves a limited ticket: members select at
@@ -566,7 +618,7 @@ func (m *member) startTicket(ctx context.Context, r *running, task *selectedTask
 	r.starting.Lock()
 	defer r.starting.Unlock()
 	if task.limited {
-		full, err := m.atTicketLimit(ctx, r)
+		full, err := m.atTicketLimit(ctx, r, task.URL)
 		if err != nil {
 			return err
 		}
@@ -611,6 +663,8 @@ func (m *member) nextTask(ctx context.Context, r *running, source string) (*sele
 	})
 	mentions := runhistory.Mentions(m.person, records)
 	all = slices.DeleteFunc(all, func(t branvil.Task) bool { return m.attempted[t.URL] || mentions.Processed(&t) })
+	// Another candidate may still run. If none does, keep the slot on an outage.
+	var outage error
 candidates:
 	for i, candidate := range all {
 		fresh, err := store.MemberRecords(m.person)
@@ -624,7 +678,7 @@ candidates:
 			}
 		}
 		if err != nil {
-			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+			if selectionDeferred(ctx, err) {
 				return nil, false, err
 			}
 			m.attempted[candidate.URL] = true
@@ -633,8 +687,11 @@ candidates:
 		if task == nil || runhistory.Mentions(m.person, fresh).Processed(task) {
 			continue
 		}
-		work := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
-		if work.kind == "" {
+		work, err := m.ticketWork(ctx, r.opts.Setting.Workspace, task)
+		if err != nil {
+			if selectionDeferred(ctx, err) {
+				outage = err
+			}
 			continue
 		}
 		if r.opts.Runner != nil && r.opts.Runner.Boundary != nil {
@@ -651,14 +708,19 @@ candidates:
 			}
 		}
 		if task.TriggerReason == "pull_request_review_limit" {
-			m.reviewLimit(ctx, r, task)
+			if err := m.reviewLimit(ctx, r, task); err != nil {
+				outage = err
+			}
 			continue
 		}
 		limited := !task.Repair && source != "manual" && task.TriggerReason == "ready_lane"
 		if limited {
-			full, err := m.atTicketLimit(ctx, r)
+			full, err := m.atTicketLimit(ctx, r, task.URL)
 			if err != nil {
 				r.opts.Setting.Log.Warn("cannot measure in-progress ticket load", "person", m.person, "error", err)
+				if selectionDeferred(ctx, err) {
+					outage = err
+				}
 				continue
 			}
 			if full {
@@ -667,7 +729,12 @@ candidates:
 		}
 		return &selectedTask{Task: task, work: work, limited: limited}, i == len(all)-1, nil
 	}
-	return nil, true, nil
+	return nil, true, outage
+}
+
+func selectionDeferred(ctx context.Context, err error) bool {
+	service, ok := errors.AsType[*base.ServiceError](err)
+	return ctx.Err() != nil || ok && service.IsUnavailable()
 }
 
 func (m *member) selectionFailed(ctx context.Context, r *running, source string, err error) outcome {
@@ -677,7 +744,7 @@ func (m *member) selectionFailed(ctx context.Context, r *running, source string,
 	refusal, _ := observability.RunCommand(ctx, trace, TicketCommand, m.person, func(context.Context) (*commands.Refusal, error) {
 		return r.opts.Runner.SelectionFailure(r.opts.Setting, m.language, err)
 	})
-	if service, ok := errors.AsType[*base.ServiceError](err); ctx.Err() != nil || ok && service.IsUnavailable() {
+	if selectionDeferred(ctx, err) {
 		return deferred
 	}
 	if source == "scheduled" {
@@ -686,7 +753,7 @@ func (m *member) selectionFailed(ctx context.Context, r *running, source string,
 	return failed
 }
 
-func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task) {
+func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task) error {
 	trace := observability.OpenTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), "review_limit").
 		Person(m.person).Command("pull_request_review_limit").Attribute("target.url", task.URL).Attribute("target.kind", "pull_request")
 	count := uint32(0)
@@ -696,6 +763,7 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 	payload := map[string]any{"run_id": trace.ID(), "count": count,
 		"pull_request": map[string]any{"url": task.URL, "label": task.Label, "title": task.Title}}
 	started := base.FormatRFC3339(r.opts.Setting.Now().UTC())
+	var outage error
 	trace.ReviewLimit(payload, func() {
 		changed, err := m.code.ConvertPullToDraft(ctx, task.URL)
 		if !changed && err == nil {
@@ -703,7 +771,8 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 		}
 		key, reason := "review_limit_reached", base.ReasonReviewLimit
 		if err != nil {
-			if service, ok := errors.AsType[*base.ServiceError](err); ok && service.IsUnavailable() {
+			if selectionDeferred(ctx, err) {
+				outage = err
 				trace.Event("review_limit.deferred", payload)
 				return
 			}
@@ -747,6 +816,7 @@ func (m *member) reviewLimit(ctx context.Context, r *running, task *branvil.Task
 				setting.Log.Warn("cannot record review limit hold", "error", err)
 			}
 		}
-		m.notify(ctx, r, task, nil, trace.ID(), string(reason), comment, body)
+		m.notify(ctx, r, task, nil, workNotice{source: "review_limit", id: trace.ID(), reason: string(reason), comment: comment, body: body})
 	})
+	return outage
 }

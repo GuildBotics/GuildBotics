@@ -343,6 +343,7 @@ func (t *turns) call(ctx context.Context, call string, args jsontext.Value) (any
 		defer t.mu.Unlock()
 		req.TurnGrant = t.grant
 		if req.TurnGrant == "" {
+			req.Script = true
 			req.TurnGrant = t.broker.Activate()
 			defer t.broker.Deactivate()
 		}

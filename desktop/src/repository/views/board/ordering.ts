@@ -27,7 +27,7 @@ export function rollup(checks: CheckSet): CiRollup {
   return "passing";
 }
 
-export const CARD_MODES = ["any", "interactive", "nonInteractive"] as const;
+export const CARD_MODES = ["any", "interactive", "nonInteractive", "awaitingStart"] as const;
 
 export interface CardFilter {
   assignees: string[]; // [] any; each a member name, or "-" for unassigned
@@ -60,7 +60,9 @@ export const hasFilter = (f: CardFilter): boolean =>
 export function matchesFilter(card: Card, f: CardFilter): boolean {
   if (f.assignees.length > 0 && !f.assignees.includes(card.assignee?.name ?? "-")) return false;
   const interactive = card.interactive || !!card.interactive_ancestor;
-  if (f.mode !== "any" && interactive !== (f.mode === "interactive")) return false;
+  if (f.mode === "awaitingStart") {
+    if (!card.awaiting_start) return false;
+  } else if (f.mode !== "any" && interactive !== (f.mode === "interactive")) return false;
   if (f.lane && card.lane !== f.lane) return false;
   if (f.label && !card.labels.includes(f.label)) return false;
   if (f.repository && card.repository !== f.repository) return false;

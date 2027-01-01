@@ -1,0 +1,12 @@
+{
+  "en": {
+    "board.mode.awaitingStart": "Awaiting start",
+    "relations.awaitingStartCount": "{{count}} awaiting start",
+    "relations.attention": "{{unseen}}, {{awaiting}}"
+  },
+  "ja": {
+    "board.mode.awaitingStart": "開始待ち",
+    "relations.awaitingStartCount": "開始待ち {{count}} 件",
+    "relations.attention": "{{unseen}}、{{awaiting}}"
+  }
+}

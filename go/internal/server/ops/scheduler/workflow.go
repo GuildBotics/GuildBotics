@@ -25,19 +25,19 @@ type ticketWork struct {
 	additional                     []execution.Reservation
 }
 
-func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil.Task) ticketWork {
+func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil.Task) (ticketWork, error) {
 	kind, target, subject := "ticket", "ticket", task.URL
 	pullURL := ""
 	if task.PullRequestURL != nil {
 		kind, target, pullURL = "pull_request_review", "pull_request", *task.PullRequestURL
 		if task.TriggerReason == "pull_request_feedback" || task.Resumes != nil {
 			pr, err := m.code.PullView(ctx, pullURL)
-			if err != nil || pr == nil {
-				return ticketWork{}
+			if err != nil {
+				return ticketWork{}, err
 			}
 			kind, subject, err = execution.PullWork(ctx, m.code, m.tickets, pullURL, pr.Author)
 			if err != nil {
-				return ticketWork{}
+				return ticketWork{}, err
 			}
 		}
 	} else if task.TriggerReason == "issue_mention" && (task.Assignee == nil || *task.Assignee != m.person) {
@@ -56,7 +56,7 @@ func (m *member) ticketWork(ctx context.Context, workspace string, task *branvil
 		additional = append(additional, execution.Reservation{
 			Key: execution.Item(workspace, m.person, "pull_request", pull.URL), IgnorePause: pull.State != "open"})
 	}
-	return ticketWork{kind, target, subject, pullURL, additional}
+	return ticketWork{kind, target, subject, pullURL, additional}, nil
 }
 
 func (m *member) runTicket(ctx context.Context, r *running, selection *selectedTask, source string, at time.Time, request protocol.RunRequest) (commands.Ran, *commands.Refusal) {
@@ -207,7 +207,7 @@ func (m *member) prepareTicket(ctx context.Context, r *running, selection *selec
 		if refusal == nil {
 			refusal = &commands.Refusal{Status: 400, Code: "run_completion_missing"}
 		}
-		m.holdFailure(ctx, r, store, task, execution, target, source, refusal)
+		m.holdFailure(ctx, r, store, selection, execution, target, source, refusal)
 		if refusal.FailureCategory == "rate_limited" {
 			execution.RecordWorkflowEvent("workflow.rate_limited", map[string]any{"category": "rate_limited", "retry_after_at": refusal.RetryAt,
 				"retry_after_text": refusal.RetryText, "subject_id": task.URL, "source_event_id": ""})
@@ -261,7 +261,8 @@ func (m *member) runnerNotices(ctx context.Context, r *running, store observabil
 	}
 }
 
-func (m *member) holdFailure(ctx context.Context, r *running, store observability.RunStore, task *branvil.Task, execution *commands.Started, target, source string, refusal *commands.Refusal) {
+func (m *member) holdFailure(ctx context.Context, r *running, store observability.RunStore, selection *selectedTask, execution *commands.Started, target, source string, refusal *commands.Refusal) {
+	task := selection.Task
 	id := execution.ID()
 	key := "drivers.task_scheduler.task_error"
 	if refusal.FailureCategory == "timeout" {
@@ -294,13 +295,40 @@ func (m *member) holdFailure(ctx context.Context, r *running, store observabilit
 	payload := map[string]any{"target": map[string]any{"kind": target, "url": task.URL}, "status": status.Payload()}
 	if err == nil && result.View != nil {
 		payload["url"] = result.View.URL
+		selection.failureComment = result.View.URL
 	}
 	if err := r.appendEvidence(store, id, "work_held", payload); err != nil {
 		r.opts.Setting.Log.Warn("cannot record the failed run's hold", "error", err)
 	}
 	if err == nil && result.View != nil && fields.Reason == base.ReasonFailed && !task.Repair && source == "routine" {
-		m.notify(ctx, r, task, execution, id, "failed", result.View.URL, result.View.Body)
+		m.notify(ctx, r, task, execution, workNotice{source: source, id: id, reason: "failed", comment: result.View.URL, body: result.View.Body})
 	}
+}
+
+func (m *member) stopDependencies(ctx context.Context, record *observability.RunRecord) ([]*branvil.TicketView, error) {
+	var roots []*branvil.TicketView
+	if record.WorkKind == "ticket" {
+		ticket, err := m.tickets.TicketView(ctx, record.Result.SubjectID)
+		if err != nil {
+			return nil, err
+		}
+		roots = []*branvil.TicketView{ticket}
+	} else if pull := record.WorkIdentity["pull_request_url"]; pull != "" && record.WorkKind != "pull_request_review" {
+		tickets, err := execution.PullAuthorTickets(ctx, m.code, m.tickets, pull, m.person)
+		if err != nil {
+			return nil, err
+		}
+		roots = tickets
+	}
+	return m.relatedOpen(ctx, roots, func(t *branvil.TicketView) []branvil.TicketRef { return t.BlockedBy })
+}
+
+func (r *running) patrolsTicket(ticket *branvil.TicketView) bool {
+	return r.settings.Routine && !ticket.Interactive && ticket.InteractiveAncestor == nil &&
+		(ticket.Lane == "ready" || ticket.Lane == "in_progress") && ticket.Assignee != nil &&
+		slices.ContainsFunc(r.members, func(worker *member) bool {
+			return strings.EqualFold(worker.person, ticket.Assignee.Name) && worker.tickets != nil && slices.Contains(worker.routines, TicketCommand)
+		})
 }
 
 func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, record *observability.RunRecord) {
@@ -308,15 +336,24 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 	if completion != observability.Asking && completion != observability.Blocked {
 		return
 	}
-	onlyAgents := len(record.Result.WaitingFor) != 0
+	suppress := len(record.Result.WaitingFor) != 0
 	for _, person := range record.Result.WaitingFor {
-		active := false
-		for _, worker := range r.members {
-			active = active || worker.person == person
+		if !slices.ContainsFunc(r.members, func(worker *member) bool { return worker.person == person }) {
+			suppress = false
+			break
 		}
-		onlyAgents = onlyAgents && active
 	}
-	if onlyAgents {
+	var outside []*branvil.TicketView
+	if len(record.Result.WaitingFor) == 0 {
+		deps, err := m.stopDependencies(ctx, record)
+		if err != nil {
+			r.opts.Setting.Log.Warn("cannot read work stop dependencies", "error", err)
+		} else if len(deps) > 0 {
+			outside = slices.DeleteFunc(deps, r.patrolsTicket)
+			suppress = len(outside) == 0
+		}
+	}
+	if suppress {
 		trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), record.Source, record.RunID)
 		if err == nil {
 			url := task.URL
@@ -359,10 +396,17 @@ func (m *member) notifyCompletion(ctx context.Context, r *running, task *branvil
 			r.opts.Setting.Log.Warn("cannot read work stop comment", "person", m.person)
 		}
 	}
-	m.notify(ctx, r, task, execution, record.RunID, string(completion), comment, body)
+	m.notify(ctx, r, task, execution, workNotice{source: record.Source, id: record.RunID, reason: string(completion), comment: comment, body: body, outside: outside})
 }
 
-func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, id, reason, comment, body string) {
+type workNotice struct {
+	source, id, reason string
+	comment, body      string
+	summary            string
+	outside            []*branvil.TicketView
+}
+
+func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, execution *commands.Started, n workNotice) {
 	if r.opts.Host == nil {
 		return
 	}
@@ -370,16 +414,27 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, exe
 	if task.PullRequestURL != nil {
 		url = *task.PullRequestURL
 	}
-	message := base.T(m.language, "capabilities.work_stops."+reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
+	message := base.T(m.language, "capabilities.work_stops."+n.reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
+	if n.summary != "" {
+		message += "\n" + n.summary
+	}
 	mask, complete := r.opts.Runner.NotificationMask(r.opts.Setting, execution)
-	if comment != "" {
-		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", comment)
+	if len(n.outside) != 0 {
+		message += "\n" + base.T(m.language, "capabilities.work_stops.dependencies")
+		for _, dep := range n.outside {
+			message += "\n#" + dep.Key + " " + dep.Title + " " + dep.URL
+		}
+	}
+	if n.comment != "" {
+		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", n.comment)
+	}
+	if n.body != "" {
 		if !complete {
 			r.opts.Setting.Log.Warn("cannot mask work stop comment", "person", m.person)
-		} else if body != "" {
+		} else {
 			// Leave room for the heading and links.
 			const limit = 3500
-			preview := []rune(mask.Local(body).(string))
+			preview := []rune(mask.Local(n.body).(string))
 			key := "capabilities.work_stops.body"
 			if len(preview) > limit {
 				preview = preview[:limit]
@@ -392,9 +447,9 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, exe
 	if err != nil {
 		r.opts.Setting.Log.Warn("work stop notification failed", "person", m.person)
 	}
-	trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), "routine", id)
+	trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), n.source, n.id)
 	if err == nil {
-		trace.Event("work_stop.notified", map[string]any{"run_id": id, "reason": reason, "url": url, "comment_url": comment, "delivered": delivered})
+		trace.Event("work_stop.notified", map[string]any{"run_id": n.id, "reason": n.reason, "url": url, "comment_url": n.comment, "delivered": delivered})
 	}
 }
 

@@ -18,6 +18,7 @@ import (
 // decides it; the guest never chooses its person or workspace.
 type Invocation struct {
 	RegisteredFor func(string) (bool, error) `json:"-"`
+	Script        bool                       `json:"-"`
 
 	ParticipantLabels map[string]string  `json:"-"`
 	ChatSubject       *wire.ChatSubject  `json:"chat_subject"`
@@ -34,6 +35,7 @@ type Invocation struct {
 // MemberRequest is a guest's member request. Decode it with unknown members
 // rejected.
 type MemberRequest struct {
+	Script    bool     `json:"-"` // Set only by the host outside an AI turn.
 	Arguments []string `json:"arguments"`
 	Stdin     string   `json:"stdin,omitzero"`
 	TurnGrant string   `json:"turn_grant"`
@@ -176,7 +178,9 @@ func (b *Broker) native(ctx context.Context, request MemberRequest, release func
 				answer <- refused("worker_failed")
 			}
 		}()
-		answer <- b.handler(context.WithoutCancel(ctx), request.Arguments, request.Stdin, b.invocation)
+		invocation := b.invocation
+		invocation.Script = request.Script
+		answer <- b.handler(context.WithoutCancel(ctx), request.Arguments, request.Stdin, invocation)
 	}
 	if b.tracker != nil {
 		b.tracker.Go(operation)

@@ -1332,6 +1332,132 @@ func TestSchedulerRecoversMissedAndInterruptedOccurrencesOnce(t *testing.T) {
 	}
 }
 
+func TestScheduledWorkReopenedAfterAbruptShutdown(t *testing.T) {
+	t.Parallel()
+	var count atomic.Int32
+	started, finish := make(chan struct{}), make(chan struct{})
+	f, clock, tick := scheduledFixture(t, func(ctx context.Context, _ environment.Entry) (wire.CommandReplyJson, error) {
+		if count.Add(1) == 1 {
+			close(started)
+			select {
+			case <-finish:
+			case <-ctx.Done():
+				return wire.CommandReplyJson{}, ctx.Err()
+			}
+		}
+		return wire.CommandReplyJson{}, nil
+	}, "routine: false\n", "task_schedules: [{command: report, schedules: ['1 * * * *']}]\n")
+	replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
+	f.RunService(t)
+	tick()
+	clock.Advance(time.Minute)
+	tick()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scheduled command did not start")
+	}
+	// Both copies have an unsettled slot. Only one has a finished run.
+	copyDir := func(root, dir string) {
+		t.Helper()
+		if err := os.CopyFS(filepath.Join(root, ".guildbotics", dir), os.DirFS(filepath.Join(f.Workspace(), ".guildbotics", dir))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	running, done := filepath.Join(f.Root, "running"), filepath.Join(f.Root, "done")
+	for _, root := range []string{running, done} {
+		for _, dir := range []string{"config", "local/agent_environment", "local/schedules"} {
+			copyDir(root, dir)
+		}
+		replaceFixtureFile(t, filepath.Join(root, ".guildbotics/local/service.yml"), "routine: false\nevent_queue: false\n")
+	}
+	snapshot := filepath.Join(f.Root, "snapshot")
+	copyDir(snapshot, "state/task-runs")
+	close(finish)
+	awaitRun(t, f, member)
+	stopScheduler(t, f, false)
+	copyDir(done, "state/task-runs")
+	open := func(root string) {
+		t.Helper()
+		if res := f.Call(t, "POST", api.Prefix+"/workspace", map[string]any{"workspace_dir": root}); res.Status != 200 {
+			t.Fatalf("open workspace: %d %s", res.Status, res.Body)
+		}
+	}
+	// An unfinished run can still be present when startup recovery could
+	// not write. Keep its slot until the workspace can be recovered.
+	open(running)
+	if err := os.CopyFS(running, os.DirFS(snapshot)); err != nil {
+		t.Fatal(err)
+	}
+	run := func() {
+		t.Helper()
+		f.RunService(t)
+		tick()
+		waitForScheduler(t, f, "check saved slot", func(s map[string]any) bool { return s["cycle_count"].(float64) >= 2 })
+		stopScheduler(t, f, false)
+	}
+	run()
+	for _, root := range []string{done, running} {
+		open(root)
+		run()
+		rows := must(observability.OpenRunStore(root).MemberRecords(member))
+		if root == done && (count.Load() != 1 || len(rows) != 1 || rows[0].Status != observability.Succeeded) {
+			t.Fatalf("completed slot: %d runs, %d calls", len(rows), count.Load())
+		}
+		if root == running && (len(rows) != 2 || !slices.ContainsFunc(rows, func(r observability.RunRecord) bool { return r.Status == observability.Interrupted })) {
+			t.Fatalf("interrupted slot: %d runs, %d calls", len(rows), count.Load())
+		}
+	}
+	if count.Load() != 2 {
+		t.Fatalf("scheduled calls %d", count.Load())
+	}
+}
+
+func TestScheduledPatrolReportsEachFailedTicketOnce(t *testing.T) {
+	t.Parallel()
+	f, clock, tick := scheduledFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		req, err := envtest.Request(e)
+		if err == nil && req.Name == patrol {
+			return wire.CommandReplyJson{}, errors.New("private failure")
+		}
+		return wire.CommandReplyJson{}, err
+	}, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['* * * * *']}]\n")
+	host, path := patrolFixture(t, f)
+	calls := workStopHook(t, host)
+	for i, title := range []string{"First", "Second"} {
+		if i == 1 {
+			host.Want(200, "PATCH", path+"/1", branviltest.OwnerToken, map[string]any{"state": "closed", "state_reason": "completed"})
+		}
+		url := readyFixtureTicket(t, host, path, title)
+		f.RunService(t)
+		tick()
+		if i == 1 {
+			// Keep the safe execution link even when a comment cannot be masked.
+			replaceFixtureFile(t, configPath(f, "secrets.yml"), "[invalid")
+		}
+		clock.Advance(time.Minute)
+		tick()
+		until(t, "failed scheduled patrol", func() bool {
+			rows := must(observability.OpenRunStore(f.Workspace()).MemberRecords(member))
+			return len(rows) == i+1 && !slices.ContainsFunc(rows, func(r observability.RunRecord) bool { return r.FinishedAt == nil })
+		})
+		stopScheduler(t, f, false)
+		if len(calls) != 1 {
+			t.Fatalf("%s: got %d notices", title, len(calls))
+		}
+		for _, row := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+			event, err := observability.NewRecorder(nil).Diagnostics(f.Workspace()).Event(row.RunID, "work_stop.notified")
+			if err != nil || event["source"] != "scheduled" {
+				t.Errorf("work stop source %v: %v", event["source"], err)
+			}
+		}
+		if msg := <-calls; !strings.Contains(msg, url) || !strings.Contains(msg, title) || !strings.Contains(msg, patrol) ||
+			!strings.Contains(msg, "trace_id=") || !strings.Contains(msg, "internal_error") || strings.Contains(msg, "private") {
+			t.Errorf("%s: %s", title, msg)
+		}
+	}
+}
+
 func TestSchedulerNotifiesWhenPatrolStops(t *testing.T) {
 	t.Parallel()
 	f, clock, tick := scheduledFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {

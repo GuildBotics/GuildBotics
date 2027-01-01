@@ -2,6 +2,7 @@
 
 import type { MessageKey } from "./en";
 
+import boardMessages from "../../../../guildbotics/templates/locales/integrations/branvil/board.json";
 import ciMessages from "../../../../guildbotics/templates/locales/integrations/branvil/ci.json";
 
 export const ja: Record<MessageKey, string> = {
@@ -759,6 +760,7 @@ export const ja: Record<MessageKey, string> = {
   "token.revokeError": "トークンを失効できませんでした",
   "token.confirmRevoke": "トークン {{label}} を失効させますか？",
 
+  ...boardMessages.ja,
   "board.filterMode": "進め方",
   "board.mode.interactive": "対話のみ",
   "board.mode.nonInteractive": "対話以外",

@@ -202,7 +202,16 @@ func (m *member) scheduledResult(ctx context.Context, r *running, name string, s
 	if m.failedCommands == nil {
 		m.failedCommands = make(map[string]bool)
 	}
+	if m.schedulerNotice(ctx, r, started, m.scheduledFailure(r, name, id, refusal)) {
+		m.failedCommands[key] = true
+	}
+}
+
+func (m *member) scheduledFailure(r *running, name, id string, refusal *commands.Refusal) string {
 	host := r.opts.Host
+	if host == nil {
+		return ""
+	}
 	ws, err := host.AgentWorkspace(r.opts.Setting.Workspace)
 	if err != nil {
 		r.opts.Setting.Log.Warn("cannot resolve notification workspace", "error", err)
@@ -212,9 +221,6 @@ func (m *member) scheduledResult(ctx context.Context, r *running, name string, s
 		link += "/workspaces/" + url.PathEscape(ws)
 	}
 	link += "/diagnostics?tab=executions"
-	if started != nil {
-		id = started.ID()
-	}
 	if id != "" {
 		link += "&trace_id=" + url.QueryEscape(id)
 	}
@@ -222,7 +228,5 @@ func (m *member) scheduledResult(ctx context.Context, r *running, name string, s
 	if fields := strings.Fields(name); len(fields) > 0 {
 		name = fields[0]
 	}
-	if m.schedulerNotice(ctx, r, started, base.T(m.language, "drivers.task_scheduler.scheduled_failed", "name", m.name, "command", name, "kind", refusal.Code, "url", link)) {
-		m.failedCommands[key] = true
-	}
+	return base.T(m.language, "drivers.task_scheduler.scheduled_failed", "name", m.name, "command", name, "kind", refusal.Code, "url", link)
 }

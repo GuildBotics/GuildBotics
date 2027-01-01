@@ -48,6 +48,12 @@
 - 画面・CLI・API が利用者に返すエラーや案内は `guildbotics/templates/locales/` のキーで出す（Go は `go/internal/base/i18n.go`、Python は `guildbotics.utils.i18n_tool.t()`）。固定文を書かない。
 - 未実装の計画はリポジトリに残さずチケットで管理する。人向けの説明文書は作らない。
 
+## 製品と利用者
+
+- 製品に入れるのは、どのチームにも要る機能と、利用者のコマンドを動かす土台に限る。特定のチーム・リポジトリ・ツールの事情を知らないと書けない仕事は、利用者がワークスペースに置くコマンドにする。
+- GuildBotics を開発するチームも利用者の 1 つとして扱う。チーム用のコマンドは、このリポジトリに置いても製品には含めず、利用者に案内していない入口を使わない。製品の変更とチームの運用の変更は、チケットと PR を分ける。
+- 利用者のコマンドが使うもの（コマンドの定義の項目、`Context`、メンバーの操作、登録したコマンドの操作）を変えるときは、利用者のコマンドへの影響をチケットと PR に書く。書き直しが要るなら、「Hub の手作業が必要な更新」として更新前に知らせる。
+
 ## 設計の境界
 
 - 依存や公開範囲を広げる前に、既存の下位層の型や関数で表せるか確かめる。記録のパッケージ（`workspace`、`observability`）は操作や画面を知らず、画面はproviderの応答を解釈しない。APIで画面向けの値を整え、データの判断は操作側へ置く。
@@ -75,7 +81,7 @@
 
 ## Hub の手作業が必要な更新
 
-オーナーの手作業が要る変更では、ルートの `hub-update.json` の `manual_update_version` を直前より上げ、同じ PR に `hub-updates/<版番号>.md` を追加する。`instructions` にはその文書の GitHub URL（`https://github.com/GuildBotics/GuildBotics/blob/main/hub-updates/<版番号>.md`）を書く。文書には外部の利用者が手元で行える手順を記し、内部 URL や更新用の Git コマンドや `update` は含めない。外部サービスを変更する手順には、旧版に戻す場合の復旧方法と確認方法も書く。公開済みの版の文書は削除せず、番号は下げない。Hub の運用は hub-operations スキルに従う。
+オーナーの手作業が要る変更（利用者のコマンドの書き直しを含む）では、ルートの `hub-update.json` の `manual_update_version` を直前より上げ、同じ PR に `hub-updates/<版番号>.md` を追加する。`instructions` にはその文書の GitHub URL（`https://github.com/GuildBotics/GuildBotics/blob/main/hub-updates/<版番号>.md`）を書く。文書には外部の利用者が手元で行える手順を記し、内部 URL や更新用の Git コマンドや `update` は含めない。外部サービスを変更する手順には、旧版に戻す場合の復旧方法と確認方法も書く。公開済みの版の文書は削除せず、番号は下げない。Hub の運用は hub-operations スキルに従う。
 
 ## 確認とテスト
 

@@ -39,6 +39,46 @@ func (c *queuedChat) Next(context.Context, string) (*ChatWork, error) {
 func (*queuedChat) Receive(context.Context, string) error { return nil }
 func (*queuedChat) Status(map[string]any)                 {}
 
+func queueChatTurn(f *patrolFixture) *queuedChat {
+	person := patrolPerson
+	const command = "workflows/chat_conversation_workflow"
+	chat := &queuedChat{}
+	chat.work = &ChatWork{Request: protocol.RunRequest{Command: command, Person: &person}, EventIDs: []string{"C1:M1"},
+		Settle: func(_ context.Context, refusal *commands.Refusal) error {
+			chat.settled = append(chat.settled, refusal)
+			return nil
+		},
+		Work: commands.Work{RunID: "0123456789abcdef0123456789abcdef", Kind: "chat", Subject: "M1",
+			Identity: observability.WorkIdentity{"service": "local", "channel_id": "C1", "thread_id": "M1", "event_id": "C1:M1"},
+			Invocation: &wire.CommandRequestJsonInvocation{Command: command, PersonID: person, Source: "event_queue", TriggerType: "chat",
+				Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: "local:local-mira:C1:M1",
+					Chat: &wire.CommandRequestJsonInvocationWorkChat{Service: "local", ChannelID: "C1", ThreadID: "M1", EventID: "C1:M1", SelfUserID: "local-mira"}}}}}
+	f.run.settings.EventQueue = true
+	f.run.opts.Chat = chat
+	return chat
+}
+
+func TestChatDefersAnUnrecoveredRunWithoutAnActiveThreadClaim(t *testing.T) {
+	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
+	f.run.settings.Routine = false
+	chat := queueChatTurn(f)
+	s := f.run.opts.Setting
+	if err := base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(w *base.Writer) error {
+		_, err := observability.OpenRunStore(s.Workspace).Start(w, observability.RunRecord{
+			RunID: chat.work.Work.RunID, WorkKind: "chat", WorkIdentity: chat.work.Work.Identity,
+			MemberID: patrolPerson, DeviceID: "device", Source: "event_queue", ExecutionMode: observability.Autonomous,
+			Status: observability.Running, StartedAt: base.FormatRFC3339(f.now),
+		}, observability.Redactor{})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.member.cycle(t.Context(), f.run, false, f.now)
+	if len(chat.settled) != 1 || chat.settled[0] == nil || chat.settled[0].Code != "execution_deferred" {
+		t.Fatalf("chat must schedule a retry: %v", chat.settled)
+	}
+}
+
 // While the code host cannot list or refresh tickets, the patrol waits
 // without a failed run and the member still answers its chat; once the
 // code host is back, the next patrol runs the ticket.
@@ -47,21 +87,7 @@ func TestPatrolOutagesDeferWithoutFailedRunsAndChatGoesOn(t *testing.T) {
 		t.Run(phase, func(t *testing.T) {
 			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 			ticket := f.ticket("Fix login").S("url")
-			person := patrolPerson
-			const command = "workflows/chat_conversation_workflow"
-			chat := &queuedChat{}
-			chat.work = &ChatWork{Request: protocol.RunRequest{Command: command, Person: &person}, EventIDs: []string{"C1:M1"},
-				Settle: func(_ context.Context, refusal *commands.Refusal) error {
-					chat.settled = append(chat.settled, refusal)
-					return nil
-				},
-				Work: commands.Work{RunID: "0123456789abcdef0123456789abcdef", Kind: "chat", Subject: "M1",
-					Identity: observability.WorkIdentity{"service": "local", "channel_id": "C1", "thread_id": "M1", "event_id": "C1:M1"},
-					Invocation: &wire.CommandRequestJsonInvocation{Command: command, PersonID: person, Source: "event_queue", TriggerType: "chat",
-						Work: &wire.CommandRequestJsonInvocationWork{Kind: "chat", Identity: "local:local-mira:C1:M1",
-							Chat: &wire.CommandRequestJsonInvocationWorkChat{Service: "local", ChannelID: "C1", ThreadID: "M1", EventID: "C1:M1", SelfUserID: "local-mira"}}}}}
-			f.run.settings.EventQueue = true
-			f.run.opts.Chat = chat
+			chat := queueChatTurn(f)
 			f.faults.Fail(phase, base.ErrServiceUnavailable)
 			for range 4 {
 				for range 2 {
@@ -300,6 +326,31 @@ func TestCommandFeedbackReservesAuthorWork(t *testing.T) {
 	f.cycle(t.Context(), succeeded, true, prior)
 	if b.HasWork(author) || b.HasWork(original) {
 		t.Error("work still held after completion")
+	}
+}
+
+func TestCommandFeedbackWaitsForPatrolledDependencyWithoutNotifying(t *testing.T) {
+	w := branviltest.NewWorld(t, nil)
+	f := newPatrolFixture(t, w)
+	f.run.members = []*member{f.member}
+	dep := f.ticket("Dependency")
+	item := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{
+		"title": "Waiting", "assignee": patrolPerson, "lane": "in_progress",
+	})
+	w.Want(200, "PATCH", w.RepoPath()+"/tickets/"+item.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{dep.S("url")}})
+	head := w.PushChange("topic", "file", "change")
+	url := w.OpenPull("topic", []any{map[string]any{"url": item.S("url"), "closes": false}}).S("url")
+	const command, prior = "tools/update-dependencies", "command-origin"
+	f.awaitPull(head, url, command, prior, observability.RunRecord{RunID: prior, WorkKind: command, WorkIdentity: observability.WorkIdentity{"run_id": prior}})
+	w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
+	f.status = observability.Blocked
+	var id string
+	f.guest = func(facts wire.CommandFactsJson) error { id = facts.RunID; return nil }
+	f.cycle(t.Context(), succeeded, false, prior)
+	setting := f.run.opts.Setting
+	event, err := setting.Recorder.Diagnostics(setting.Workspace).Event(id, "work_stop.suppressed")
+	if err != nil || event == nil {
+		t.Fatalf("suppression %v: %v", event, err)
 	}
 }
 

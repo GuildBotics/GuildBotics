@@ -7,9 +7,24 @@ export function AttentionDot({ label }: { label: string }) {
 }
 
 /** A control with the dot on its corner while there is a `title`, which the control carries too. */
-export function AttentionCorner({ title, children }: { title?: string; children: ReactNode }) {
+export function AttentionCorner({
+  title,
+  className,
+  children,
+}: {
+  title?: string;
+  className?: string;
+  children: ReactNode;
+}) {
   return (
-    <Indicator title={title} disabled={!title} color="var(--color-warning)" size={10} withBorder>
+    <Indicator
+      className={className}
+      title={title}
+      disabled={!title}
+      color="var(--color-warning)"
+      size={10}
+      withBorder
+    >
       {children}
     </Indicator>
   );

@@ -17,9 +17,10 @@ import (
 )
 
 var (
-	ErrPaused    = errors.New("work is paused")
-	ErrDraining  = errors.New("execution is draining")
-	ErrDuplicate = errors.New("work already admitted")
+	ErrPaused     = errors.New("work is paused")
+	ErrDraining   = errors.New("execution is draining")
+	ErrDuplicate  = errors.New("work already admitted")
+	ErrUnfinished = errors.New("prior run has not settled")
 )
 
 type Boundary struct {
@@ -310,6 +311,11 @@ func (b *Boundary) Run(ctx context.Context, a Admission, run func(context.Contex
 				return err
 			}
 			for _, other := range prior {
+				// An unfinished admission can outlive a failed startup recovery.
+				// A duplicate would acknowledge the slot before it was settled.
+				if other.Status == observability.Running && other.Result == nil {
+					return ErrUnfinished
+				}
 				if !other.LeftWorkUndone() {
 					return ErrDuplicate
 				}

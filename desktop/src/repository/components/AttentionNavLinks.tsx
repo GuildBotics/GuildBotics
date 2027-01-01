@@ -2,18 +2,20 @@ import type { ComponentProps } from "react";
 import { GuardedNavLink } from "../../GuardedNavLink";
 import { useT } from "../i18n";
 import { useOwnerPulls } from "../query/hooks";
-import { useUnseenTickets } from "../views/relations/unseen";
+import { useTicketAttention } from "../views/relations/attention";
 
 type Props = Omit<ComponentProps<typeof GuardedNavLink>, "attention"> & { workspace: string };
 
-/** The ticket management entry, marked while the workspace has unseen new tickets. */
+/** The ticket management entry, marked for unseen tickets and pending interactive starts. */
 export function TicketsNavLink({ workspace, ...link }: Props) {
   const t = useT();
-  const { unseen } = useUnseenTickets(workspace);
+  const { unseen, awaiting } = useTicketAttention(workspace);
   return (
     <GuardedNavLink
       {...link}
-      attention={unseen ? t("relations.unseenCount", { count: unseen }) : undefined}
+      attention={
+        unseen && awaiting ? t("relations.attention", { unseen, awaiting }) : (unseen ?? awaiting)
+      }
     />
   );
 }
