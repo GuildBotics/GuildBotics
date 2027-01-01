@@ -16,7 +16,7 @@ class TicketService(ABC):
         parameters: dict[str, Any] | None = None,
         continuation: str = "",
     ) -> ReadPage:
-        """Read a ticket's resource of :data:`~.resources.TICKET_RESOURCES`,
+        """Read a ticket's resource of :data:`~.resources.RESOURCE_SUBJECTS`,
         ``subject`` being the ticket's URL, or the repository path for
         ``tracker_tickets`` (see
         :meth:`~.code_hosting_service.CodeHostingService.read`)."""

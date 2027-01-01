@@ -1,7 +1,6 @@
 package member
 
 import (
-	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -10,8 +9,11 @@ import (
 	"guildbotics/go/internal/environment"
 )
 
-func mountedGuestCheck(t *testing.T, module string) func([]string) {
+func checkMountedGuest(t *testing.T, module string, argv []string) {
 	t.Helper()
+	if len(argv) == 0 || argv[0] != "/opt/guildbotics/venv/bin/python" {
+		t.Fatalf("unexpected guest interpreter: %v", argv)
+	}
 	// Python prints real paths, and finds its standard library from a venv only
 	// when the venv is made by the real interpreter: both can be symlinks.
 	root, err := filepath.EvalSymlinks(t.TempDir())
@@ -43,36 +45,15 @@ for base in (code, Path("checkout")):
 	if out, err := setup.CombinedOutput(); err != nil {
 		t.Fatalf("%v: %s", err, out)
 	}
-	return func(argv []string) {
-		t.Helper()
-		if len(argv) == 0 || argv[0] != environment.EntryArgv[0] {
-			t.Fatalf("unexpected guest interpreter: %v", argv)
-		}
-		cmd := exec.Command(filepath.Join(root, "venv/bin/python"), argv[1:]...)
-		cmd.Dir = filepath.Join(root, "checkout")
-		cmd.Env = []string{"HOME=" + root}
-		out, err := cmd.CombinedOutput()
-		if err != nil || strings.TrimSpace(string(out)) != filepath.Join(root, environment.CodeRoot, "guest", module+".py") {
-			t.Errorf("%v: %v: %s", argv, err, out)
-		}
+	cmd := exec.Command(filepath.Join(root, "venv/bin/python"), argv[1:]...)
+	cmd.Dir = filepath.Join(root, "checkout")
+	cmd.Env = []string{"HOME=" + root}
+	out, err := cmd.CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != filepath.Join(root, environment.CodeRoot, "guest", module+".py") {
+		t.Errorf("%v: %v: %s", argv, err, out)
 	}
 }
 
 func TestGuestImportsMountedCodeFromCheckout(t *testing.T) {
-	check := mountedGuestCheck(t, "entry")
-	check(environment.EntryArgv)
-	for _, name := range []string{"member/reference.md", "commands/functions/handle_ticket.en.md", "commands/functions/handle_ticket.ja.md"} {
-		data, err := os.ReadFile(filepath.Join("../../../../../guildbotics/templates", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		commands := strings.Split(string(data), environment.EntryArgv[0]+" ")[1:]
-		if len(commands) == 0 {
-			t.Fatalf("missing guest command in %s", name)
-		}
-		for _, part := range commands {
-			args, _, _ := strings.Cut(part, "`")
-			check(append([]string{environment.EntryArgv[0]}, strings.Fields(args)...))
-		}
-	}
+	checkMountedGuest(t, "entry", environment.EntryArgv)
 }

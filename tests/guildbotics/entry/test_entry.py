@@ -218,7 +218,7 @@ def test_a_command_starts_a_subcommand_by_its_name_in_its_environment(guest):
 
 def test_a_subcommand_outside_a_command_is_refused():
     finished = subprocess.run(
-        [sys.executable, "-m", "guildbotics.guest.entry", "repository/issue_inspect"],
+        [sys.executable, "-m", "guildbotics.guest.entry", "probe"],
         capture_output=True,
         text=True,
         env={k: v for k, v in os.environ.items() if not k.startswith("GUILDBOTICS_")},

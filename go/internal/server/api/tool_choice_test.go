@@ -156,7 +156,7 @@ func TestARunAskedForByHandStartsOnlyWithItsToolChosen(t *testing.T) {
 func TestSchedulesAndPatrolsWaitForTheirToolToBeChosen(t *testing.T) {
 	t.Parallel()
 	pkg := must(filepath.Abs("../../../../guildbotics"))
-	const other = "repository/issue_inspect" // needs no AI CLI tool
+	const other = "functions/get_os_ui_language" // needs no AI CLI tool
 	for name, configured := range map[string]string{
 		"schedule": "task_schedules: [{command: ask, schedules: ['* * * * *']}, {command: " + other + ", schedules: ['* * * * *']}]\n",
 		"patrol":   "routine_commands: [" + patrol + ", " + other + "]\n",
@@ -282,7 +282,7 @@ func TestAToolThatCannotBeDownloadedStopsNoOtherTool(t *testing.T) {
 		t.Fatal(err)
 	}
 	failedBuild(t, f, pkg)
-	inspect := map[string]any{"command": "repository/issue_inspect", "person": member}
+	inspect := map[string]any{"command": "functions/get_os_ui_language", "person": member}
 	if response := f.Call(t, "POST", runPath, inspect); response.Status == http.StatusOK || !strings.Contains(string(response.Body), "the download failed") {
 		t.Errorf("%d %s", response.Status, response.Body)
 	}
@@ -293,7 +293,7 @@ func TestAToolThatCannotBeDownloadedStopsNoOtherTool(t *testing.T) {
 func TestSchedulesWaitWhileTheirToolIsNotInTheEnvironment(t *testing.T) {
 	t.Parallel()
 	pkg := must(filepath.Abs("../../../../guildbotics"))
-	const other = "repository/issue_inspect" // needs no AI CLI tool
+	const other = "functions/get_os_ui_language" // needs no AI CLI tool
 	clock := &manualClock{now: time.Now().Truncate(time.Minute)}
 	ticks := make(chan time.Time)
 	f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Package: pkg, Now: clock.Now,
@@ -578,7 +578,7 @@ func TestARunMovesOnlyToAMachineItsToolIsChosenFor(t *testing.T) {
 		runner.finish(relay)
 		until(t, "the run ends", func() bool { return receipt()["state"] == "finished" })
 	}
-	finish(start("repository/issue_inspect"))
+	finish(start("functions/get_os_ui_language"))
 	asked := start("ask")
 	until(t, "the run waits for its tool", func() bool {
 		if runner.claim()["work"] == "member" {

@@ -1490,7 +1490,7 @@
       {
         "spelling": "--reply-target-id",
         "required": true,
-        "help": "reply_target_id from repository/pr_inspect include_comments=true."
+        "help": "In pull_request_threads, use the id of the comment whose reply_to_id is null in the thread's comments."
       },
       {
         "spelling": "--content-file",

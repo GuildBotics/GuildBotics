@@ -659,7 +659,7 @@ func TestManualCommandWaitsForAnEnabledConnectedRunner(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := receiptID(f)
-	response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+	response := f.Call(t, "POST", runPath, map[string]any{"command": "functions/get_os_ui_language", "person": member, "request_id": id})
 	if response.Status != http.StatusOK {
 		t.Fatalf("%d %s", response.Status, response.Body)
 	}
@@ -723,7 +723,7 @@ func TestManualDiskRefusalAndRecovery(t *testing.T) {
 					s.Service.App.SetHubRunner(branvil.HubRunner{MemberDisk: func() *ci.Disk { return disk }})
 				}
 				id := receiptID(f)
-				response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+				response := f.Call(t, "POST", runPath, map[string]any{"command": "functions/get_os_ui_language", "person": member, "request_id": id})
 				if response.Status != http.StatusOK {
 					t.Fatalf("request: %d", response.Status)
 				}
@@ -768,7 +768,7 @@ func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, cmd := range []string{"functions/manual", "repository/issue_inspect"} {
+	for _, cmd := range []string{"functions/manual", "functions/get_os_ui_language"} {
 		id := receiptID(f)
 		response := f.Call(t, "POST", runPath, map[string]any{"command": cmd, "input_ids": []string{selected}, "person": member, "request_id": id})
 		if response.Status != http.StatusOK {
@@ -795,7 +795,7 @@ func TestRemoteManualCommandCompletesWithTheHubDisabled(t *testing.T) {
 				found = m.Source == memberrun.SourceReadOnly && string(must(os.ReadFile(filepath.Join(root, strconv.Itoa(i), "picked.txt")))) == "selected"
 			}
 		}
-		if !found || private != (cmd == "repository/issue_inspect") {
+		if !found || private != (cmd == "functions/get_os_ui_language") {
 			t.Fatalf("%s input=%t private=%t", cmd, found, private)
 		}
 		runner.finish(relay)
@@ -1105,7 +1105,7 @@ func TestMemberRunResourcesInJournalAndTrace(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := receiptID(f)
-			response := f.Call(t, "POST", runPath, map[string]any{"command": "repository/issue_inspect", "person": member, "request_id": id})
+			response := f.Call(t, "POST", runPath, map[string]any{"command": "functions/get_os_ui_language", "person": member, "request_id": id})
 			if response.Status != http.StatusOK {
 				t.Fatalf("%d %s", response.Status, response.Body)
 			}

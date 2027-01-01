@@ -106,7 +106,7 @@ func TestAScheduledPostNeedsWhatTheCommandItPostsNeeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for command, want := range map[string]bool{"workflows/ticket_driven_workflow a": true, "repository/issue_inspect": false} {
+	for command, want := range map[string]bool{"workflows/ticket_driven_workflow a": true, "functions/get_os_ui_language": false} {
 		needs := roots.Needs(post, "en", "aki", "channel_name=general", "command="+command)
 		if got := slices.ContainsFunc(needs, func(need Need) bool { return need.Kind == "cli_agent" }); got != want || len(needs) < 2 {
 			t.Errorf("%s: %v", command, needs)

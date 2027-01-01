@@ -33,12 +33,6 @@
    "functions/talk_as@en": "templates/commands/functions/talk_as.en.md",
    "functions/troubleshoot@ja": "templates/commands/functions/troubleshoot.ja.md",
    "functions/troubleshoot@en": "templates/commands/functions/troubleshoot.en.md",
-   "repository/issue_inspect@ja": "templates/commands/repository/issue_inspect.py",
-   "repository/issue_inspect@en": "templates/commands/repository/issue_inspect.py",
-   "repository/pr_checks@ja": "templates/commands/repository/pr_checks.py",
-   "repository/pr_checks@en": "templates/commands/repository/pr_checks.py",
-   "repository/pr_inspect@ja": "templates/commands/repository/pr_inspect.py",
-   "repository/pr_inspect@en": "templates/commands/repository/pr_inspect.py",
    "repository/security_alerts@ja": "templates/commands/repository/security_alerts.py",
    "repository/security_alerts@en": "templates/commands/repository/security_alerts.py",
    "workflows/chat_conversation_workflow@ja": "templates/commands/workflows/chat_conversation_workflow.py",
@@ -156,18 +150,6 @@
     "read_only": false,
     "inspects": []
    },
-   "templates/commands/repository/issue_inspect.py": {
-    "read_only": true,
-    "inspects": []
-   },
-   "templates/commands/repository/pr_checks.py": {
-    "read_only": true,
-    "inspects": []
-   },
-   "templates/commands/repository/pr_inspect.py": {
-    "read_only": true,
-    "inspects": []
-   },
    "templates/commands/repository/security_alerts.py": {
     "read_only": true,
     "inspects": []
@@ -219,27 +201,6 @@
    },
    "templates/commands/examples/reports/tools/fetch_ai_news.py": {},
    "templates/commands/functions/get_os_ui_language.py": {
-    "read_only": true
-   },
-   "templates/commands/repository/issue_inspect.py": {
-    "description": {
-     "en": "Inspect a ticket, its author, its comments, its progress, its related tickets, its attachments, and the pull requests that refer to it.",
-     "ja": "チケットの本文・作者・コメント・進行状況・関係するチケット・添付と、参照している PR を確認します。"
-    },
-    "read_only": true
-   },
-   "templates/commands/repository/pr_checks.py": {
-    "description": {
-     "en": "Inspect pull-request head checks and feedback, with optional failed log tails.",
-     "ja": "PR の head チェック・新着発言と、必要に応じて失敗ログを確認します。"
-    },
-    "read_only": true
-   },
-   "templates/commands/repository/pr_inspect.py": {
-    "description": {
-     "en": "Inspect a pull request, optionally including feedback and diff coordinates.",
-     "ja": "PR を確認します。レビューの会話と差分座標も取得できます。"
-    },
     "read_only": true
    },
    "templates/commands/repository/security_alerts.py": {
