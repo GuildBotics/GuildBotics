@@ -158,12 +158,12 @@ func TestRealDeviceProviderTurnsKeepTheLoginOnTheHost(t *testing.T) {
 			}
 			defer machine.Close()
 			for turnIndex := range 2 {
-				turn, err := loan.Begin(ctx, "workspace", "en")
+				turn, files, err := loan.Begin(ctx, "workspace", "en", false)
 				if err != nil {
 					t.Fatal(err)
 				}
 				turn["GUILDBOTICS_FIXTURE_TURN"] = fmt.Sprint(turnIndex)
-				process := vm.Process{Argv: []string{"/opt/guildbotics/venv/bin/python", "-B", "-c", turnProbe, string(probe)},
+				process := vm.Process{Argv: []string{"/opt/guildbotics/venv/bin/python", "-B", "-c", turnProbe, string(probe), files[turn["NODE_EXTRA_CA_CERTS"]]},
 					Cwd: environment.GuestHome, Env: turn}
 				actual, err := machine.Exec(ctx, process, vm.Stop{})
 				if err != nil || actual.Code != 0 || strings.TrimSpace(string(actual.Reply)) != "gateway-probe-ok" {
@@ -189,6 +189,8 @@ func TestRealDeviceProviderTurnsKeepTheLoginOnTheHost(t *testing.T) {
 const turnProbe = `
 import json, os, pathlib, ssl, subprocess, sys, urllib.error, urllib.request
 p = json.loads(sys.argv[1])
+if sys.argv[2]:
+    pathlib.Path(os.environ["NODE_EXTRA_CA_CERTS"]).write_text(sys.argv[2])
 root = pathlib.Path(p["root"])
 marker = pathlib.Path("/tmp/turn-fixture")
 if os.environ["GUILDBOTICS_FIXTURE_TURN"] == "0":
@@ -265,7 +267,7 @@ func TestRealDeviceExpiredLoginIsRefreshedBeforeItIsLent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer loan.Close()
-	if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+	if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil {
 		t.Fatal(err)
 	}
 	stored, err := service.open(tool)

@@ -45,6 +45,7 @@ from tests.guildbotics.entry.host_double import (
     Refused,
     Turned,
 )
+from tests.guildbotics.entry.test_grok_turns import chunk, grok
 
 THREAD = "thread-1"
 ASK = "---\nbrain: agent\n{frontmatter}---\nWork as the member.\n"
@@ -783,8 +784,7 @@ async def test_a_turn_that_does_not_end_leaves_the_next_run_its_session(
 async def test_the_files_the_host_lends_a_turn_are_there_when_it_starts(
     guest, host, tmp_path
 ):
-    """The files are the turn's own, written over what a previous turn left;
-    the gateway's authority among them is trusted besides the system's."""
+    """The files are the turn's own, written over what a previous turn left."""
     log = tmp_path / "codex.log"
     host.tool("codex", codex(log))
     member(guest)
@@ -795,19 +795,51 @@ async def test_the_files_the_host_lends_a_turn_are_there_when_it_starts(
     host.turn_files = {
         str(lent / "auth.json"): '{"stand_in": true}',
         str(lent / "stand-in.json"): '{"access_token": "stand-in"}',
-        str(lent / "ca.pem"): "gateway authority\n",
     }
-    host.turn_env["NODE_EXTRA_CA_CERTS"] = str(lent / "ca.pem")
 
     reply = await guest.run("drive")
 
     assert reply.failure is None
     assert (lent / "auth.json").read_text(encoding="utf-8") == '{"stand_in": true}'
     assert (lent / "stand-in.json").stat().st_mode & 0o777 == 0o600
-    (bundle,) = lent.glob("guildbotics-ca-*.pem")
-    assert (
-        bundle.read_text(encoding="utf-8") == "system authority\n\ngateway authority\n"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("tool", ["codex", "grok"])
+async def test_gateway_trust_is_readable_under_the_tool_policy(guest, host, tool):
+    """Commands can read both the gateway CA and the combined trust roots."""
+    log = host.home / "tool.log"
+    probe = r"""
+import os
+from pathlib import Path
+home = Path.home()
+for name in ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"):
+    path = Path(os.environ[name]).resolve()
+    assert path.parent == home
+    system = "" if name == "NODE_EXTRA_CA_CERTS" else "system authority\n\n"
+    assert path.read_text() == system + "gateway authority\n"
+"""
+    host.tool(tool, probe + (codex(log) if tool == "codex" else grok(log, chunk("ok"))))
+    guest.ai_cli("agent", tool)
+    guest.command("ask", ASK.format(frontmatter=""), suffix=".md")
+    drive(guest)
+    ca = str(host.home / f"guildbotics-{tool}-ca.pem")
+    host.turn_files = {ca: "gateway authority\n"}
+    host.turn_env = dict.fromkeys(
+        ("NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE", "REQUESTS_CA_BUNDLE"), ca
     )
+
+    reply = await guest.run("drive")
+
+    assert reply.failure is None
+    (policy,) = [event.details for event in host.events() if event.name == "policy"]
+    if tool == "codex":
+        settings = policy["adapter_settings"]
+        rules = settings[f"permissions.{settings['default_permissions']}.filesystem"]
+        assert rules["/"] == "write"
+        assert rules[str(host.home / ".codex")] == "deny"
+    else:
+        assert policy["sandbox"] == "off"
 
 
 @pytest.mark.asyncio

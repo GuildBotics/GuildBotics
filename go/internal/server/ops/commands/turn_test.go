@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -257,6 +258,20 @@ func TestInferenceAcquisitionWaitsForTheOldestRequestInTheModelWindow(t *testing
 	})
 }
 
+func turnCA(t *testing.T, turn turnResponseResult) *x509.CertPool {
+	t.Helper()
+	// Each work area has its own home. Codex denies its state below it.
+	ca := turn.Env["NODE_EXTRA_CA_CERTS"]
+	if path.Dir(ca) != environment.GuestHome || turn.Env["SSL_CERT_FILE"] != ca || turn.Env["REQUESTS_CA_BUNDLE"] != ca {
+		t.Fatalf("gateway CA is not in the work area's home: %q", ca)
+	}
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM([]byte(turn.Files[ca])) {
+		t.Fatal("missing turn CA")
+	}
+	return roots
+}
+
 func TestRefusedGatewayRouteIsRecordedInCommandTrace(t *testing.T) {
 	t.Parallel()
 	t.Run("model", func(t *testing.T) {
@@ -307,15 +322,7 @@ func checkRefusedGatewayRoute(t *testing.T, brain wire.ResolvedBrain) {
 		origin = strings.TrimSuffix(env["GUILDBOTICS_CODEX_BASE_URL"], "/backend-api")
 		token = env["CODEX_CONNECTORS_TOKEN"]
 		path = "/backend-api/codex/analytics-events/events"
-		roots := x509.NewCertPool()
-		for _, mount := range session.Mounts {
-			if mount.Guest == env["CODEX_HOME"] {
-				ca, err := os.ReadFile(filepath.Join(mount.Host, "ca.pem"))
-				if err != nil || !roots.AppendCertsFromPEM(ca) {
-					t.Fatal("missing turn CA")
-				}
-			}
-		}
+		roots := turnCA(t, begin.result)
 		client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, ServerName: "host.microsandbox.internal"}}}
 		defer client.CloseIdleConnections()
 	}

@@ -111,7 +111,7 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(loan.Close)
-			if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+			if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil {
 				t.Fatal(err)
 			}
 			name := tool.Provision.Auth
@@ -129,7 +129,7 @@ func TestEveryToolLendsOnlyItselfAndRewritesMountedFilesInPlace(t *testing.T) {
 				t.Fatal(err)
 			}
 			loan.End()
-			if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+			if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil {
 				t.Fatal(err)
 			}
 			after, err := os.Stat(file)
@@ -191,7 +191,7 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	begins := make(chan error, 2)
 	for _, loan := range loans {
 		begin := func() {
-			_, err := loan.Begin(t.Context(), "workspace", "ja")
+			_, _, err := loan.Begin(t.Context(), "workspace", "ja", false)
 			begins <- err
 		}
 		if order == "parallel" {
@@ -236,7 +236,7 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 	second.End()
 	// A later, independent turn can still refresh on its first rejection.
-	if _, err := first.Begin(t.Context(), "workspace", "ja"); err != nil {
+	if _, _, err := first.Begin(t.Context(), "workspace", "ja", false); err != nil {
 		t.Fatal(err)
 	}
 	if status := reject(); status != 401 || rotations.Load() != 2 {
@@ -268,7 +268,7 @@ func TestATurnBegunDuringADeletionEndsWithIt(t *testing.T) {
 		for _, loan := range loans {
 			turns.Go(func() {
 				for {
-					if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil || deleted.Load() {
+					if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil || deleted.Load() {
 						return
 					}
 					loan.End()
@@ -323,7 +323,7 @@ func TestATurnUnderWayEndsWithItsChoiceOrItsLogin(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(loan.Close)
-			if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+			if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil {
 				t.Fatal(err)
 			}
 			if err := c.end(service); err != nil {
@@ -339,7 +339,7 @@ func TestATurnUnderWayEndsWithItsChoiceOrItsLogin(t *testing.T) {
 			if _, err := loan.Outcome(true); err != nil || strings.HasPrefix(name, "login deleted") && service.Status(tool).AuthenticationFailed {
 				t.Fatalf("the ended turn marked a login: %v", err)
 			}
-			if _, err := loan.Begin(t.Context(), "workspace", "en"); (err == nil) != c.nextBegin {
+			if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); (err == nil) != c.nextBegin {
 				t.Fatalf("the next turn: %v", err)
 			}
 		})
@@ -360,7 +360,7 @@ func TestAMachineTheToolIsNotChosenForGetsNoLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(loan.Close)
-	if _, err := loan.Begin(t.Context(), "workspace", "en"); err == nil || !strings.Contains(err.Error(), "Codex cannot be used because “Download” is not selected") {
+	if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err == nil || !strings.Contains(err.Error(), "Codex cannot be used because “Download” is not selected") {
 		t.Fatal(err)
 	}
 }
@@ -476,7 +476,7 @@ func TestATurnNeverGoesOverToALoginMadeMeanwhile(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(loan.Close)
-		env, err := loan.Begin(t.Context(), "workspace", "en")
+		env, _, err := loan.Begin(t.Context(), "workspace", "en", false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -576,7 +576,7 @@ func TestTheOutcomeOfATurnNeverMarksALoginSavedAtThatMoment(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(loan.Close)
-	if _, err := loan.Begin(t.Context(), "workspace", "en"); err != nil {
+	if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil {
 		t.Fatal(err)
 	}
 	saved := make(chan error, 1)
