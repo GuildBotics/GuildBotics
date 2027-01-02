@@ -660,7 +660,7 @@ describe("SetupPage", () => {
     await user.click(screen.getByRole("link", { name: "open elsewhere" }));
 
     const readBefore = requests(paths.config).length;
-    release();
+    await act(async () => release());
 
     // The page reads the settings again once they are created.
     await waitFor(() => expect(requests(paths.config).length).toBeGreaterThan(readBefore));
