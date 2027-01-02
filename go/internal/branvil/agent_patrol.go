@@ -389,8 +389,9 @@ func (a *Agent) selectTicket(card CardView, patrol bool, history RunHistory, now
 		task.TriggerReason = "issue_mention"
 	case resumes, card.Repair && latest == nil:
 		task.TriggerReason = "working_lane"
-	case linkedPull == "closed" && a.workStatus(runs, card.URL) == base.ReasonWorkRemaining:
-		task.TriggerReason = "working_lane"
+	case linkedPull == "closed" && slices.Contains([]base.WorkflowStatusReason{base.ReasonWorkRemaining, base.ReasonAwaitingChecks}, a.workStatus(runs, card.URL)):
+		// A merge can outrun the run that would have reported after the checks.
+		task.TriggerReason, task.ContinuedPulls = "working_lane", card.PullRequests
 	case linkedPull != "" || latest != nil:
 		return nil
 	default:
