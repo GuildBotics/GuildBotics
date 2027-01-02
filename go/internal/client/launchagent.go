@@ -57,15 +57,21 @@ func launchAgent(ctx context.Context, m Machine, root string, port int, service,
 		// launchd retries nonzero exits. Only revocation (77) stops the
 		// runner, including when the CLI resumes after a self-update.
 		// Forward launchd's stop to the runner and wait for its cleanup.
+		// Before the launch there is no runner to stop. A just-forked child
+		// still has this shell's handler and can lose the signal before it
+		// executes the runner, so repeat the signal until the runner ends.
 		const supervise = `mask=$(umask)
 umask 077
 exec 2>"$1"
 umask "$mask"
 shift
-"$@" &
-pid=$!
-trap 'kill -TERM "$pid"; wait "$pid"; exit 1' TERM
+trap 'pid=$!
+test "$pid" || exit 1
+while kill -TERM "$pid" 2>/dev/null; do /bin/sleep 1; done &
 wait "$pid"
+exit 1' TERM
+"$@" &
+wait "$!"
 test "$?" -eq 77`
 		args = append([]string{"/bin/sh", "-c", supervise, "sh", filepath.Join(root, name+".log")}, args...)
 		keepAlive = "<dict><key>SuccessfulExit</key><false/></dict>"
