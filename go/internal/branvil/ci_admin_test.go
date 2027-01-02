@@ -161,6 +161,7 @@ func TestStoppingTheServiceEndsALoadAndItsCopy(t *testing.T) {
 	if v.S("operation", "state") != "running" {
 		t.Fatalf("operation %v", v.At("operation"))
 	}
+	w.Want(http.StatusConflict, "POST", "/admin/ci/images/pull", w.Owner, map[string]any{"reference": branviltest.RunnerImage})
 	w.Restart()
 	entries, err := os.ReadDir(filepath.Join(w.Data, "ci", "images"))
 	if err != nil && !os.IsNotExist(err) || len(entries) != 0 {

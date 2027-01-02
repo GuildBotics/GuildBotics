@@ -87,6 +87,9 @@ func TestRunnerRejectsInvalidUploadsAndResults(t *testing.T) {
 			t.Errorf("bad %s: %d", field, status)
 		}
 	}
+	if status, _ := r.Post(c, "finish", map[string]any{"lease": "bvl_other", "conclusion": "success"}); status != 409 {
+		t.Errorf("wrong lease: %d", status)
+	}
 	if status, _ := r.Finish(c, "success"); status != 200 {
 		t.Errorf("valid finish: %d", status)
 	}

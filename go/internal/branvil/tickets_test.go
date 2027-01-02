@@ -775,3 +775,22 @@ func TestDefineTicketLabels(t *testing.T) {
 	w.Want(400, "PATCH", path+"/1", w.Owner, map[string]any{"add_labels": []string{"temp", "unknown"}, "define_labels": []string{"temp"}})
 	w.Want(400, "POST", path, w.Mira, map[string]any{"title": "Rollback", "labels": []string{"temp"}})
 }
+
+func TestCommentEventsIdentifyTheAuthenticatedActor(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	ticket := w.Ticket("Task")
+	w.PushChange("feature", "file", "change")
+	pull := w.OpenPull("feature", []any{})
+	events := w.Events(w.Owner)
+	defer events.Close()
+	for _, item := range []struct{ kind, path, id string }{
+		{"ticket", ticketsPath(w) + "/" + ticket.S("key"), ticket.S("key")},
+		{"pull", w.PullPath(number(pull)), fmt.Sprint(number(pull))},
+	} {
+		for actor, token := range map[string]string{"agent": w.Mira, "owner": w.Owner} {
+			w.Want(201, "POST", item.path+"/comments", token, map[string]any{"body": "Comment"})
+			events.Expect(map[string]any{"kind": item.kind, "path": branviltest.Repo, "id": item.id, "actor": actor})
+		}
+	}
+}

@@ -1216,3 +1216,38 @@ func TestRemoteFailureKeepsMaskedBootLogs(t *testing.T) {
 		t.Errorf("remote failure: %v", payload)
 	}
 }
+
+func TestRemoteMemberRunLeavesTheCISlotAvailable(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	replaceFixtureFile(t, configPath(f, "commands/functions/manual.py"), "async def main(context):\n    return 'ok'\n")
+	id := receiptID(f)
+	if res := f.Call(t, "POST", runPath, map[string]any{"command": "functions/manual", "person": member, "request_id": id}); res.Status != 200 {
+		t.Fatalf("manual command: %d", res.Status)
+	}
+	relay, _, _ := runner.connect(runner.claimMemberRun())
+	dir := t.TempDir()
+	must(branviltest.Git(t, dir, "init", "-q", "-b", "main"))
+	if err := os.WriteFile(filepath.Join(dir, ".guildbotics-ci.toml"), []byte(branviltest.Pipeline("check", "next")), 0600); err != nil {
+		t.Fatal(err)
+	}
+	must(branviltest.Git(t, dir, "add", "."))
+	must(branviltest.Git(t, dir, "commit", "-qm", "pipeline"))
+	if out, err := branviltest.GitHTTP(t, dir, "owner", s.FixtureToken("owner", "push"), "push", s.URL+"/git/testing/demo.git", "main"); err != nil {
+		t.Fatalf("push: %v %s", err, out)
+	}
+	worker := branviltest.RunnerAt(t, s.URL, runner.token)
+	job := worker.NextClaim()
+	if job.S("job", "name") != "check" || worker.Claim() != nil {
+		t.Fatal("expected one CI slot alongside the member run")
+	}
+	if status, _ := worker.Finish(job, "success"); status != 200 {
+		t.Fatalf("finish: %d", status)
+	}
+	runner.finish(relay)
+	if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+		t.Fatalf("receipt %v", answer)
+	}
+}

@@ -185,7 +185,7 @@ func TestGitHubPublicationUsesAuthorFollowsMergeAndKeepsCheckHistory(t *testing.
 	gh.SetPull("merged", true)
 	gh.SetPull("merge_commit_sha", head)
 	w.Want(200, "POST", w.RepoPath()+"/upstream/refresh", w.Mira, nil)
-	if early := w.OK(path, w.Owner); early.B("merged") {
+	if early := w.OK(path, w.Owner); early.B("merged") || early.S("landing", "next") != "following" {
 		t.Fatal(early)
 	}
 	gh.RepoGit("update-ref", "refs/heads/main", head)
@@ -1003,7 +1003,10 @@ func TestGitHubSyncClosesFromEitherSideAndReopensFromGuildBotics(t *testing.T) {
 		}
 		check("closed")
 		// Polling stops once both sides are closed.
-		w.Want(200, "POST", path+"/reopen", w.Owner, nil)
+		reopened := w.Want(200, "POST", path+"/reopen", w.Owner, nil)
+		if got := reopened.S("landing", "next"); got != "host_closed" {
+			t.Errorf("before the upstream reopens: %s", got)
+		}
 		check("open")
 	}
 }
@@ -1132,4 +1135,18 @@ func TestGitHubUpstreamRetriesAfterStartup(t *testing.T) {
 		offline.Store(false)
 		check(5*time.Second, 7, true)
 	})
+}
+
+func TestMergedPublicationReportsStoppedFollowing(t *testing.T) {
+	t.Parallel()
+	w, gh, path := publishedFeature(t)
+	head := gh.RepoGit("rev-parse", "feature")
+	gh.SetPull("state", "closed")
+	gh.SetPull("merged", true)
+	gh.SetPull("merge_commit_sha", head)
+	gh.Commit("main", "rewritten", false)
+	refreshGitHub(w)
+	if got := w.OK(path, w.Owner); got.S("landing", "next") != "owner_fix_following" || got.B("merged") {
+		t.Fatalf("landing: %v", got.At("landing"))
+	}
 }

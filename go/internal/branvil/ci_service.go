@@ -135,9 +135,6 @@ type ciService struct {
 	runnerSettings sync.Mutex
 	// admission serializes claims with the runner's deletion.
 	admission sync.Mutex
-	// historyReads counts JobHistory's reads of Git, which the tests check
-	// happen only when an order is needed.
-	historyReads atomic.Int64
 }
 
 // ciConfig is the `[ci]` table of the configuration, validated by

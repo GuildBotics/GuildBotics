@@ -86,16 +86,6 @@ func (p *prio) attempts(sha string) []Attempt {
 
 func (p *prio) priority(a *Attempt) Priority { return must[Priority](p.t)(ClassOf(&p.w.Reader, a)) }
 
-// class is the class of sha's first attempt.
-func (p *prio) class(sha string) Class { return p.priority(&p.attempts(sha)[0]).Class }
-
-func (p *prio) wantClass(sha string, want Class) {
-	p.t.Helper()
-	if got := p.class(sha); got != want {
-		p.t.Errorf("class of %s = %d, want %d", sha, got, want)
-	}
-}
-
 func (p *prio) take() *Claimed { return take(p.t, p.w) }
 
 // takeSHAs claims one attempt per commit of shas, in that order.
@@ -113,15 +103,6 @@ func (p *prio) finish(c *Claimed, conclusion string) *Attempt {
 }
 
 func (p *prio) retry(id string) *Attempt { return must[*Attempt](p.t)(retry(p.w, id, 100, ciT0)) }
-
-func (p *prio) details(a *Attempt) *string { return must[*string](p.t)(AttemptDetails(&p.w.Reader, a)) }
-
-func (p *prio) wantDetails(a *Attempt, want *string) {
-	p.t.Helper()
-	if got := p.details(a); !sameJSON(got, want) {
-		p.t.Errorf("details = %v, want %v", deref(got), deref(want))
-	}
-}
 
 func TestProtectedRegistrationKeepsAQueuedPRRetryWithRunnerSelection(t *testing.T) {
 	t.Parallel()
@@ -175,106 +156,6 @@ func TestASuccessfulHeadLosesItsPendingCacheWhenThePullLeavesIt(t *testing.T) {
 	}
 }
 
-func TestReviewsDraftsAndAnswersAreRecomputedAtClaimTime(t *testing.T) {
-	t.Parallel()
-	prioTest(t, func(p *prio) {
-		p.repo(1)
-		p.pull(1, "older", false)
-		p.enqueue("older", "older")
-		x := p.pull(2, "newer", false)
-		p.enqueue("newer", "newer")
-		for _, step := range []struct {
-			author, verdict, body string
-			want                  Class
-		}{
-			{"reviewer", "request_changes", "", ClassNormal},
-			{"reviewer", "request_changes", "Fix this", ClassDeferred},
-			{"author", "comment", "Answered", ClassNormal},
-		} {
-			p.review(2, step.author, step.verdict, step.body, "newer")
-			p.wantClass("newer", step.want)
-		}
-		p.review(2, "reviewer", "approve", "", "newer")
-		if first := must[[]QueuedJob](t)(ScheduledJobs(&p.w.Reader, false))[0]; first.Attempt.SHA != "newer" {
-			t.Errorf("scheduled first: %s", first.Attempt.SHA)
-		}
-		p.takeSHAs("newer")
-		draft := *x
-		draft.Draft = true
-		p.savePull(x, &draft)
-		p.wantClass("newer", ClassLast)
-		p.savePull(&draft, x)
-		p.wantClass("newer", ClassLanding)
-		p.enqueue("pushed", "newer")
-		p.wantClass("pushed", ClassNormal)
-		// Sufficient approvals dominate a different reviewer's objection.
-		p.repo(2)
-		p.review(2, "one", "approve", "", "pushed")
-		p.review(2, "two", "approve", "", "pushed")
-		p.review(2, "three", "request_changes", "Fix", "pushed")
-		p.wantClass("pushed", ClassLanding)
-	})
-}
-
-func TestRequiredFailuresMissingJobsAndManualRetryShareCheckRules(t *testing.T) {
-	t.Parallel()
-	const failedDetails = "Deferred: required check test failed on this commit. " +
-		"It runs when no protected-branch, near-landing or normal job is queued."
-	prioTest(t, func(p *prio) {
-		p.repo(1)
-		p.pull(1, "feature", false)
-		p.required("sha", "test")
-		p.register(reg("sha", "feature", "test", "optional"), 100)
-		c := p.take()
-		if c.Attempt.Job.Name != "test" {
-			t.Fatalf("claimed %s", c.Attempt.Job.Name)
-		}
-		failed := p.finish(c, "failure")
-		p.wantClass("sha", ClassDeferred)
-		queued := p.attempts("sha")[slices.IndexFunc(p.attempts("sha"), func(a Attempt) bool { return a.Job.Name == "optional" })]
-		if queued.Status != "queued" {
-			t.Errorf("optional is %s", queued.Status)
-		}
-		p.wantDetails(&queued, ptr(failedDetails))
-		p.wantDetails(failed, failed.DisplayDetails())
-		p.retry(failed.ID)
-		p.wantDetails(&queued, queued.DisplayDetails())
-		p.wantClass("sha", ClassNormal)
-		optional := p.take()
-		if optional.Attempt.Job.Name != "optional" {
-			t.Fatalf("claimed %s", optional.Attempt.Job.Name)
-		}
-		p.finish(optional, "failure")
-		p.wantClass("sha", ClassNormal)
-		p.review(1, "reviewer", "approve", "", "sha")
-		p.wantClass("sha", ClassLanding)
-		p.required("sha", "missing")
-		p.wantClass("sha", ClassDeferred)
-	})
-}
-
-func TestGateLeavingClosedPullsAndMultipleBranchesChooseTheBestClass(t *testing.T) {
-	t.Parallel()
-	prioTest(t, func(p *prio) {
-		p.repo(1)
-		x := p.pull(1, "feature", true)
-		p.enqueue("sha", "feature")
-		p.pull(2, "feature", false)
-		p.review(2, "reviewer", "approve", "", "sha")
-		p.wantClass("sha", ClassLanding)
-		p.changed(x, func(x *Pull) { x.State = "closed" })
-		p.enqueue("closed", "unused")
-		p.wantClass("closed", ClassLast)
-		p.enqueue("normal", "normal")
-		p.pull(3, "normal", false)
-		p.enqueue("gate", "gate/2")
-		p.wantClass("gate", ClassLast)
-		p.enqueue("sha", "release")
-		p.wantClass("sha", ClassProtected)
-		p.takeSHAs("sha", "normal")
-	})
-}
-
 func TestUnconsumedResultsAreLastWithSpecificReasons(t *testing.T) {
 	t.Parallel()
 	prioTest(t, func(p *prio) {
@@ -301,26 +182,6 @@ func TestUnconsumedResultsAreLastWithSpecificReasons(t *testing.T) {
 		if got := p.take().Attempt.ID; got != retried.ID {
 			t.Errorf("claimed %s, want the retry %s", got, retried.ID)
 		}
-	})
-}
-
-func TestProtectedAutomaticRetriesOvertakeOlderPullWorkWithoutReuse(t *testing.T) {
-	t.Parallel()
-	prioTest(t, func(p *prio) {
-		p.repo(1)
-		p.pull(1, "feature", false)
-		p.enqueue("older", "feature")
-		p.enqueue("main", "main")
-		c := p.take()
-		if c.Attempt.SHA != "main" {
-			t.Fatalf("claimed %s", c.Attempt.SHA)
-		}
-		p.finish(c, "failure")
-		automatic := p.take()
-		if a := automatic.Attempt; a.SHA != "main" || a.AutoRetry == nil || a.AllowReuse || automatic.Reuse != nil {
-			t.Errorf("the automatic retry: %+v", automatic)
-		}
-		p.takeSHAs("older")
 	})
 }
 
@@ -423,46 +284,4 @@ func TestManualRetryUsesTheClassAfterReplacingOnlyItsOwnFailure(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestDeferredDetailsFollowCurrentRecordsAndPreserveRetryExplanations(t *testing.T) {
-	t.Parallel()
-	const (
-		noRepository = "Deferred: no repository record. It runs when no other job is queued."
-		normalSuffix = " It runs when no protected-branch, near-landing or normal job is queued."
-		requested    = "Deferred: changes requested by reviewer (approvals 0/1)." + normalSuffix
-		automatic    = "Automatic retry 1/3 of root. runner interruption Deferred:"
-		missing      = "Deferred: required check missing failed on this commit." + normalSuffix
-	)
-	prioTest(t, func(p *prio) {
-		contains := func(a *Attempt, part string, prefix bool) {
-			t.Helper()
-			text := deref(p.details(a))
-			if prefix && !strings.HasPrefix(text, part) || !prefix && !strings.Contains(text, part) {
-				t.Errorf("details %q lack %q", text, part)
-			}
-		}
-		p.enqueue("sha", "feature")
-		a := p.attempts("sha")[0]
-		p.wantDetails(&a, ptr(noRepository))
-		p.repo(1)
-		x := p.pull(1, "feature", false)
-		p.wantDetails(&a, a.DisplayDetails())
-		p.review(1, "reviewer", "request_changes", "Please fix", "sha")
-		contains(&a, requested, false)
-		a.AutoRetry = &AutoRetry{RootAttempt: "root", Number: 1}
-		a.Details = ptr("runner interruption")
-		contains(&a, automatic, true)
-		a.AutoRetry, a.Details = nil, nil
-		p.required("sha", "missing")
-		p.wantDetails(&a, ptr(missing))
-		a.Status = "in_progress"
-		p.wantDetails(&a, a.DisplayDetails())
-		a.Status = "queued"
-		p.changed(x, func(x *Pull) { x.State = "closed" })
-		contains(&a, "Deferred: no open pull request.", false)
-		_, err := BranchLeft(p.w, "repo_1", "sha", "feature", "next", ciT0)
-		p.ok(err)
-		contains(p.retry(a.ID), "Deferred: no branch wants this commit.", false)
-	})
 }

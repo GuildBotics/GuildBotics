@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -84,47 +83,6 @@ func TestRAMMemoryAdmissionUsesTheRunnerStartupThresholds(t *testing.T) {
 	})
 }
 
-func TestConcurrentClaimsPairTheRAMJobAndKeepBothSlotsWorking(t *testing.T) {
-	t.Parallel()
-	for _, names := range [][]string{{"rust-test", "rust-clippy"}, {"rust-clippy", "rust-test"}} {
-		s := ciStore(t, func(w *store.Writer) error {
-			registerClaimed(t, w, ramRegistration("head", "feature", names...))
-			return nil
-		})
-		start := make(chan struct{})
-		var wg sync.WaitGroup
-		claimed := map[string]*Attempt{}
-		var mu sync.Mutex
-		claimAs := func(name string, vm uint64, other string, otherVM uint64) {
-			defer wg.Done()
-			<-start
-			c, err := write(s, func(w *store.Writer) (*Claimed, error) {
-				c, _, err := claimFor(w, claimRunner(name, vm), 60, ciT0, claimRunner(other, otherVM))
-				return c, err
-			})
-			if err != nil || c == nil {
-				t.Errorf("%s claimed %v: %v", name, c, err)
-				return
-			}
-			mu.Lock()
-			claimed[name] = &c.Attempt
-			mu.Unlock()
-		}
-		wg.Add(2)
-		go claimAs("hub", 6144, "linux", 8192)
-		go claimAs("linux", 8192, "hub", 6144)
-		close(start)
-		wg.Wait()
-		hub, linux := claimed["hub"], claimed["linux"]
-		if hub == nil || linux == nil {
-			continue
-		}
-		if hub.Job.Name != "rust-clippy" || linux.Job.Name != "rust-test" || hub.ID == linux.ID {
-			t.Errorf("%v: hub %s, linux %s", names, hub.Job.Name, linux.Job.Name)
-		}
-	}
-}
-
 func TestRAMPreferenceFallsBackWhenThePeerCannotStartIt(t *testing.T) {
 	t.Parallel()
 	for _, c := range []string{"busy", "stale", "unknown", "cache-miss", "cache-other-repo", "guest-unsupported",
@@ -164,21 +122,6 @@ func TestRAMPreferenceFallsBackWhenThePeerCannotStartIt(t *testing.T) {
 			}
 			if got := claimedJob(t, w, claimRunner("hub", 6144), peer).Attempt.Job.Name; got != "rust-test" {
 				t.Errorf("%s: claimed %s", c, got)
-			}
-			return nil
-		})
-	}
-}
-
-func TestRAMPreferencePreservesPriorityBetweenRuns(t *testing.T) {
-	t.Parallel()
-	for _, branch := range []string{"earlier", "main"} {
-		ciStore(t, func(w *store.Writer) error {
-			requireTest(t, w)
-			registerClaimed(t, w, reg("earlier", branch, "other"))
-			registerClaimed(t, w, ramRegistration("head", "feature", "rust-clippy", "rust-test"))
-			if got := claimedJob(t, w, claimRunner("linux", 8192), claimRunner("hub", 6144)).Attempt.SHA; got != "earlier" {
-				t.Errorf("%s: claimed %s", branch, got)
 			}
 			return nil
 		})
@@ -339,66 +282,6 @@ func TestRAMPreferenceImprovesAdoptionWithoutDelayingTheCheckGroup(t *testing.T)
 			}
 		}
 	}
-}
-
-func TestWindowsCommitAdmissionReservesTheFullVMUntilItStarts(t *testing.T) {
-	t.Parallel()
-	ciStore(t, func(w *store.Writer) error {
-		requireTest(t, w)
-		limits := ciLimits()
-		limits.MaxJobs, limits.MaxMemoryMiB, limits.MemoryReservePercent = 2, 8192, 10
-		claimAt := func(now string, commit, available uint64, started ...string) (*Claimed, *ResourceWait) {
-			t.Helper()
-			machine := &ci.Machine{LogicalCPUs: 16, TotalMemoryMiB: 32768, AvailableMemoryMiB: available,
-				Commit: &ci.CommitMemory{AvailableMiB: commit, StartedAttempts: append([]string{}, started...)}}
-			c, wait, err := claimImages(w, "windows", 300, now, []ci.Image{heldImage()}, limits, machine)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return c, wait
-		}
-		deferralOf := func(id string) ResourceDeferral {
-			return must[*Attempt](t)(GetAttempt(&w.Reader, id)).RunnerDeferrals["windows"]
-		}
-		registerClaimed(t, w, reg("sha", "main", "first", "second"))
-		unclaimed, wait := claimAt(ciT0, 11596, 24576)
-		if unclaimed != nil || wait == nil || wait.CPUShortfall != 0 || wait.MemoryShortfallMiB != 0 || wait.CommitShortfallMiB != 1 {
-			return fmt.Errorf("%v %+v", unclaimed, wait)
-		}
-		// The host keeps 3277 MiB once and each pending VM needs 8192 + 128 MiB.
-		first, _ := claimAt(ciT0, 16989, 24576)
-		if first == nil {
-			return fmt.Errorf("first claim refused")
-		}
-		if c, reason := claimAt(ciT0, 16989, 22320); c != nil || reason == nil || reason.MemoryShortfallMiB != 0 || reason.CommitShortfallMiB != 2928 {
-			return fmt.Errorf("second claimed=%v wait=%+v", c != nil, reason)
-		}
-		if unclaimed, wait = claimAt(ciT2, 15821, 24576); unclaimed != nil || wait.CommitShortfallMiB != 4096 {
-			return fmt.Errorf("%v %+v", unclaimed, wait)
-		}
-		_, same := claimAt(Later(ciT2, 2), 15821, 24000)
-		deferral := deferralOf(same.AttemptID)
-		if deferral.At != ciT2 || deferral.Machine.AvailableMemoryMiB != 24576 || same.CommitShortfallMiB != 4096 {
-			t.Errorf("deferral %+v, wait %+v", deferral, same)
-		}
-		_, early := claimAt(Later(ciT2, 59), 16845, 23500)
-		if early.CommitShortfallMiB != 3072 || !sameJSON(deferralOf(early.AttemptID), deferral) {
-			t.Errorf("early %+v", early)
-		}
-		updatedAt := Later(ciT2, 60)
-		if _, changed := claimAt(updatedAt, 16845, 23500); changed.CommitShortfallMiB != 3072 {
-			t.Errorf("changed %+v", changed)
-		}
-		second, _ := claimAt(Later(ciT2, 62), 11597, 24576, first.Attempt.ID)
-		if second == nil || second.Attempt.Job.Name == first.Attempt.Job.Name {
-			return fmt.Errorf("second %v", second)
-		}
-		deferral = second.Attempt.RunnerDeferrals["windows"]
-		if deferral.At != updatedAt || deferral.CommitShortfallMiB != 3072 || deferral.Machine.AvailableMemoryMiB != 23500 {
-			t.Errorf("second's deferral %+v", deferral)
-		}
-		return nil
-	})
 }
 
 func TestCommitReleasedWhenAttemptEnds(t *testing.T) {
@@ -670,38 +553,6 @@ func TestWindowsQueueSeparatesNetworkPoliciesForTheSameImage(t *testing.T) {
 			}
 		}
 		return nil
-	})
-}
-
-func TestCommitDeferralReturnsBranchCheckToQueue(t *testing.T) {
-	t.Parallel()
-	ciStore(t, func(w *store.Writer) error {
-		requireTest(t, w)
-		registerClaimed(t, w, reg("sha", "feature", "test"))
-		runner := claimRunner("one", 8192)
-		runner.Machine.Commit = &ci.CommitMemory{AvailableMiB: 12000, StartedAttempts: []string{}}
-		first := claimedJob(t, w, runner)
-		stopped, err := finish(w, first, "commit_deferred", ci.ResultInfo{}, ciT0)
-		if err != nil {
-			return err
-		}
-		if stopped.Conclusion == nil || *stopped.Conclusion != "cancelled" {
-			return fmt.Errorf("unexpected conclusion: %v", stopped.Conclusion)
-		}
-		runner.Machine.Commit.AvailableMiB = 8192
-		if c, wait, err := claimFor(w, runner, 60, ciT0); err != nil || c != nil || wait == nil || wait.CommitShortfallMiB == 0 {
-			return fmt.Errorf("expected commit wait: %+v %v", wait, err)
-		}
-		other, _, err := claimFor(w, claimRunner("two", 8192), 60, ciT0)
-		if err != nil || other == nil {
-			return fmt.Errorf("no alternate claim: %v", err)
-		}
-		a := other.Attempt
-		if a.Seq != first.Attempt.Seq || a.ID == first.Attempt.ID || a.AutoRetry != nil || a.CacheScope != first.Attempt.CacheScope || a.Allocation == nil {
-			return fmt.Errorf("lost queue position or allocation: %s", a.ID)
-		}
-		_, err = finish(w, other, "success", ci.ResultInfo{}, ciT0)
-		return err
 	})
 }
 

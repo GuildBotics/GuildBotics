@@ -296,7 +296,7 @@ func TestAnApprovedHeadAnswersForARequiredJobTheBaseGainsLater(t *testing.T) {
 
 	main := w.land("gain", runner, ".guildbotics-ci.toml", branviltest.RequiredPipeline("test", "lint"))
 	ciEqual(t, w.Checks(n).At("required_names"), []string{"test", "lint"}, "required_names")
-	if lint := branviltest.Check(t, w.Checks(n), "lint"); lint.S("conclusion") != "failure" {
+	if lint := branviltest.Check(t, w.Checks(n), "lint"); lint.S("conclusion") != "failure" || !strings.Contains(lint.S("details"), "defines no job named lint") {
 		t.Errorf("%v", lint)
 	}
 	checks := w.Blocker(n, "head_checks")

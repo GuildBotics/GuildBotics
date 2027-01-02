@@ -35,6 +35,14 @@ func TestARevokedTokenNoLongerOpensTheApiOrGit(t *testing.T) {
 	if _, err := branviltest.GitHTTP(t, w.Work, "mira", token, "ls-remote", remote); err != nil {
 		t.Fatalf("Git with the issued token: %v", err)
 	}
+	// Keep the issued ID, but use the secret of another valid token.
+	wrong := strings.TrimSuffix(token, tokenSecret(t, token)) + tokenSecret(t, w.Rowan)
+	if status, _ := w.Get("/me", wrong); status != 401 {
+		t.Errorf("wrong secret at the API: %d", status)
+	}
+	if _, err := branviltest.GitHTTP(t, w.Work, "mira", wrong, "ls-remote", remote); err == nil {
+		t.Error("Git accepted a different secret for the issued ID")
+	}
 	// Another member cannot revoke it; mira can.
 	if status, v := w.Delete("/members/mira/tokens/"+issued.S("id"), w.Rowan); status != 403 {
 		t.Errorf("rowan revokes mira's token: %d %v", status, v)

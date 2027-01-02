@@ -172,38 +172,6 @@ func TestEqualUpdateTimesPageByDescendingNumberWithoutLosingTies(t *testing.T) {
 	}
 }
 
-func TestTicketAndPullMutationsPublishTheAuthenticatedActor(t *testing.T) {
-	t.Parallel()
-	a, c, repo, p := pullFixture(t)
-	putPulls(t, a, p)
-	sub := a.Events.Subscribe()
-	defer sub.Cancel()
-	expect := func(kind string, actor MemberKind) {
-		t.Helper()
-		notice, ok := sub.Next(t.Context())
-		if !ok || notice.Change.Kind != kind || notice.Change.Actor == nil || *notice.Change.Actor != actor {
-			t.Fatalf("expected a %s event by %s: %+v", kind, actor, notice)
-		}
-	}
-	for _, kind := range []MemberKind{MemberOwner, MemberAgent} {
-		c.member.Kind = kind
-		if _, err := a.addPullComment(c, repo.Path, 1, NewComment{Body: "A comment"}); err != nil {
-			t.Fatal(err)
-		}
-		expect("pull", kind)
-		ticket, err := a.createTicket(c, repo.Path, NewTicket{Title: "Wake attribution"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		expect("ticket", kind)
-		expect("board", kind)
-		if _, err := a.addComment(c, repo.Path, ticket.Key, NewComment{Body: "Another comment"}); err != nil {
-			t.Fatal(err)
-		}
-		expect("ticket", kind)
-	}
-}
-
 func statement(id, author, at string, meta bool, reactors ...string) CommentView {
 	c := CommentView{ID: id, Author: author, Body: "b", CreatedAt: at, URL: "u#" + id}
 	if meta {
