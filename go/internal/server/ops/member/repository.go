@@ -179,7 +179,7 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 		}
 	case "pr create", "pr update":
 		return s.pullWrite(getAgent)
-	case "pr comment", "pr review", "pr review-comment", "pr reply", "pr reaction add", "pr artifact download", "checks retry":
+	case "pr comment", "pr review", "pr review-comment", "pr reply", "pr reaction add", "pr artifact download", "pr attachment download", "checks retry":
 		var inline branvil.NewInline
 		if p.Name == "pr review-comment" {
 			var err error
@@ -212,6 +212,12 @@ func (s *session) repository(request protocol.MemberRequest, incoming io.Reader)
 				return answer{}, err
 			}
 			return downloaded(download, p.Text("dest"), []string{}), nil
+		case "pr attachment download":
+			download, err := agent.PullAttachment(s.ctx, writeURL, p.Text("id"), protocol.MaxMemberAttachment)
+			if err != nil {
+				return answer{}, err
+			}
+			return downloaded(download, p.Text("dest"), []string{download.Metadata.Name, download.Metadata.ID}), nil
 		default:
 			url, err := agent.RetryJob(s.ctx, p.Text("job-url"), branvil.RunnerSelection{Runner: p.Optional("runner"), ExcludeRunners: p.List("exclude-runner")})
 			return answer{payload: map[string]any{"url": url}}, err

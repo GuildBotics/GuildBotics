@@ -86,8 +86,9 @@ var groups = map[string]string{
 	"checks":            "Await CI checks or retry a job.",
 	"git":               "Read repositories and prepare, commit, push, and publish member workspaces.",
 	"memory":            "Record, recall, and maintain member memory documents.",
-	"pr":                "Read, open, update, comment on, and review pull requests, react to their comments and reviews, and download their CI artifacts.",
+	"pr":                "Read, open, update, comment on, and review pull requests, react to their comments and reviews, and download their attachments and CI artifacts.",
 	"pr artifact":       "CI artifact operations.",
+	"pr attachment":     "Attachment operations.",
 	"pr reaction":       "Reactions to pull request comments and reviews.",
 	"repo-info":         "Read information about the repository as a whole.",
 	"task":              "Send instructions, pause or resume work from chat, and manage run completion records.",
@@ -266,7 +267,7 @@ func (c Command) Content(stdin string) (*string, error) {
 func (c Command) Plan() Plan {
 	p := Plan{
 		Arguments: c.rewritten, OutputFormat: c.Text("format"),
-		Download:    c.Name == "pr artifact download" || c.Name == "ticket attachment download",
+		Download:    c.Name == "pr artifact download" || c.Name == "pr attachment download" || c.Name == "ticket attachment download",
 		Memory:      strings.HasPrefix(c.Name, "memory "),
 		ContentFile: c.Optional("content-file"), FileSource: c.fileSource,
 		Stdin: c.Has("content-file") || c.Flag("content-stdin"),

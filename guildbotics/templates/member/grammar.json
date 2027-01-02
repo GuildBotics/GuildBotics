@@ -1548,6 +1548,41 @@
     "content_required": false,
     "help": "Download and extract a size-limited CI artifact of the PR's head; remove repository files after inspection."
   },
+  "pr attachment download": {
+    "options": [
+      {
+        "spelling": "--person",
+        "required": true
+      },
+      {
+        "spelling": "--url",
+        "required": true,
+        "help": "Pull request URL."
+      },
+      {
+        "spelling": "--id",
+        "required": true,
+        "help": "The id the PR's pull_request_attachments read gave the attachment."
+      },
+      {
+        "spelling": "--dest",
+        "default": ".",
+        "path": "download",
+        "help": "Directory to write the file into. Defaults to the current directory. Remove downloaded files after reading when this is inside a repository."
+      },
+      {
+        "spelling": "--format",
+        "default": "json",
+        "choices": [
+          "json",
+          "markdown"
+        ]
+      }
+    ],
+    "read_only": true,
+    "content_required": false,
+    "help": "Download a size-limited file the PR's body refers to, by the id its pull_request_attachments read gave it, as a file of the destination named as it was attached; remove repository files after reading."
+  },
   "ticket attachment download": {
     "options": [
       {
@@ -1592,7 +1627,7 @@
       {
         "spelling": "--repo",
         "required": true,
-        "help": "Ticket repository path, for example acme/demo."
+        "help": "Repository path of the ticket or PR, for example acme/demo."
       },
       {
         "spelling": "--file",
@@ -1607,12 +1642,12 @@
           "json",
           "markdown"
         ],
-        "help": "JSON includes the file URL and Markdown. Markdown prints only the snippet. Paste the snippet into the content of ticket create, ticket update, or ticket comment."
+        "help": "JSON includes the file URL and Markdown. Markdown prints only the snippet. Paste the snippet into the content of ticket create, ticket update, ticket comment, pr create, or pr update."
       }
     ],
     "read_only": false,
     "content_required": false,
-    "help": "Upload a file to the ticket repository. Markdown embeds PNG, JPEG, GIF, and WebP images and links to other files for download."
+    "help": "Upload a file to the repository of the ticket or PR. Markdown embeds PNG, JPEG, GIF, and WebP images and links to other files for download. A file that no ticket body, ticket comment, or PR body refers to is deleted a day after its upload."
   },
   "ticket reaction add": {
     "options": [
@@ -1993,6 +2028,7 @@
         "required": true,
         "choices": [
           "pull_requests",
+          "pull_request_attachments",
           "pull_request_comments",
           "pull_request_reviews",
           "pull_request_files",
@@ -2025,7 +2061,7 @@
         ]
       }
     ],
-    "help": "Read one bounded page of a PR's resource: pull_requests, pull_request_comments (conversation comments), pull_request_reviews, pull_request_files, pull_request_threads (each with all of its comments), or pull_request_readiness. Collections accept page_size (1-100). Readiness accepts failed_logs (boolean) and log_tail_bytes (1-65536, default 65536). Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
+    "help": "Read one bounded page of a PR's resource: pull_requests, pull_request_attachments (the files its body refers to: id, name, media_type, size), pull_request_comments (conversation comments), pull_request_reviews, pull_request_files, pull_request_threads (each with all of its comments), or pull_request_readiness. Collections accept page_size (1-100). Readiness accepts failed_logs (boolean) and log_tail_bytes (1-65536, default 65536). Results contain the items and continuation; reuse identical conditions for the next page. HTTP methods, headers, and GraphQL are not accepted."
   },
   "repo-info read": {
     "read_only": true,

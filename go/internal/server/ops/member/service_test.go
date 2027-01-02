@@ -902,6 +902,35 @@ func TestMemberReadsPullFeedbackAndRepliesToTheRoot(t *testing.T) {
 	}
 }
 
+func TestMemberDownloadsTheAttachmentsOfAPullBody(t *testing.T) {
+	e := newGitEntry(t)
+	e.branch("change", "note.txt", "new\n")
+	author := e.s.Branvil.Agent("acme", "ben", "Ben", nil)
+	defer author.Close()
+	name := "after.png"
+	file, err := author.UploadAttachment(t.Context(), gitRepo, &name, []byte("\x89PNG\r\n\x1a\nafter"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pull, err := author.CreatePull(t.Context(), gitRepo, branvil.NewPull{Head: "change", Title: "Change", Body: "![after](" + file.URL + ")"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := responseObject(t, e.operation(nil, "", "pr", "read", "--subject", pull.View.URL, "--resource", "pull_request_attachments"))
+	listed := asObject(page["items"].([]any)[0])
+	dest := t.TempDir()
+	download := e.s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{
+		"pr", "attachment", "download", "--person", "alex", "--url", pull.View.URL, "--id", textAt(listed, "id"), "--dest", dest, "--format", "json",
+	}}, false, nil, nil)
+	if meta := responseObject(t, download.Result); meta["name"] != name || string(download.Payload) != "\x89PNG\r\n\x1a\nafter" {
+		t.Fatal(meta, download.Payload)
+	}
+	target := asObject(download.Result.Metadata["download"])
+	if target["destination"] != dest || !slices.Equal(target["attachment"].([]string), []string{name, file.ID}) {
+		t.Fatal(target)
+	}
+}
+
 func TestGuestDownloadReportsItsStartFailureWithoutOpeningHostPaths(t *testing.T) {
 	s := memberFixture(t, true)
 	upload := s.Execute(t.Context(), protocol.MemberRequest{Arguments: []string{
