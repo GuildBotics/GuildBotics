@@ -110,6 +110,34 @@ func (a *Agent) LocalTicketLinks(p *PullView) []LinkView {
 	return links
 }
 
+// RepairMerged reports whether pull reached the branch that the repair ticket
+// restores and no failure reported on the ticket includes the merge.
+func (a *Agent) RepairMerged(ctx context.Context, pull *PullView, ticket string) (bool, error) {
+	path, key, err := a.item(ticket, "tickets")
+	if err != nil {
+		return false, err
+	}
+	return agentCall(ctx, a, "repair_merged", func(c *caller) (bool, error) {
+		branch, err := a.ticketBase(c, path, key)
+		if err != nil || pull.MergeSHA == nil || pull.Repository != path || pull.Base != branch {
+			return false, err
+		}
+		repo, err := a.app.visible(c, path)
+		if err != nil {
+			return false, err
+		}
+		t, err := read(a.app.Store, func(r *store.Reader) (*Ticket, error) {
+			_, t, err := ticketByKey(r, repo, key)
+			return t, err
+		})
+		if err != nil || t.Repair == nil {
+			return false, err
+		}
+		failed, err := a.app.git.ancestor(ctx, a.app.Layout.RepoDir(path), *pull.MergeSHA, t.Repair.Reported)
+		return !failed, err
+	})
+}
+
 func (a *Agent) TicketBase(ctx context.Context, repo, key string) (string, error) {
 	if err := agentRepo(repo); err != nil {
 		return "", err

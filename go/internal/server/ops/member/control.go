@@ -535,17 +535,14 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		if err != nil {
 			return nil, err
 		}
-		if pull.State != "open" {
-			continue
-		}
-		if needsRepairPull {
-			linked, err := s.linksRepairTicket(code.LocalTicketLinks(pull))
+		if needsRepairPull && (pull.State == "open" || pull.Merged) {
+			repairs, err := s.repairs(code, pull)
 			if err != nil {
 				return nil, err
 			}
-			needsRepairPull = !linked
+			needsRepairPull = !repairs
 		}
-		if !strings.EqualFold(pull.Author, inv.PersonID) {
+		if pull.State != "open" || !strings.EqualFold(pull.Author, inv.PersonID) {
 			continue
 		}
 		report, err := code.Readiness(s.ctx, url, false, branvil.MaxAgentLogTail)
@@ -560,20 +557,36 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 	return results, nil
 }
 
-// Unlike patrol, completion still counts a repair ticket closed by verification during the run.
-func (s *session) linksRepairTicket(links []branvil.LinkView) (bool, error) {
+// repairs reports whether pull is an open repair, or a merged one of this work
+// whose ticket has closed or has no reported failure that includes the merge.
+// A pull request can merge, and verification can close its ticket, at any time
+// around a run.
+func (s *session) repairs(code *branvil.Agent, pull *branvil.PullView) (bool, error) {
 	tickets, err := s.agent("ticket_service")
 	if err != nil {
 		return false, err
 	}
 	defer tickets.Close()
-	for _, link := range links {
+	for _, link := range code.LocalTicketLinks(pull) {
 		ticket, err := tickets.TicketView(s.ctx, link.URL)
 		if err != nil {
 			return false, err
 		}
-		if ticket.Repair {
+		if !ticket.Repair {
+			continue
+		}
+		if pull.State == "open" {
 			return true, nil
+		}
+		if inv := s.invocation; link.URL != inv.WorkIdentity && pull.URL != inv.WorkIdentity {
+			continue
+		}
+		if ticket.State != "open" {
+			return true, nil
+		}
+		merged, err := code.RepairMerged(s.ctx, pull, link.URL)
+		if err != nil || merged {
+			return merged, err
 		}
 	}
 	return false, nil
