@@ -157,61 +157,6 @@ func TestEnvironmentImageDeclareOfAnImageNotHeldShowsTheManagedCLIsLoadCommand(t
 	}
 }
 
-func TestEnvironmentStatusRetainsSnapshotRetryDeadline(t *testing.T) {
-	t.Parallel()
-	env := cliTestEnv(t).With("LANGUAGE", "en", "TZ", "UTC")
-	root := filepath.Join(env.Home, "workspace")
-	writeFixture(t, filepath.Join(root, workspaceProject), "name: Fixture\n", 0600)
-	pkg, err := filepath.Abs("../../../guildbotics")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range vm.RuntimeFiles(filepath.Join(env.Home, ".guildbotics", "data", "msb")) {
-		writeFixture(t, path, "runtime", 0755)
-	}
-	writeFixture(t, filepath.Join(root, ".guildbotics", "config", "intelligences", "agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n", 0600)
-	status := func(format string) string {
-		cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", root, "status", "--format", format)
-		cmd.Dir = pkg
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
-		if err != nil {
-			t.Fatalf("%v stdout=%q stderr=%q", err, out, stderr.String())
-		}
-		return string(out)
-	}
-	var result struct {
-		Snapshot struct {
-			Name    string `json:"name"`
-			RetryAt uint64 `json:"next_retry_at"`
-		} `json:"snapshot"`
-	}
-	read := func() {
-		out := status("json")
-		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Snapshot.Name == "" {
-			t.Fatalf("%v %s", err, out)
-		}
-	}
-	read()
-	marker := filepath.Join(environment.SnapshotsDir(root), result.Snapshot.Name+".failed")
-	writeFixture(t, marker, "fixture", 0600)
-	at := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(marker, at, at); err != nil {
-		t.Fatal(err)
-	}
-	read()
-	if result.Snapshot.RetryAt != uint64(at.Add(10*time.Minute).UnixMilli()) {
-		t.Fatalf("%+v %s", result, status("json"))
-	}
-	for language, caption := range map[string]string{"en": "Next automatic build: ", "ja": "次の自動作成: "} {
-		env = env.With("LANGUAGE", language)
-		if out := status("markdown"); !strings.Contains(out, caption+"2026-11-17T00:10:00+00:00") {
-			t.Fatal(out)
-		}
-	}
-}
-
 // A crash leaves the exec logs of a microVM, which an earlier release wrote
 // logins into: the next command that opens the runtime removes them, and
 // leaves those of other microVMs of the same runtime home.
@@ -319,8 +264,11 @@ func TestEnvironmentStatusTellsWhenAFailedBuildIsTriedAgain(t *testing.T) {
 		status.Snapshot.Detail != "the download failed" || status.Snapshot.RetryAt != float64(ended.Add(10*time.Minute).UnixMilli()) {
 		t.Errorf("%d %v %s", code, err, out)
 	}
-	if out, code := run("status"); code != 0 || !strings.Contains(out, "2026-11-12T00:10:00") {
-		t.Errorf("%d %s", code, out)
+	for language, caption := range map[string]string{"en": "Next automatic build: ", "ja": "次の自動作成: "} {
+		run := environmentCLI(t, env.With("LANGUAGE", language), workspace)
+		if out, code := run("status"); code != 0 || !strings.Contains(out, caption+"2026-11-12T00:10:00+00:00\n") {
+			t.Errorf("%s: %d %s", language, code, out)
+		}
 	}
 }
 
