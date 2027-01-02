@@ -1,4 +1,5 @@
 import { Button, Card as Surface, Group, Text } from "@mantine/core";
+import { useDocumentVisibility } from "@mantine/hooks";
 import { FilePlus } from "lucide-react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -18,11 +19,23 @@ import { hasFilter, NO_FILTER, type CardFilter } from "./board/ordering";
 import type { Change, Edit } from "./relations/edits";
 import { Figure } from "./relations/Figure";
 import type { Addition, PickupTag } from "./relations/RelationCard";
-import { buildGraph, directRelations, isFresh, type Level } from "./relations/graph";
+import { buildGraph, directRelations, type Level } from "./relations/graph";
 import { pickupOrders, placements, reordered, type PickupRow } from "./relations/pickup";
 import { PickupPanel, reasonText, type Drop } from "./relations/PickupPanel";
 import { AttentionCorner } from "../../ui/AttentionDot";
-import { storedRefs, useTicketAttention } from "./relations/attention";
+import { useTicketAttention } from "./relations/attention";
+
+/** Ticket references kept in the browser. */
+function storedRefs(stored: string | null): Set<string> {
+  try {
+    const refs: unknown = JSON.parse(stored ?? "[]");
+    return new Set(
+      Array.isArray(refs) ? refs.filter((r): r is string => typeof r === "string") : [],
+    );
+  } catch {
+    return new Set();
+  }
+}
 
 /** A relation written: what it changes, and where a refusal of it is said. */
 interface Write {
@@ -211,27 +224,23 @@ export function RelationsView({ workspace }: { workspace: string }) {
   // Decide once, from the unfiltered open tickets, after the first successful read.
   const [side, setPanel] = useState<Panel | "fresh" | null>();
   if (side === undefined && openCards.data) setPanel(openItems.length ? null : "fresh");
-  const { seen, unseen, awaiting, keepSeen } = useTicketAttention(workspace);
-  // Of the cards shown, so that a row marked as seen is never forgotten at once.
-  const fresh = useMemo(() => new Set(cards.filter(isFresh).map(ticketRef)), [cards]);
+  const { unseen, awaiting } = useTicketAttention(workspace);
   const [marked, setMarked] = useState(new Set<string>());
-  const canPrune =
-    openCards.isSuccess &&
-    !openCards.isFetching &&
-    complete &&
-    required.isSuccess &&
-    !required.isFetching;
-  const showingFresh = side === "fresh" && boardQuery.isSuccess;
-  // Only displayed rows count as seen. Keep their dots for this opening of the panel.
-  const added = useMemo(
-    () => (showingFresh ? graph.fresh.map(ticketRef).filter((ref) => !seen.has(ref)) : []),
-    [showingFresh, graph.fresh, seen],
-  );
+  const inFront = useDocumentVisibility() === "visible";
+  // Only rows displayed on the screen in front count as seen. Keep their dots for this opening of
+  // the panel.
+  const showingFresh = side === "fresh" && boardQuery.isSuccess && inFront;
+  const added = showingFresh ? graph.fresh.filter((c) => !c.seen).map(ticketRef) : [];
   if (added.some((ref) => !marked.has(ref))) setMarked(new Set([...marked, ...added]));
+  const { mutate: markSeen } = useMutation({
+    mutationFn: (refs: string[]) => api.workspaces.markSeen(workspace, refs),
+    onSuccess: refresh,
+  });
+  // Written when the rows displayed as unseen change: a failed write is not repeated until then.
+  const unseenRows = added.join("\n");
   useEffect(() => {
-    const kept = [...seen].filter((ref) => !canPrune || fresh.has(ref));
-    if (added.length || kept.length !== seen.size) keepSeen(JSON.stringify([...kept, ...added]));
-  }, [added, seen, fresh, canPrune, keepSeen]);
+    if (unseenRows) markSeen(unseenRows.split("\n"));
+  }, [unseenRows, markSeen]);
 
   const panel = side === "fresh" ? null : side;
   /** A row being moved, shown before it is written (and until the cards are read again after). */

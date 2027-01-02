@@ -237,6 +237,12 @@ async function fixture(
       const showClosed =
         withContext && new URL(route.request().url()).searchParams.get("state") === "all";
       await route.fulfill({ json: pageOf(showClosed ? [...cards, closed] : cards) });
+    } else if (path.endsWith("/board/seen")) {
+      const { tickets } = route.request().postDataJSON() as { tickets: string[] };
+      cards = cards.map((card) =>
+        tickets.includes(`${card.repository}#${card.key}`) ? { ...card, seen: true } : card,
+      );
+      await route.fulfill({ status: 204 });
     } else if (path.endsWith("/tickets/6/board")) {
       await route.fulfill({
         status: 409,

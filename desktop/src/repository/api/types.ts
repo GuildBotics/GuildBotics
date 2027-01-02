@@ -202,6 +202,8 @@ export interface PullSummary {
 
 export interface Card extends Ticket {
   awaiting_start: boolean;
+  /** Whether the owner has seen it in the new tickets panel, on any screen. */
+  seen: boolean;
   pull_requests: PullSummary[];
 }
 

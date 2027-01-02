@@ -71,6 +71,10 @@ func (e *Events) Expect(expected ...map[string]any) {
 	}
 }
 
+// Received is whether change, as Expect takes it, has arrived by the last
+// change Expect waited for.
+func (e *Events) Received(change map[string]any) bool { return HasChange(e.seen.String(), change) }
+
 // Close ends the subscription.
 func (e *Events) Close() { e.closer() }
 

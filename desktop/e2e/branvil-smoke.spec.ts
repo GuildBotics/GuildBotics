@@ -98,11 +98,17 @@ test("creates a ticket, moves it from the new tickets panel, and persists the mo
   await expect(page.getByRole("option", { name: /^(Done|完了)$/ })).toHaveCount(0);
   await newOption.click();
   await dialog.getByRole("textbox", { name: /^(Title|タイトル)$/ }).fill(title);
+  const seen = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/v1/workspaces/acme/board/seen",
+  );
   await dialog.getByRole("button", { name: /^(Create ticket|チケットを作成)$/ }).click();
   const card = page.getByRole("article", { name: new RegExp(title) });
   const row = page.getByRole("listitem").filter({ hasText: title });
   await expect(row).toBeInViewport({ ratio: 0.9 });
   await expect(card).toHaveCount(0);
+  // Displayed in the panel, it is seen on every screen.
+  expect((await seen).ok()).toBe(true);
+  await expect(page.getByRole("button", { name: /^(New|新規) \d+$/ })).toHaveAccessibleDescription("");
 
   // One representative write journey; drag and assignment branches live in component tests.
   const saved = page.waitForResponse(

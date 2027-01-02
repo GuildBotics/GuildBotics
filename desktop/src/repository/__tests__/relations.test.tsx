@@ -2,8 +2,8 @@ import { unavailable } from "./retry";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import type { Card, TicketRef } from "../api/types";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { ticketRef, type Card, type TicketRef } from "../api/types";
+import { apiError, fakeApi, json, type Recorded, renderApp, SESSION } from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose, pickFromMenu } from "../test/mantine";
 import { narrowScreen } from "../test/media";
@@ -41,12 +41,15 @@ const CARDS: Card[] = [
   card("5", "done"),
 ];
 
+const SEEN = "/api/v1/workspaces/acme/board/seen";
+
 type Routes = Parameters<typeof fakeApi>[0];
 
 function routes(
   cards: { open: Card[]; all?: Card[] } = { open: CARDS },
   extra: Routes = {},
 ): Routes {
+  const seen = new Set<string>();
   return {
     "GET /api/v1/session": json(200, SESSION),
     "GET /api/v1/workspaces": json(200, { items: [WORKSPACE], next_cursor: null }),
@@ -56,9 +59,15 @@ function routes(
     "GET /api/v1/repos": json(200, { items: [], next_cursor: null }),
     "GET /api/v1/workspaces/acme/board/cards": (req) =>
       json(200, {
-        items: req.search.includes("state=all") ? (cards.all ?? cards.open) : cards.open,
+        items: (req.search.includes("state=all") ? (cards.all ?? cards.open) : cards.open).map(
+          (c) => (seen.has(ticketRef(c)) ? { ...c, seen: true } : c),
+        ),
         next_cursor: null,
       }),
+    [`PUT ${SEEN}`]: (req) => {
+      for (const ref of (req.body as { tickets: string[] }).tickets) seen.add(ref);
+      return json(204, null);
+    },
     ...extra,
   };
 }
@@ -777,7 +786,9 @@ describe("relations", () => {
     expect(mode.closest(".mantine-Indicator-root")).toHaveAttribute("title", "1 awaiting start");
     expect(screen.getByRole("button", { name: "New 1" })).toHaveAccessibleDescription("1 unseen");
     await toggleFresh(user);
-    expect(entry).toHaveAccessibleName(/^Ticket management ?1 awaiting start$/);
+    await waitFor(() =>
+      expect(entry).toHaveAccessibleName(/^Ticket management ?1 awaiting start$/),
+    );
     await toggleFresh(user);
     expect(screen.queryByRole("article", { name: /Title of 2/ })).not.toBeInTheDocument();
     await choose(user, "Mode", "Non-interactive only");
@@ -815,14 +826,14 @@ describe("relations", () => {
     await waitFor(() => expect(button).toHaveAccessibleDescription("2 unseen"));
     expect(entry).toHaveAccessibleName(/^Ticket management ?2 unseen$/);
     await user.click(button);
-    expect(entry).toHaveAccessibleName("Ticket management");
+    await waitFor(() => expect(entry).toHaveAccessibleName("Ticket management"));
     const dots = () => within(freshPanel()).queryAllByRole("img", { name: "Unseen" });
     expect(dots()).toHaveLength(2);
     expect(dots()[0]).toHaveAttribute("title", "Unseen");
     expect(button).toHaveAccessibleDescription("");
     arrive("8");
     await waitFor(() => expect(dots()).toHaveLength(3));
-    expect(button).toHaveAccessibleDescription("");
+    await waitFor(() => expect(button).toHaveAccessibleDescription(""));
     await user.click(button);
     await user.click(button);
     expect(dots()).toHaveLength(0);
@@ -835,43 +846,67 @@ describe("relations", () => {
     expect(freshRow("9")).toContainElement(dots()[0]!);
   });
 
-  it("remembers a displayed ticket that the earlier read of the open tickets lacks", async () => {
-    window.localStorage.setItem("branvil.relations.includeClosed", "true");
-    const all = [...CARDS, card("6", "new")];
-    fakeApi(routes({ open: CARDS, all }));
-    await shown();
-    const kept = vi.spyOn(Storage.prototype, "setItem");
-    await toggleFresh(userEvent.setup());
-    expect(freshRow("6")).toBeVisible();
-    const key = "branvil.relations.seen.acme";
-    expect(kept.mock.calls.filter(([k]) => k === key)).toEqual([
-      [key, JSON.stringify(["acme/demo#6"])],
-    ]);
+  it("clears the dots once the new tickets were seen on another screen", async () => {
+    const open = [...CARDS, card("6", "new")];
+    fakeApi(routes({ open }));
+    const { client } = renderApp("/workspaces/acme/task-flow");
+    const button = await screen.findByRole("button", { name: "New 1" });
+    expect(button).toHaveAccessibleDescription("1 unseen");
+    const entry = screen.getByRole("link", { name: /^Ticket management ?1 unseen$/ });
+    open[open.length - 1] = card("6", "new", { seen: true });
+    act(() => applyChange({ kind: "board", path: "acme", id: "" }, client));
+    await waitFor(() => expect(button).toHaveAccessibleDescription(""));
+    expect(entry).toHaveAccessibleName("Ticket management");
   });
 
-  it("prunes seen tickets only after a successful read of the open tickets", async () => {
-    const key = "branvil.relations.seen.acme";
-    const saved = JSON.stringify(["acme/demo#6", "acme/demo#7"]);
-    window.localStorage.setItem(key, saved);
+  it("leaves tickets that arrive behind another window unseen until the screen is in front again", async () => {
+    const visibility = vi.spyOn(document, "visibilityState", "get");
+    const show = (state: DocumentVisibilityState) => {
+      visibility.mockReturnValue(state);
+      fireEvent(document, new Event("visibilitychange"));
+    };
+    const open = [...CARDS];
+    const fake = fakeApi(routes({ open }));
+    const { client } = renderApp("/workspaces/acme/task-flow");
+    await toggleFresh(userEvent.setup());
+    show("hidden");
+    open.push(card("6", "new"));
+    act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "6" }, client));
+    const button = await screen.findByRole("button", { name: "New 1" });
+    expect(freshRow("6")).toBeInTheDocument();
+    expect(button).toHaveAccessibleDescription("1 unseen");
+    expect(fake.calls("PUT", SEEN)).toHaveLength(0);
+    show("visible");
+    await waitFor(() => expect(button).toHaveAccessibleDescription(""));
+    expect(fake.calls("PUT", SEEN).map((r) => r.body)).toEqual([{ tickets: ["acme/demo#6"] }]);
+    expect(within(freshRow("6")).getByRole("img", { name: "Unseen" })).toBeVisible();
+  });
+
+  it("keeps a ticket unseen when recording it fails, and records it when it is displayed again", async () => {
+    const user = userEvent.setup();
+    const cards = { open: [...CARDS, card("6", "new")] };
+    const working = routes(cards);
     let failed = true;
-    fakeApi(
-      routes(undefined, {
-        "GET /api/v1/workspaces/acme/board/cards": () =>
-          failed
-            ? apiError(500, "internal", "The board could not be read.")
-            : json(200, {
-                items: [...CARDS, card("6", "new"), card("7", "ready")],
-                next_cursor: null,
-              }),
-      }),
-    );
-    renderApp("/workspaces/acme/task-flow");
-    const retry = await screen.findByRole("button", { name: "Retry" });
-    expect(window.localStorage.getItem(key)).toBe(saved);
+    const fake = fakeApi({
+      ...working,
+      [`PUT ${SEEN}`]: (req) =>
+        failed
+          ? apiError(500, "internal", "The ticket could not be written.")
+          : (working[`PUT ${SEEN}`] as (r: Recorded) => ReturnType<typeof json>)(req),
+    });
+    const { client } = renderApp("/workspaces/acme/task-flow");
+    const button = await screen.findByRole("button", { name: "New 1" });
+    await user.click(button);
+    await waitFor(() => expect(fake.calls("PUT", SEEN)).toHaveLength(1));
+    // Reading the cards again does not repeat the write.
+    await act(() => client.invalidateQueries({ queryKey: ["board"] }));
+    expect(button).toHaveAccessibleDescription("1 unseen");
+    expect(fake.calls("PUT", SEEN)).toHaveLength(1);
     failed = false;
-    await userEvent.click(retry);
-    expect(await screen.findByRole("button", { name: "New 1" })).toHaveAccessibleDescription("");
-    expect(window.localStorage.getItem(key)).toBe(JSON.stringify(["acme/demo#6"]));
+    await user.click(button);
+    await user.click(button);
+    await waitFor(() => expect(button).toHaveAccessibleDescription(""));
+    expect(fake.calls("PUT", SEEN)).toHaveLength(2);
   });
 
   it("keeps hidden tickets unseen until they appear in the panel", async () => {
@@ -883,13 +918,13 @@ describe("relations", () => {
     const button = screen.getByRole("button", { name: "New 1" });
     expect(button).toHaveAccessibleDescription("2 unseen");
     await user.click(button);
-    expect(button).toHaveAccessibleDescription("1 unseen");
+    await waitFor(() => expect(button).toHaveAccessibleDescription("1 unseen"));
     await user.click(button);
     await user.clear(input);
     await user.click(button);
     expect(within(freshRow("6")).queryByRole("img", { name: "Unseen" })).toBeNull();
     expect(within(freshRow("7")).getByRole("img", { name: "Unseen" })).toBeVisible();
-    expect(button).toHaveAccessibleDescription("");
+    await waitFor(() => expect(button).toHaveAccessibleDescription(""));
   });
 
   it("filters the panel without changing the chosen visibility even with no matches", async () => {
@@ -1658,7 +1693,9 @@ describe("relations: order and new tickets", () => {
       ...(before ? [["PUT", path + "/board", { lane: "ready", before }]] : []),
     ];
     const sent = () =>
-      fake.requests.filter((r) => r.method !== "GET").map((r) => [r.method, r.path, r.body]);
+      fake.requests
+        .filter((r) => r.method !== "GET" && r.path !== SEEN)
+        .map((r) => [r.method, r.path, r.body]);
     await waitFor(() => expect(sent()).toHaveLength(writes.length));
     await settled("7");
     expect(sent()).toEqual(writes);
@@ -1781,7 +1818,7 @@ describe("relations: order and new tickets", () => {
     expect(within(anchor("4")).getByRole("status")).toHaveTextContent("Drop next to a Ready card");
     fireEvent.dragEnd(ready);
     expect(within(anchor("4")).getByRole("status")).toHaveTextContent("Drop next to a Ready card");
-    expect(fake.requests.some((r) => r.method === "PUT")).toBe(false);
+    expect(fake.requests.some((r) => r.method === "PUT" && r.path !== SEEN)).toBe(false);
   });
 
   it("opens on an empty board and stays open after the first creation", async () => {

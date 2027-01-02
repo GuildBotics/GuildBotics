@@ -246,6 +246,9 @@ export const workspaces = {
   /** The board's cards without their comments (the board does not show them); `state` defaults to open. */
   cards: (workspace: string, state: "open" | "all", lane?: Lane) =>
     getAll<Card>(`/workspaces/${enc(workspace)}/board/cards`, { state, lane, comments: "none" }),
+  /** Records that the owner has seen the tickets, each named by its `ticketRef`. */
+  markSeen: (workspace: string, tickets: string[]) =>
+    request<unknown>("PUT", `/workspaces/${enc(workspace)}/board/seen`, { body: { tickets } }),
   ownerPulls: (workspace: string) =>
     get<{ items: OwnerPulls[] }>(`/workspaces/${enc(workspace)}/owner-pulls`),
 };
