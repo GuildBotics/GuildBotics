@@ -32,7 +32,6 @@ type previousRun struct {
 // JobHistory reads sha's job history; nil when Git or the store cannot say
 // (logged).
 func (a *App) JobHistory(ctx context.Context, repo *Repo, sha string) *JobHistory {
-	a.ci.historyReads.Add(1)
 	out, err := a.git.runOK(ctx, a.Layout.RepoDir(repo.Path), "rev-list", "--first-parent",
 		fmt.Sprintf("--max-count=%d", admissionDepth+1), sha)
 	if err != nil {

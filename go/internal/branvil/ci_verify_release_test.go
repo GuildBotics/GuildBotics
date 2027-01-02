@@ -420,6 +420,7 @@ func TestNarrowingFindsTheFirstFailureAndKeepsVerifiedChecks(t *testing.T) {
 		}
 		finishAs(runner, t, probe, conclusion)
 		if i == 0 {
+			w.Want(409, "POST", w.RepoPath()+"/jobs/"+probe.S("attempt_id")+"/retry", w.Owner, map[string]any{})
 			w.Restart()
 			runner = bt.RunnerAt(t, w.URL, runner.Token)
 		}

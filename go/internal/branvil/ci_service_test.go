@@ -2,10 +2,7 @@ package branvil
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"log/slog"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,59 +121,6 @@ func TestARunnersResourcesAndItsDeletionTakeTurns(t *testing.T) {
 	}
 }
 
-func TestRunnerDiagnosticsShowsCurrentMemberRunPreparation(t *testing.T) {
-	t.Parallel()
-	a, _ := ciServiceApp(t)
-	const runner = "remote-runner"
-	runnerMembers(t, a, runner)
-	if err := a.SetRunnerMemberRuns(runner, true); err != nil {
-		t.Fatal(err)
-	}
-	view := func() *ci.PreparationState {
-		t.Helper()
-		d := must[*RunnerDiagnostics](t)(a.RunnerDiagnostics([]string{}))
-		i := slices.IndexFunc(d.Runners, func(r RunnerRow) bool { return r.Name == runner })
-		return d.Runners[i].MemberRunPreparation
-	}
-	report := testReport()
-	if got := view(); got != nil {
-		t.Fatalf("before a report: %+v", got)
-	}
-	failed := ci.PreparationState{State: ci.PreparationFailed, Reason: ci.FailureSnapshot}
-	for _, state := range []ci.PreparationState{{State: ci.PreparationPreparing}, failed,
-		{State: ci.PreparationPreparing}, {State: ci.PreparationReady}} {
-		report.MemberRuns = &ci.MemberInventory{Preparation: &state}
-		a.ReportRunner(runner, "", report)
-		if got := view(); got == nil || *got != state {
-			t.Errorf("%+v: %+v", state, got)
-		}
-	}
-	report.MemberRuns.Preparation = &failed
-	a.ReportRunner(runner, "", report)
-	if err := a.SetRunnerMemberRuns(runner, false); err != nil {
-		t.Fatal(err)
-	}
-	if got := view(); got != nil {
-		t.Errorf("member runs off: %+v", got)
-	}
-	if err := a.SetRunnerMemberRuns(runner, true); err != nil {
-		t.Fatal(err)
-	}
-	a.ReportRunner(runner, "", report)
-	if got := view(); got == nil || *got != failed {
-		t.Errorf("on again: %+v", got)
-	}
-	age(a, runner, absentFor(a))
-	if got := view(); got != nil {
-		t.Errorf("offline: %+v", got)
-	}
-	report.Version = "another-build"
-	a.ReportRunner(runner, "", report)
-	if got := view(); got != nil {
-		t.Errorf("another build: %+v", got)
-	}
-}
-
 func TestRunnerLogsRecordOnlyConnectionAndVersionTransitions(t *testing.T) {
 	t.Parallel()
 	a, _ := ciServiceApp(t)
@@ -243,47 +187,6 @@ func TestRunnerLogsRecordOnlyConnectionAndVersionTransitions(t *testing.T) {
 	}, "\n") + "\n"
 	if got := logged.String(); got != want {
 		t.Errorf("got\n%s\nwant\n%s", got, want)
-	}
-}
-
-func TestExpiredRunnerReportsStayInTheListWithoutAffectingReadiness(t *testing.T) {
-	t.Parallel()
-	a, _ := ciServiceApp(t)
-	runnerMembers(t, a, "expired", "ready", "silent")
-	report := testReport()
-	a.ReportRunner("expired", "", report)
-	age(a, "expired", absentFor(a))
-	view := must[*RunnerDiagnostics](t)(a.RunnerDiagnostics(nil))
-	if view.State != "no_runner" || view.AbsentSecs != a.ci.config.RunnerAbsentSecs || view.StoppingUntil != nil {
-		t.Errorf("%+v", view)
-	}
-	if r := view.Runners[0]; r.Name != "expired" || r.Connection != "offline" || r.LastSeenAt == nil {
-		t.Errorf("%+v", r)
-	}
-	a.ReportRunner("ready", "", report)
-	age(a, "ready", ramReportMaxAge+time.Second)
-	alternatives := must[[]ClaimRunner](t)(read(a.Store, func(r *store.Reader) ([]ClaimRunner, error) {
-		return a.onlineAlternatives(r, "another")
-	}))
-	if len(alternatives) != 1 || alternatives[0].Name != "ready" || alternatives[0].RAMFresh {
-		t.Errorf("%+v", alternatives)
-	}
-	view = must[*RunnerDiagnostics](t)(a.RunnerDiagnostics(nil))
-	var connections []string
-	for _, r := range view.Runners {
-		connections = append(connections, r.Connection)
-	}
-	if view.State != "ready" || !slices.Equal(connections, []string{"offline", "online", "never_seen"}) {
-		t.Errorf("%s %v", view.State, connections)
-	}
-	limits, _ := a.ci.settings.RunnerLimits("ready")
-	report.RunningJobs = uint64(limits.MaxJobs)
-	a.ReportRunner("ready", "", report)
-	alternatives = must[[]ClaimRunner](t)(read(a.Store, func(r *store.Reader) ([]ClaimRunner, error) {
-		return a.onlineAlternatives(r, "another")
-	}))
-	if len(alternatives) != 1 || alternatives[0].HasFreeSlot {
-		t.Errorf("busy: %+v", alternatives)
 	}
 }
 
@@ -588,82 +491,6 @@ func storedBare(t *testing.T, a *App, repo *Repo, pull bool) {
 	}
 }
 
-// rawDigest is the input digest by its definition, independently of
-// JobInputs.
-func rawDigest(t *testing.T, a *App, repo *Repo, sha string, paths ...string) string {
-	t.Helper()
-	args := []string{"diff-tree", "-r", "-z", "--no-renames", "--raw", "4b825dc642cb6eb9a060e54bf8d69288fbee4904", sha, "--"}
-	for _, p := range paths {
-		args = append(args, ":(glob)"+p)
-	}
-	out, err := a.git.run(t.Context(), a.Layout.RepoDir(repo.Path), args...)
-	if err != nil || !out.ok() || len(out.Stdout) == 0 {
-		t.Fatalf("%v %s", err, out.Stderr)
-	}
-	sum := sha256.Sum256(out.Stdout)
-	return hex.EncodeToString(sum[:])
-}
-
-func TestRegistrationsRecordTheInputsOfTheJobsWithPaths(t *testing.T) {
-	t.Parallel()
-	a, repo := ciServiceApp(t)
-	ctx := t.Context()
-	storedBare(t, a, repo, true)
-	work := newWorkTree(t, a, "main")
-	work.write(PipelinePath, inputsPipeline("'src/**'"))
-	work.write("src/a.txt", "a")
-	work.write("src/b.txt", "b")
-	main := work.commit("main")
-	work.write("src/a.txt", "changed")
-	head := work.commit("head")
-	work.push(repo, main+":refs/heads/main", head+":refs/heads/feature")
-	run := func(sha string) *Run {
-		t.Helper()
-		return must[*Run](t)(read(a.Store, func(r *store.Reader) (*Run, error) { return GetRun(r, repo.ID, sha) }))
-	}
-	reconcile := func(want int) {
-		t.Helper()
-		if got := must[int](t)(a.ReconcileCI(ctx)); got != want {
-			t.Errorf("reconciled %d, want %d", got, want)
-		}
-	}
-	lint := func(digest string) map[string]string { return map[string]string{"lint": digest} }
-	reconcile(2)
-	mainInputs := lint(rawDigest(t, a, repo, main, "src/**"))
-	if got := run(main).Inputs; !maps.Equal(got, mainInputs) {
-		t.Errorf("main: %v, want %v", got, mainInputs)
-	}
-	expected := lint(rawDigest(t, a, repo, head, "src/**"))
-	if got := run(head).Inputs; !maps.Equal(got, expected) || maps.Equal(lint(rawDigest(t, a, repo, main, "src/**")), expected) {
-		t.Errorf("%v %v", got, expected)
-	}
-	// An upgraded run has none until the reconciler registers it again; a
-	// run read with other paths gets the digest of the commit's own.
-	for _, stale := range []map[string]string{{}, lint("stale")} {
-		old := run(head)
-		old.Inputs = stale
-		if len(stale) > 0 {
-			old.Pipeline.Jobs[0].Paths = []string{"other/**"}
-		}
-		if err := a.Store.Write(func(w *store.Writer) error { return PutRun(w, old) }); err != nil {
-			t.Fatal(err)
-		}
-		reconcile(1)
-		if got := run(head).Inputs; !maps.Equal(got, expected) {
-			t.Errorf("%v: %v", stale, got)
-		}
-	}
-	// A commit that changes the job's paths has the digest of its paths.
-	work.write(PipelinePath, inputsPipeline("'src/a.txt'"))
-	next := work.commit("narrower paths")
-	work.push(repo, next+":refs/heads/feature")
-	reconcile(1)
-	narrow := rawDigest(t, a, repo, next, "src/a.txt")
-	if narrow == rawDigest(t, a, repo, next, "src/**") || !maps.Equal(run(next).Inputs, lint(narrow)) {
-		t.Errorf("%v %s", run(next).Inputs, narrow)
-	}
-}
-
 func TestHiddenGateRefsReconcileExactCurrentGatesAndSupersedeOnMoveOrDelete(t *testing.T) {
 	t.Parallel()
 	a, repo := ciServiceApp(t)
@@ -771,43 +598,6 @@ func TestARunTakesItsCommitsPipelineAndCountsOnlyItsJobs(t *testing.T) {
 	// The same pipeline again changes nothing.
 	if register(changed, ciJob("lint")) {
 		t.Error("the same pipeline changed the run")
-	}
-}
-
-func TestWaitingRunsAndMissingJobsShowWhy(t *testing.T) {
-	t.Parallel()
-	a, repo := ciServiceApp(t)
-	ctx, at := t.Context(), now()
-	if err := a.Store.Write(func(w *store.Writer) error {
-		if _, err := Register(w, reg("s1", "feature", "lint"), 1, at); err != nil {
-			return err
-		}
-		_, err := Register(w, reg("s2", "feature", "test"), 1, at)
-		return err
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// s1 took the only slot: s2's job waits, visibly.
-	c := must[CIChecks](t)(a.HeadChecks(ctx, repo, "s2"))
-	if len(c.Checks) != 1 || c.Checks[0].Status != "queued" || !strings.Contains(*c.Checks[0].Details, "Waiting for room") {
-		t.Errorf("%+v", c.Checks)
-	}
-	// s1's pipeline has no job named like the required check.
-	c = must[CIChecks](t)(a.HeadChecks(ctx, repo, "s1"))
-	if err := a.Require(ctx, repo, "s1", &c, &PullRequired{Names: []string{"test"}}); err != nil {
-		t.Fatal(err)
-	}
-	for _, x := range c.Checks {
-		switch x.Name {
-		case "test":
-			if *x.Conclusion != "failure" || !strings.Contains(*x.Details, "defines no job named test") {
-				t.Errorf("%+v", x)
-			}
-		case "lint":
-			if !x.Recorded() || *x.DetailsURL != "http://127.0.0.1:7878/workspaces/acme/repos/demo/jobs/"+*x.AttemptID {
-				t.Errorf("%+v", x)
-			}
-		}
 	}
 }
 

@@ -115,12 +115,6 @@ func failQueued(w *store.Writer, before, details, now string) ([][2]string, erro
 	})
 }
 
-// pendingCount is the queued attempts, up to limit.
-func pendingCount(r *store.Reader, limit int) (int, error) {
-	raws, err := r.PrefixRaw(store.IxCIPending, nil, nil, limit)
-	return len(raws), err
-}
-
 // latestAttempts are the current attempts of every job the commit's
 // attempts ran.
 func latestAttempts(r *store.Reader, repo, sha string) ([]Attempt, error) {

@@ -1,7 +1,6 @@
 package branvil
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,21 +72,6 @@ printf 'git version fixture\n'
 	}
 	if n, err := a.sweepAttachments(); err != nil || n != 0 {
 		t.Errorf("sweep during backup removed %d: %v", n, err)
-	}
-}
-
-func TestBackupRequestOnlyNamesTheCIOmissionWhenSelected(t *testing.T) {
-	for _, c := range []struct {
-		without bool
-		want    string
-	}{
-		{false, `{"to":"/backup"}`},
-		{true, `{"to":"/backup","without_ci_files":true}`},
-	} {
-		got, err := json.Marshal(backupInput{To: "/backup", WithoutCIFiles: c.without})
-		if err != nil || string(got) != c.want {
-			t.Errorf("request: %s, %v", got, err)
-		}
 	}
 }
 

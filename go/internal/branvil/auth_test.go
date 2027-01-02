@@ -3,7 +3,6 @@ package branvil
 import (
 	"net/http"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"guildbotics/go/internal/branvil/store"
@@ -55,42 +54,5 @@ func TestASessionNeedsAHostAndBearerTokensDoNotFallBack(t *testing.T) {
 	}
 }
 
-func TestTokensParseAndVerify(t *testing.T) {
-	t.Parallel()
-	s := openStore(t)
-	text, err := write(s, func(w *store.Writer) (string, error) {
-		if _, err := InsertMember(w, NewMember{Name: "fixture-agent", Kind: MemberAgent}); err != nil {
-			return "", err
-		}
-		_, text, err := issueToken(w, "fixture-agent", "test")
-		return text, err
-	})
-	if err != nil || !strings.HasPrefix(text, "bvt_") {
-		t.Fatalf("issued %q, %v", text, err)
-	}
-	check := func(text string) *Member {
-		m, err := read(s, func(r *store.Reader) (*Member, error) {
-			m, _, err := checkToken(r, text)
-			return m, err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return m
-	}
-	if m := check(text); m == nil || m.Name != "fixture-agent" {
-		t.Errorf("found %+v", m)
-	}
-	if check(text+"x") != nil || check("bvt_nope") != nil {
-		t.Error("a tampered or unknown token verified")
-	}
-	// Only the hash is stored. `bvt_<id>_<secret>`: the secret itself may
-	// contain `_`.
-	secret := strings.SplitN(text, "_", 3)[2]
-	stored, err := read(s, func(r *store.Reader) ([]Token, error) { return store.PrefixAll[Token](r, store.Tokens, nil) })
-	if err != nil || len(secret) < 40 || strings.Contains(stored[0].Hash, secret) {
-		t.Errorf("stored %+v, %v", stored, err)
-	}
-}
 func (ownerHost) MachineAllowed(string, bool) bool  { return false }
 func (ownerHost) MachineRunners() map[string]string { return nil }

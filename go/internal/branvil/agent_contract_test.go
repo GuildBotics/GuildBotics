@@ -178,31 +178,3 @@ func TestAgentRemoteAndCanonicalAddressesUseTheServiceOrigin(t *testing.T) {
 		}
 	}
 }
-
-func TestAgentTicketRepairsResumeAndWaitsHold(t *testing.T) {
-	t.Parallel()
-	a := &Agent{workspace: "group", person: "alice"}
-	at := agentTime("2026-01-03T00:00:00Z")
-	ticket := &TicketView{URL: "ticket-url", Key: "1", Repository: "group/repo", State: "open", Lane: "in_progress",
-		Assignee: &Assignee{Name: "alice", AssignedAt: "2026-01-01T00:00:00Z"}}
-	now := *agentTime("2026-01-07T00:00:00Z")
-	for _, test := range []struct {
-		reason base.WorkflowStatusReason
-		repair bool
-		want   bool
-	}{
-		{base.ReasonFailed, false, false}, {base.ReasonFailed, true, true},
-		{base.ReasonRateLimited, false, false}, {base.ReasonRateLimited, true, false},
-	} {
-		ticket.Repair = test.repair
-		status, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: test.reason, PersonID: "alice", RetryAfterAt: "2027-01-01T00:00:00Z"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		history := NewRunHistory([]RecordedRun{{URL: ticket.URL, StartedAt: at, States: []RecordedState{{URL: ticket.URL, Status: status}}}})
-		task := a.selectTicket(CardView{TicketView: ticket}, true, history, now)
-		if (task != nil) != test.want || task != nil && task.TriggerReason != "working_lane" {
-			t.Errorf("%v: task %+v", test, task)
-		}
-	}
-}

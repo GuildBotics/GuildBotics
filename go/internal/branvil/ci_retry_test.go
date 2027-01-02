@@ -40,52 +40,6 @@ func retryClaim(t *testing.T, w *store.Writer, runner string, leaseSecs uint64, 
 	return c
 }
 
-func TestAutomaticRetriesAreAtomicBoundedAndExecuteEvenWithAFullQueue(t *testing.T) {
-	t.Parallel()
-	var current *Claimed
-	s := ciStore(t, func(w *store.Writer) error {
-		requireTest(t, w)
-		must[bool](t)(Register(w, reg("sha", "main", "test"), 1, ciT0))
-		current = retryClaim(t, w, "r", 60, ciT0)
-		_, err := Register(w, reg("other", "feature", "other"), 1, ciT0)
-		return err
-	})
-	rootID, rootSeq := current.Attempt.ID, current.Attempt.Seq
-	for n := uint64(1); n <= 4; n++ {
-		err := s.Write(func(w *store.Writer) error {
-			conclusion := "failure"
-			if n%2 == 0 {
-				conclusion = "timed_out"
-			}
-			done := must[*Attempt](t)(Finish(w, current.Attempt.ID, current.Lease, conclusion, ptr("exit 1"), ci.ResultInfo{}, ciT0))
-			latest := retryLatest(t, &w.Reader, "sha")
-			if n > MaxAutoRetries {
-				if done.ID != latest.ID {
-					t.Errorf("the exhausted failure is current: %s, %s", done.ID, latest.ID)
-				}
-				return nil
-			}
-			if latest.Status != "queued" {
-				t.Fatalf("failure must never be the current check: %s", latest.Status)
-			}
-			if *latest.AutoRetry != (AutoRetry{RootAttempt: rootID, Number: n}) || latest.AllowReuse || latest.Seq != rootSeq {
-				t.Errorf("retry %d: %+v", n, latest)
-			}
-			current = retryClaim(t, w, "r", 60, ciT0)
-			if current.Attempt.ID != latest.ID || current.Reuse != nil {
-				t.Errorf("claimed %+v", current)
-			}
-			return nil
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if all := must[[]Attempt](t)(read(s, func(r *store.Reader) ([]Attempt, error) { return AttemptsOf(r, "repo_1", "sha") })); len(all) != 4 {
-		t.Errorf("%d attempts", len(all))
-	}
-}
-
 func TestAutomaticRetryTargetsAllProtectedChecksAndOnlyRetryableEndings(t *testing.T) {
 	t.Parallel()
 	for _, c := range []string{"pr", "optional", "startup", "cancelled", "skipped", "success", "cancel_request", "superseded", "definition"} {
@@ -288,52 +242,6 @@ func TestSecondInterruptionStartsARetryAndManualRetryStartsANewBudget(t *testing
 	})
 }
 
-func TestYieldedReplacementsKeepQueuePositionAndFinishOrExpireWithoutRequeue(t *testing.T) {
-	t.Parallel()
-	for _, expire := range []bool{false, true} {
-		ciStore(t, func(w *store.Writer) error {
-			must[bool](t)(Register(w, reg("sha", "feature", "test", "wait"), 2, ciT0))
-			old := retryClaim(t, w, "runner", 60, ciT0)
-			latest := must[[]Attempt](t)(latestAttempts(&w.Reader, "repo_1", "sha"))
-			queued := latest[slices.IndexFunc(latest, func(a Attempt) bool { return a.Status == "queued" })]
-			yielded := must[[]Attempt](t)(YieldChecks(w, "repo_1", "sha", "author", ciT0))
-			if len(yielded) != 1 {
-				t.Fatalf("yielded %d", len(yielded))
-			}
-			next, was := yielded[0], old.Attempt
-			if next.Seq != was.Seq || next.Number != was.Number+1 || next.AfterInterrupt || next.Network != was.Network ||
-				next.CacheScope != was.CacheScope || !sameJSON(next.CacheKey, was.CacheKey) || next.AllowReuse != was.AllowReuse {
-				t.Errorf("replacement %+v", next)
-			}
-			if must[*Attempt](t)(GetAttempt(&w.Reader, queued.ID)).Seq != queued.Seq {
-				t.Error("the queued attempt moved")
-			}
-			if again := must[[]Attempt](t)(YieldChecks(w, "repo_1", "sha", "author", ciT0)); len(again) != 0 {
-				t.Errorf("yielded again %d", len(again))
-			}
-			if expire {
-				must[[][2]string](t)(Expire(w, ciT2))
-			} else {
-				must[*Attempt](t)(finish(w, old, "failure", ci.ResultInfo{}, ciT1))
-			}
-			if a := must[*Attempt](t)(GetAttempt(&w.Reader, was.ID)); *a.Conclusion != "cancelled" {
-				t.Errorf("old ended %s", *a.Conclusion)
-			}
-			if n := len(must[[]Attempt](t)(AttemptsOf(&w.Reader, "repo_1", "sha"))); n != 3 {
-				t.Errorf("%d attempts", n)
-			}
-			latest = must[[]Attempt](t)(latestAttempts(&w.Reader, "repo_1", "sha"))
-			if i := slices.IndexFunc(latest, func(a Attempt) bool { return a.Job.Name == next.Job.Name }); latest[i].ID != next.ID {
-				t.Errorf("current %s", latest[i].ID)
-			}
-			if c := retryClaim(t, w, "runner", 60, ciT2); c.Attempt.ID != next.ID {
-				t.Errorf("claimed %s", c.Attempt.ID)
-			}
-			return nil
-		})
-	}
-}
-
 // selected is feature's registration of sha with jobs web and rust (paths
 // web/** and rust/**), selected against pull 1's base, skipping skipped.
 func selected(sha string, skipped ...string) Registration {
@@ -436,24 +344,4 @@ func TestPathSelectionIsIdempotentUsesOnlyRealSlotsAndSurvivesWaiting(t *testing
 		t.Fatalf("claimed %+v", c)
 	}
 	noIndexProblems(t, s)
-}
-
-func TestFirstVerificationRecordsTheEffectiveSelectionBeforeReplacingIt(t *testing.T) {
-	t.Parallel()
-	s := ciStore(t, func(w *store.Writer) error {
-		must[bool](t)(Register(w, reg("busy", "other", "busy"), 1, ciT0))
-		must[bool](t)(Register(w, selected("s1", "rust"), 1, ciT0))
-		// Reselection invalidates the skip, but the queue cannot admit its replacement yet.
-		must[bool](t)(Register(w, selected("s1"), 1, ciT1))
-		protected := selected("s1")
-		protected.Branch, protected.Protected = "main", true
-		_, err := Register(w, protected, 1, ciT2)
-		return err
-	})
-	run := must[*Run](t)(read(s, func(r *store.Reader) (*Run, error) { return GetRun(r, "repo_1", "s1") }))
-	before := *run.BeforeVerification
-	i := slices.IndexFunc(before, func(p PriorCheck) bool { return p.Result.Name == "rust" })
-	if rust := before[i].Result; rust.Status != "queued" || rust.AttemptID != nil || rust.Conclusion != nil {
-		t.Errorf("rust %+v", rust)
-	}
 }

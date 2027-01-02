@@ -632,3 +632,28 @@ func TestAgentRevocation(t *testing.T) {
 		t.Error(log.String())
 	}
 }
+
+func TestFailedRepairResumesButRateLimitStillHolds(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	ticket := w.SeedRepair("rowan")
+	a := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	ctx := t.Context()
+	if !agentResult[bool](t)(a.MoveTicket(ctx, ticket.S("url"), "in_progress")) {
+		t.Fatal("repair did not move")
+	}
+	at := time.Now()
+	refresh := func(fields base.WorkflowStatusFields) *branvil.Task {
+		t.Helper()
+		fields.PersonID = "rowan"
+		url := ticket.S("url")
+		run := branvil.RecordedRun{URL: url, StartedAt: &at, States: []branvil.RecordedState{{URL: url, Status: statusReason(t, fields)}}}
+		return agentResult[*branvil.Task](t)(a.RefreshTicket(ctx, url, branvil.NewRunHistory([]branvil.RecordedRun{run})))
+	}
+	if task := refresh(base.WorkflowStatusFields{Reason: base.ReasonFailed}); task == nil || task.TriggerReason != "working_lane" {
+		t.Fatalf("failed repair: %+v", task)
+	}
+	if task := refresh(base.WorkflowStatusFields{Reason: base.ReasonRateLimited, RetryAfterAt: at.Add(time.Hour).Format(time.RFC3339Nano)}); task != nil {
+		t.Fatalf("rate-limited repair: %+v", task)
+	}
+}

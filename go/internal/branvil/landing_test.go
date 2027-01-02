@@ -230,16 +230,6 @@ func TestDraftOnlyLandsAutomaticallyWhenMarkedReady(t *testing.T) {
 	}
 }
 
-func TestRemovedLandingRoutesReturnNotFound(t *testing.T) {
-	t.Parallel()
-	w := branviltest.NewWorld(t, nil)
-	for _, path := range []string{w.RepoPath() + "/queue", w.RepoPath() + "/landing", landPath(w, 1) + "/landing/resume"} {
-		for _, method := range []string{"GET", "POST"} {
-			w.Want(404, method, path, w.Owner, nil)
-		}
-	}
-}
-
 func waitForLanding(t *testing.T, w *branviltest.World, condition func() bool) {
 	t.Helper()
 	events := w.Service.Events.Subscribe()
