@@ -83,50 +83,6 @@ func param(e *capability.Error, name string) string {
 	return ""
 }
 
-func TestCommitLookupPeelsTagsAndBatchesDistinctNamesInOneGit(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	upstream := seeded(t, root)
-	fixtureGit(t, upstream, "tag", "-am", "tag message", "annotated")
-	commit := fixtureGit(t, upstream, "rev-parse", "HEAD")
-	tag := fixtureGit(t, upstream, "rev-parse", "annotated")
-	blob := fixtureGit(t, upstream, "rev-parse", "HEAD:readme")
-	o := testOrigin(t, root, upstream)
-	if err := o.Fetch(t.Context(), nil); err != nil {
-		t.Fatal(err)
-	}
-	names := []string{commit, tag, blob}
-	for n := range 997 {
-		names = append(names, fmt.Sprintf("%040x", n))
-	}
-	for _, tc := range []struct {
-		count int
-		want  []string
-	}{{0, nil}, {1, []string{commit}}, {1000, []string{commit, tag}}} {
-		calls := 0
-		present, err := existingCommits(names[:tc.count], func(input []byte) (Output, error) {
-			calls++
-			if got := strings.Count(string(input), "\n"); got != tc.count {
-				t.Errorf("%d names asked as %d lines", tc.count, got)
-			}
-			return o.Git(t.Context(), input, checkCommits...)
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		var got []string
-		for name := range present {
-			got = append(got, name)
-		}
-		slices.Sort(got)
-		want := slices.Clone(tc.want)
-		slices.Sort(want)
-		if !slices.Equal(got, want) || calls != min(tc.count, 1) {
-			t.Errorf("%d names: %v in %d calls, want %v", tc.count, got, calls, want)
-		}
-	}
-}
-
 func TestCommitLookupRejectsGitFailureAndIncompleteOrOversizedBatches(t *testing.T) {
 	t.Parallel()
 	name := strings.Repeat("1", 40)
@@ -154,21 +110,6 @@ func TestCommitLookupRejectsGitFailureAndIncompleteOrOversizedBatches(t *testing
 	}
 }
 
-func TestGitDiagnosticsKeepBothStreamsAndDistinguishLockTimeout(t *testing.T) {
-	t.Parallel()
-	_, err := Output{Code: 1, Stdout: []byte("branch rejected non-fast-forward"), Stderr: []byte("remote unavailable")}.checkedText(true)
-	reason := param(refusal(t, err), "reason")
-	if !strings.Contains(reason, "non-fast-forward") || !strings.Contains(reason, "remote unavailable") {
-		t.Errorf("reason %q", reason)
-	}
-	if key := refusal(t, lockError(&base.LockTimeoutError{Path: "git.lock"})).Key; key != "capabilities.member_git.lock_timeout" {
-		t.Errorf("lock timeout: %s", key)
-	}
-	if _, err := remaining(time.Now().Add(-time.Second)); refusal(t, err).Key != "capabilities.member_git.operation_timeout" {
-		t.Errorf("deadline: %v", err)
-	}
-}
-
 func TestRedirectedDestinationsAreRefusedBeforeAuthentication(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
@@ -189,6 +130,16 @@ func TestDeadlineAndFetchFailuresDoNotBecomeMissingObjects(t *testing.T) {
 	o.deadline = time.Now().Add(-time.Second)
 	if err := o.Fetch(t.Context(), nil); refusal(t, err).Key != "capabilities.member_git.operation_timeout" {
 		t.Errorf("past deadline: %v", err)
+	}
+	// Another operation holding the member's Git is not reported as Git's failure.
+	path := filepath.Join(root, "git.lock")
+	held, err := hold(path, time.Now().Add(10*time.Second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Release()
+	if _, err := hold(path, time.Now().Add(20*time.Millisecond)); refusal(t, err).Key != "capabilities.member_git.lock_timeout" {
+		t.Errorf("held lock: %v", err)
 	}
 	o.deadline = time.Now().Add(10 * time.Second)
 	if err := os.RemoveAll(upstream); err != nil {

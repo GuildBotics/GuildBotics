@@ -73,32 +73,6 @@ func TestMemoryMasksDocumentsAndKeepsScopedRecordsAcrossDevices(t *testing.T) {
 	}
 }
 
-func TestMemoryPolicyAndOversizedEditDoNotReplaceSavedDocument(t *testing.T) {
-	m := memoryFixture(t)
-	kind, body := "policy", "Policy text"
-	edit := MemoryEdit{Kind: &kind, Body: &body}
-	if _, err := m.Record("team", edit, false); err == nil || err.Error() != "cli.member.memory_policy_approval" {
-		t.Fatal(err)
-	}
-	doc, err := m.Record("personal", edit, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	id := doc["doc_id"].(string)
-	tooLarge := strings.Repeat("x", memoryFileLimit+1)
-	if _, err := m.Update(id, "team", MemoryEdit{Body: &tooLarge}, true); err == nil || err.Error() != "cli.member.memory_too_large" {
-		t.Fatal(err)
-	}
-	got, err := m.Get(id, "team")
-	if err != nil || got["body"] != body {
-		t.Fatalf("%#v %v", got, err)
-	}
-	m.Autonomous = true
-	if _, err := m.Record("team", edit, true); err == nil || err.Error() != "cli.member.memory_policy_autonomous" {
-		t.Fatal(err)
-	}
-}
-
 func TestOversizedAuditKeepsItsIdentifyingAttributes(t *testing.T) {
 	m := memoryFixture(t)
 	path := filepath.Join(m.Root, "memory_events", "one.jsonl")

@@ -226,6 +226,8 @@ func TestInteractiveExchangeRetriesHistoryAndReturnsOnlyMissingTracking(t *testi
 	if tags := gitIn(t, e.bare, "tag", "--list"); tags != "" {
 		t.Fatal(tags)
 	}
+	gitIn(t, e.seed, "tag", "-am", "release", "annotated", head)
+	gitIn(t, e.seed, "push", "-q", "origin", "annotated")
 	// A head the Hub already has needs no bundle.
 	again := map[string]any{}
 	for k, v := range metadata {
@@ -249,8 +251,9 @@ func TestInteractiveExchangeRetriesHistoryAndReturnsOnlyMissingTracking(t *testi
 		t.Fatal("the refused bundle moved the branch")
 	}
 	// The client already holds a commit of every tracking ref from the
-	// second, and its known objects include ones the service never had.
-	names := []any{head, main}
+	// second, which it names by an annotated tag, and its known objects
+	// include ones the service never had.
+	names := []any{gitIn(t, e.seed, "rev-parse", "annotated"), main}
 	for n := range 998 {
 		names = append(names, fmt.Sprintf("%040x", n))
 	}

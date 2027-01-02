@@ -102,8 +102,7 @@
         "help": "Pin as a standing rule included in member context."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -283,8 +282,7 @@
         "help": "Change the document kind; 'policy' requires --policy-approved."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -583,12 +581,10 @@
       {
         "spelling": "--file",
         "multiple": true,
-        "path": "upload",
         "help": "Attach a PNG, JPEG or GIF (10 MiB each). Repeat for multiple images."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -636,12 +632,10 @@
       {
         "spelling": "--file",
         "multiple": true,
-        "path": "upload",
         "help": "Attach a PNG, JPEG or GIF (10 MiB each). Repeat for multiple images."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -717,8 +711,7 @@
         "required": true
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -754,8 +747,7 @@
         "help": "Run outcome."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -852,12 +844,10 @@
       {
         "spelling": "--repo-path",
         "required": true,
-        "path": "git",
         "help": "Path to the member repository workspace."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -894,7 +884,6 @@
       {
         "spelling": "--repo-path",
         "required": true,
-        "path": "git",
         "help": "Path to the member repository workspace."
       },
       {
@@ -928,12 +917,10 @@
       {
         "spelling": "--repo-path",
         "required": true,
-        "path": "git",
         "help": "Path to the member repository workspace."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -979,8 +966,7 @@
         "help": "Registered commands only. Deliver material to an open ticket at this revision. A delivery to your own waiting ticket is visible to patrol."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1016,8 +1002,7 @@
         "help": "Ticket title."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1093,8 +1078,7 @@
         "help": "Place this ticket immediately after the given ticket in the same tracker with the same progress. Requires --human-approved and an interactive session."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--assignee",
@@ -1210,8 +1194,7 @@
         "help": "Pull request title."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1271,8 +1254,7 @@
         "help": "Pull request URL."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1333,8 +1315,7 @@
         "help": "Pull request URL."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1380,8 +1361,7 @@
         "help": "The head commit (head_sha) the member read; refused when the PR's head has moved since."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1456,8 +1436,7 @@
         "help": "Diff side of --start-line."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1493,8 +1472,7 @@
         "help": "In pull_request_threads, use the id of the comment whose reply_to_id is null in the thread's comments."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1532,7 +1510,6 @@
       {
         "spelling": "--dest",
         "default": ".",
-        "path": "download",
         "help": "Directory to extract into. Defaults to the current directory. Remove downloaded files after inspection when this is inside a repository."
       },
       {
@@ -1567,7 +1544,6 @@
       {
         "spelling": "--dest",
         "default": ".",
-        "path": "download",
         "help": "Directory to write the file into. Defaults to the current directory. Remove downloaded files after reading when this is inside a repository."
       },
       {
@@ -1602,7 +1578,6 @@
       {
         "spelling": "--dest",
         "default": ".",
-        "path": "download",
         "help": "Directory to write the file into. Defaults to the current directory. Remove downloaded files after reading when this is inside a repository."
       },
       {
@@ -1632,7 +1607,6 @@
       {
         "spelling": "--file",
         "required": true,
-        "path": "upload",
         "help": "Local file of at most 10 MiB. In a workflow, use a path in the isolated environment."
       },
       {
@@ -1744,8 +1718,7 @@
         "help": "Pull request URL."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1791,8 +1764,7 @@
         "help": "Ticket work remains after this run (done ticket work only); resume after linked PRs merge."
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",
@@ -1949,8 +1921,7 @@
         "required": true
       },
       {
-        "spelling": "--content-file",
-        "path": "content"
+        "spelling": "--content-file"
       },
       {
         "spelling": "--content-stdin",

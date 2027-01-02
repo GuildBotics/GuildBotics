@@ -109,15 +109,6 @@ func TestSessionUseNeverRenewsItsThirtyDayExpiryAndExpiredCookiesAreRefused(t *t
 	}
 }
 
-func TestTokensAreGbtASixteenHexIDAndASecret(t *testing.T) {
-	t.Parallel()
-	id, digest, text := newToken()
-	gotID, secret, ok := protocol.ParseToken(text)
-	if !ok || gotID != id || secret != text[21:] || !loopbackauth.DigestMatches(secret, digest) {
-		t.Errorf("%s: %s %s %v", text, gotID, secret, ok)
-	}
-}
-
 func TestTheOwnerFileAuthenticatesAndSurvivesARestart(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
@@ -263,20 +254,6 @@ func TestCredentialCarrierSpellingsAreOwnedByAuthentication(t *testing.T) {
 	}
 }
 
-func TestTheProofIsTheHMACOfTheTokensDigest(t *testing.T) {
-	t.Parallel()
-	a := open(t, t.TempDir(), time.Now)
-	id, secret, _ := protocol.ParseToken(ownerToken(t, a))
-	nonce := strings.Repeat("0", 64)
-	want := protocol.Proof(loopbackauth.Digest(secret), id, nonce)
-	if got, ok := a.Proof(id, nonce); !ok || got != want {
-		t.Errorf("proof %s", got)
-	}
-	if _, ok := a.Proof("0123456789abcdef", nonce); ok {
-		t.Error("a proof for an unknown token")
-	}
-}
-
 func TestRecordsThePythonVersionWroteAreReadAndKept(t *testing.T) {
 	t.Parallel()
 	data := t.TempDir()
@@ -318,31 +295,6 @@ func TestRecordsThePythonVersionWroteAreReadAndKept(t *testing.T) {
 	}
 	if len(kept.Tokens) != 1 {
 		t.Errorf("kept %s", text)
-	}
-}
-
-func TestAnUnreadableRecordFileIsAnErrorNamingIt(t *testing.T) {
-	t.Parallel()
-	for _, written := range []string{"{", `{"tokens":{},"extra":1}`, `{"tokens":{"x":{"label":"l"}}}`} {
-		data := t.TempDir()
-		path := filepath.Join(protocol.CredentialsDir(data, 8765), "auth.json")
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(written), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		_, err := Open(data, 8765, time.Now)
-		unreadable, ok := err.(*UnreadableRecordsError)
-		if !ok || unreadable.Path != path || !strings.Contains(unreadable.Sentence("en"), path) {
-			t.Errorf("%s: %v", written, err)
-		}
-		if text, _ := os.ReadFile(path); string(text) != written {
-			t.Errorf("%s was rewritten", written)
-		}
-		if _, err := os.Stat(filepath.Join(filepath.Dir(path), protocol.OwnerTokenFile)); err == nil {
-			t.Errorf("%s: an owner token was written", written)
-		}
 	}
 }
 

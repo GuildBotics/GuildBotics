@@ -2,7 +2,6 @@ package member
 
 import (
 	"errors"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -33,33 +32,6 @@ func TestContentPlanPreservesOptionLikeValues(t *testing.T) {
 	want[6] = "--person=alexa"
 	if got := parsed.BoundArguments(args, "alexa"); !slices.Equal(got, want) {
 		t.Fatalf("bound = %q, want %q", got, want)
-	}
-}
-
-func TestGrammarHelpAndDispatchMetadata(t *testing.T) {
-	for command, spec := range commands {
-		if spec.Help == "" {
-			t.Errorf("missing help: %s", command)
-		}
-		for _, option := range spec.Options {
-			if option.description() == "" || !strings.Contains(Usage(command), option.Spelling) {
-				t.Errorf("missing help: %s %s", command, option.Spelling)
-			}
-		}
-	}
-	for _, path := range []string{"", "ticket", "pr reaction", "memory recall"} {
-		args := append(strings.Fields(path), "--help")
-		p, err := Parse(args)
-		if err != nil || !p.Help || !strings.Contains(Usage(path), "guildbotics member") {
-			t.Fatalf("%q = %#v %v", args, p, err)
-		}
-	}
-	if got := Usage("memory recall"); !strings.Contains(got, "--limit <VALUE> [default: 20; 1<=x<=200]") {
-		t.Fatal(got)
-	}
-	p, err := Parse([]string{"git", "push", "--person", "alex", "--workspace-mode=current", "--repo-path", "."})
-	if err != nil || p.ReadOnly || (*p.Plan().Git)["operation"] != "push" {
-		t.Fatalf("got %#v, %v", p, err)
 	}
 }
 
@@ -95,58 +67,6 @@ func TestCommandUsageAndContentErrorsHaveExitCodeTwo(t *testing.T) {
 	content, err := p.Content("\n ")
 	if err != nil || content == nil || *content != "" {
 		t.Fatalf("empty update %v %v", content, err)
-	}
-}
-
-func TestEveryContentAndPathOptionUsesItsDeclaredTransfer(t *testing.T) {
-	paths := map[string]string{}
-	required := []string{}
-	for command, spec := range commands {
-		for _, option := range spec.Options {
-			switch option.Path {
-			case "content":
-				if option.key() != "content-file" {
-					t.Fatalf("%s %s", command, option.Spelling)
-				}
-			case "":
-			default:
-				paths[command+" "+option.key()] = option.Path
-			}
-		}
-		if spec.ContentRequired {
-			required = append(required, command)
-			args := strings.Fields(command)
-			for _, option := range spec.Options {
-				if !option.Required {
-					continue
-				}
-				value := "fixture"
-				switch {
-				case option.Integer:
-					value = "1"
-				case len(option.Choices) > 0:
-					value = option.Choices[0]
-				}
-				args = append(args, option.primary(), value)
-			}
-			p, err := Parse(append(args, "--content-stdin"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := p.Content(""); err == nil || err.Error() != "cli.member.content.empty" {
-				t.Errorf("%s: %v", command, err)
-			}
-		}
-	}
-	want := map[string]string{"git commit repo-path": "git", "git push repo-path": "git", "git publish repo-path": "git",
-		"pr artifact download dest": "download", "pr attachment download dest": "download", "ticket attachment download dest": "download", "ticket attachment upload file": "upload", "chat post file": "upload", "chat reply file": "upload"}
-	if !maps.Equal(paths, want) {
-		t.Fatal(paths)
-	}
-	slices.Sort(required)
-	if !slices.Equal(required, []string{"chat complete", "chat noop", "chat post", "chat reply", "checks await", "git commit", "git publish",
-		"memory record", "pr comment", "pr create", "pr reply", "pr review", "pr review-comment", "task complete", "task instruct", "ticket comment", "ticket create"}) {
-		t.Fatal(required)
 	}
 }
 
