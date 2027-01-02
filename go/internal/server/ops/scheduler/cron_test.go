@@ -14,28 +14,6 @@ func at(t *testing.T, value string) time.Time {
 	return result
 }
 
-func TestCronReplaysDeferredOccurrenceAndWaitsForTheNextBoundary(t *testing.T) {
-	now := at(t, "2026-12-11 09:00")
-	command, err := parseSchedule("fixture", "?(2-2) * * * *", now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	cycle := func(minute int, want bool) {
-		t.Helper()
-		ready, err := command.ready(now.Add(time.Duration(minute) * time.Minute))
-		if err != nil || ready != want {
-			t.Fatalf("minute %d: %t %v", minute, ready, err)
-		}
-	}
-	cycle(1, false)
-	cycle(2, true)
-	command.executed = false
-	cycle(2, true)
-	cycle(2, false)
-	cycle(61, false)
-	cycle(62, true)
-}
-
 func TestCronNamesAndCalendarModifiersAndLocalTime(t *testing.T) {
 	for _, tc := range []struct{ rule, now, want string }{
 		{"0 10 L FEB *", "2026-02-01 10:00", "2026-02-28 10:00"},

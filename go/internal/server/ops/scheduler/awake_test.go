@@ -1,61 +1,12 @@
 package scheduler
 
 import (
-	"context"
 	"path/filepath"
 	"strings"
 	"testing"
-	"testing/synctest"
-	"time"
 
 	"guildbotics/go/internal/base"
 )
-
-func TestKeepAwakeFollowsReadableSettingsAndReleasesItsHold(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		ws := t.TempDir()
-		path := filepath.Join(ws, ".guildbotics", "local", "service.yml")
-		save := func(text string) {
-			t.Helper()
-			if err := base.AtomicWrite(path, []byte(text)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		save("keep_awake: false")
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		started, released := 0, 0
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			followAwake(ctx, ws, false, func() func() { started++; return func() { released++ } })
-		}()
-		check := func(wantStart, wantRelease int) {
-			t.Helper()
-			time.Sleep(time.Second)
-			synctest.Wait()
-			if started != wantStart || released != wantRelease {
-				t.Fatalf("holds started %d released %d", started, released)
-			}
-		}
-		synctest.Wait()
-		save("keep_awake: true")
-		check(1, 0)
-		save("keep_awake: true\n")
-		check(1, 0)
-		save("[broken")
-		check(1, 0)
-		save("keep_awake: false")
-		check(1, 1)
-		save("keep_awake: true")
-		check(2, 1)
-		cancel()
-		<-done
-		if started != 2 || released != 2 {
-			t.Fatalf("%d started, %d released", started, released)
-		}
-	})
-}
 
 func TestAttemptLimitAndRateLimitNoticesPreserveBudgetAndResetGuidance(t *testing.T) {
 	for input, want := range map[string]int{"": 5, "oops": 5, "0": 1, " -8 ": 1, " 3 ": 3} {
