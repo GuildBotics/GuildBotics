@@ -88,18 +88,13 @@ func TestFrozenRecordPresentations(t *testing.T) {
 	}
 }
 
-// These events have no frozen presentation. Review and stop
-// notices use the event name as their fallback in the trace.
-func TestTraceLabelsForCommandAndPatrolEvents(t *testing.T) {
+func TestTraceLabelsOutsideFrozenRecords(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{})
 	labels := map[string]string{
 		"command.resources":     "command_resources",
 		"gateway.route_refused": "gateway_route_refused",
 		"registered.operation":  "registered_operation",
-		"review_limit.started":  "", "review_limit.finished": "",
-		"review_limit.deferred": "", "review_limit.drafted": "",
-		"work_stop.notified": "", "work_stop.suppressed": "",
 	}
 	store := f.API.DiagnosticRecords()
 	for event := range labels {
@@ -109,7 +104,7 @@ func TestTraceLabelsForCommandAndPatrolEvents(t *testing.T) {
 	for event, label := range labels {
 		record := diagnosticRow(t, detail["records"], "type", event)
 		p := diagnosticFields(t, record["presentation"])
-		if p["label_fallback"] != event || label != "" && p["label_key"] != "diagnostics.executions.eventTypes."+label {
+		if p["label_fallback"] != event || p["label_key"] != "diagnostics.executions.eventTypes."+label {
 			t.Errorf("%s: %v", event, p)
 		}
 	}
