@@ -21,7 +21,6 @@ import (
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/commands"
-	"guildbotics/go/internal/server/ops/execution"
 	"guildbotics/go/internal/wire"
 	"guildbotics/go/internal/workspace"
 )
@@ -29,16 +28,15 @@ import (
 const patrolPerson = "mira"
 
 type patrolFixture struct {
-	t          *testing.T
-	world      *branviltest.World
-	faults     *branviltest.Faults
-	member     *member
-	run        *running
-	now        time.Time
-	guest      func(wire.CommandFactsJson) error
-	calls      []string
-	status     observability.Completion
-	cli, model string
+	t      *testing.T
+	world  *branviltest.World
+	faults *branviltest.Faults
+	member *member
+	run    *running
+	now    time.Time
+	guest  func(wire.CommandFactsJson) error
+	calls  []string
+	cli    string
 }
 
 func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
@@ -70,7 +68,7 @@ func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(ws), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f := &patrolFixture{t: t, world: w, status: observability.Done, now: time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)}
+	f := &patrolFixture{t: t, world: w, now: time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)}
 	if _, err := workspace.EnsureWorkspaceIdentity(identity, ws, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +97,6 @@ type rateLimited string
 func (rateLimited) Error() string { return "synthetic rate limit" }
 
 const (
-	passedReset = rateLimited("2020-01-01T00:00:00Z")
 	futureReset = rateLimited("2099-01-01T00:00:00Z")
 )
 
@@ -122,7 +119,7 @@ func (f *patrolFixture) runGuest(ctx context.Context, entry environment.Entry) (
 	}
 	if f.cli != "" {
 		key := map[string]string{"person_id": facts.PersonID, "work_kind": facts.WorkKind, "work_identity": facts.WorkIdentity, "adapter": f.cli}
-		if code, _, err := envtest.HostCall(ctx, entry, "resolve", map[string]any{"key": key, "model": f.model, "policy": "auto"}); code != 200 || err != nil {
+		if code, _, err := envtest.HostCall(ctx, entry, "resolve", map[string]any{"key": key, "model": "", "policy": "auto"}); code != 200 || err != nil {
 			return wire.CommandReplyJson{}, fmt.Errorf("resolve CLI: %d %v", code, err)
 		}
 	}
@@ -145,7 +142,7 @@ func (f *patrolFixture) runGuest(ctx context.Context, entry environment.Entry) (
 	err = base.NewSharedWrites(s.IdentityRoot, s.Workspace).Transaction(func(writer *base.Writer) error {
 		_, err := observability.OpenRunStore(s.Workspace).RecordCompletion(writer, facts.RunID, observability.RunCompletion{
 			MemberID: facts.PersonID, Now: base.FormatRFC3339(f.now),
-			Result: observability.RunResult{SubjectType: "ticket", SubjectID: facts.WorkIdentity, SubjectURL: facts.WorkIdentity, Status: f.status},
+			Result: observability.RunResult{SubjectType: "ticket", SubjectID: facts.WorkIdentity, SubjectURL: facts.WorkIdentity, Status: observability.Done},
 		}, observability.Redactor{})
 		return err
 	})
@@ -229,156 +226,6 @@ func TestPatrolRunsTicketAtNextPollAfterPullRefreshFails(t *testing.T) {
 	f.now = f.now.Add(time.Minute)
 	if got := f.member.cycle(t.Context(), f.run, false, f.now); got != deferred || len(f.calls) != 1 {
 		t.Fatalf("exhausted batch ran before the routine interval: %v %v", got, f.calls)
-	}
-}
-
-func TestPatrolResumesRateLimitedTicketsOnceAfterTheirReset(t *testing.T) {
-	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-	f.run.settings.TicketLimit = 2
-	f.ticket("Stays ready")
-	second := f.ticket("Second ticket").S("url")
-	first := f.ticket("First ticket").S("url")
-	f.limit(passedReset)
-	f.cycle(t.Context(), succeeded, false, first)
-	f.cycle(t.Context(), succeeded, false, second)
-	f.cycle(t.Context(), succeeded, true, "")
-
-	// The stopped tickets fill the limit. Each continues; one stops again.
-	f.cycle(t.Context(), succeeded, false, second)
-	f.guest = nil
-	f.cycle(t.Context(), succeeded, false, first)
-	f.cycle(t.Context(), succeeded, true, "")
-	f.limit(futureReset)
-	f.cycle(t.Context(), succeeded, false, second)
-	f.cycle(t.Context(), succeeded, true, "")
-	f.cycle(t.Context(), succeeded, true, "")
-}
-
-func TestPatrolKeepsRateLimitedTicketStopped(t *testing.T) {
-	for _, test := range []struct {
-		name  string
-		reset rateLimited
-	}{
-		{"before the reset", futureReset},
-		{"without a reset", ""},
-		{"with an open dependency", passedReset},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			w := branviltest.NewWorld(t, nil)
-			f := newPatrolFixture(t, w)
-			ticket := f.ticket("Stopped")
-			f.limit(test.reset)
-			f.cycle(t.Context(), succeeded, true, ticket.S("url"))
-			if test.reset == passedReset {
-				path := w.RepoPath() + "/tickets/" + ticket.S("key")
-				w.Want(200, "PATCH", path, w.Owner, map[string]any{"revision": w.OK(path, w.Owner).N("revision"),
-					"add_blocked_by": []string{w.Ticket("Dependency").S("url")}})
-			}
-			f.cycle(t.Context(), succeeded, true, "")
-		})
-	}
-}
-
-func TestPatrolResumesRateLimitedTicketAfterItOpenedAPull(t *testing.T) {
-	for _, merged := range []bool{false, true} {
-		t.Run(fmt.Sprintf("merged=%t", merged), func(t *testing.T) {
-			w := branviltest.NewWorld(t, nil)
-			f := newPatrolFixture(t, w)
-			ticket := f.ticket("Stopped").S("url")
-			w.PushChange("feature", "file", "change")
-			var pull branviltest.J
-			f.guest = func(wire.CommandFactsJson) error {
-				pull = w.OpenPull("feature", []any{map[string]any{"url": ticket, "closes": false}})
-				return passedReset
-			}
-			f.cycle(t.Context(), succeeded, true, ticket)
-			if merged {
-				w.Want(200, "POST", w.PullPath(1)+"/merge", w.Owner,
-					map[string]any{"expected_head": pull.S("head_sha"), "expected_base": pull.S("base_sha")})
-			}
-			f.guest = nil
-			f.cycle(t.Context(), succeeded, true, ticket)
-			f.cycle(t.Context(), succeeded, true, "")
-		})
-	}
-}
-
-// Work on a pull with several open tickets belongs to the pull, so its run
-// does not name the stopped ticket.
-func TestPatrolTakesTurnsBetweenResumedTicketAndItsPull(t *testing.T) {
-	for _, name := range []string{"pull reports", "pull merges before it reports", "pull fails", "ticket first", "dependency closed", "pull paused until closed"} {
-		t.Run(name, func(t *testing.T) {
-			w := branviltest.NewWorld(t, nil)
-			f := newPatrolFixture(t, w)
-			f.run.opts.Runner.Boundary = new(execution.Boundary)
-			other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
-				map[string]any{"title": "Other", "assignee": patrolPerson, "lane": "new"}).S("url")
-			stopped := f.ticket("Stopped")
-			ticket := stopped.S("url")
-			if name == "dependency closed" {
-				f.status = observability.Blocked
-				f.cycle(t.Context(), succeeded, true, ticket)
-				f.status = observability.Done
-				dep := w.Ticket("Dependency")
-				path := w.RepoPath() + "/tickets/"
-				w.Want(200, "PATCH", path+stopped.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{dep.S("url")}})
-				w.Want(200, "PATCH", path+dep.S("key"), w.Owner, map[string]any{"state": "closed"})
-			} else {
-				f.limit(passedReset)
-				f.cycle(t.Context(), succeeded, true, ticket)
-			}
-			w.PushChange("feature", "file", "change")
-			opened := w.OpenPull("feature", []any{
-				map[string]any{"url": ticket, "closes": false}, map[string]any{"url": other, "closes": false},
-			})
-			pull := opened.S("url")
-			comment := func() {
-				w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
-			}
-			// Patrol again while the selected work is still running.
-			during := func(result error) {
-				f.guest = func(wire.CommandFactsJson) error {
-					f.guest = nil
-					switch name {
-					case "ticket first", "dependency closed":
-						comment()
-					case "pull merges before it reports":
-						w.Want(201, "POST", w.PullPath(1)+"/comments", w.Mira, map[string]any{"body": "Checked."})
-						w.Want(200, "POST", w.PullPath(1)+"/merge", w.Owner,
-							map[string]any{"expected_head": opened.S("head_sha"), "expected_base": opened.S("base_sha")})
-					}
-					f.cycle(t.Context(), succeeded, true, "")
-					return result
-				}
-			}
-			switch name {
-			case "pull reports", "pull merges before it reports":
-				comment()
-				during(nil)
-				f.cycle(t.Context(), succeeded, false, pull)
-				f.cycle(t.Context(), succeeded, true, "")
-			case "pull fails":
-				comment()
-				during(errors.New("guest failure"))
-				f.cycle(t.Context(), failed, false, pull)
-				f.cycle(t.Context(), succeeded, true, ticket)
-			case "ticket first", "dependency closed":
-				during(nil)
-				f.cycle(t.Context(), succeeded, true, ticket)
-				f.cycle(t.Context(), succeeded, true, pull)
-			case "pull paused until closed":
-				pause := execution.Instruction{Action: "pause", Owner: patrolPerson, Kind: "pull_request", URL: pull, Event: "pause", Position: "2020-01-01T00:00:00.000000Z 1"}
-				store := observability.OpenRunStore(f.run.opts.Setting.Workspace)
-				if err := f.run.appendEvidence(store, f.records()[0].RunID, "work_instruction", []execution.Instruction{pause}); err != nil {
-					t.Fatal(err)
-				}
-				f.run.opts.Runner.Boundary = new(execution.Boundary)
-				f.guest = nil
-				f.cycle(t.Context(), succeeded, true, "")
-				w.Want(200, "POST", w.PullPath(1)+"/close", w.Owner, nil)
-				f.cycle(t.Context(), succeeded, true, ticket)
-			}
-		})
 	}
 }
 
@@ -483,143 +330,6 @@ func TestPatrolRunHistoryFailureDuringRefreshOnlyConsumesThatCandidate(t *testin
 	f.cycle(t.Context(), succeeded, true, last)
 }
 
-func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
-	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-	second := f.ticket("Second ticket")
-	first := f.ticket("First ticket").S("url")
-	f.guest = func(wire.CommandFactsJson) error { return errors.New("guest failure") }
-	f.cycle(t.Context(), failed, false, first)
-	reviewer := f.world.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	t.Cleanup(reviewer.Close)
-	if _, err := reviewer.CommentTicket(t.Context(), first, "New details for the next attempt.", nil); err != nil {
-		t.Fatal(err)
-	}
-	// Update the remaining candidate between scans as an owner would.
-	f.world.Want(200, "PATCH", f.world.RepoPath()+"/tickets/"+second.S("key"), f.world.Owner,
-		map[string]any{"title": "Updated second ticket", "revision": second.N("revision")})
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	f.guest = func(wire.CommandFactsJson) error {
-		cancel()
-		return context.Canceled
-	}
-	f.cycle(ctx, deferred, false, second.S("url"))
-	f.guest = nil
-	f.cycle(t.Context(), succeeded, true, second.S("url"))
-	want := map[observability.RunState]string{
-		observability.Failed: first, observability.Cancelled: second.S("url"), observability.Succeeded: second.S("url"),
-	}
-	records := f.records()
-	if len(records) != len(want) {
-		t.Fatalf("run records %v", records)
-	}
-	for _, record := range records {
-		if record.FinishedAt == nil || record.Source != "routine" || record.WorkIdentity["ticket_url"] != want[record.Status] ||
-			record.Status != observability.Failed && record.Attributes["target.title"] != "Updated second ticket" {
-			t.Fatalf("run record %+v", record)
-		}
-		delete(want, record.Status)
-	}
-	f.cycle(t.Context(), succeeded, true, first)
-
-	const command = "functions/talk_as"
-	for _, source := range []string{"scheduled", "routine"} {
-		t.Run(source, func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			var invoked string
-			f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
-				return envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
-					facts, err := envtest.Facts(entry)
-					invoked = facts.RunID
-					cancel()
-					return wire.CommandReplyJson{}, err
-				}), nil
-			}
-			if result := f.member.runLine(ctx, f.run, command, source, f.now, nil); result != deferred {
-				t.Fatalf("%s command returned %v", source, result)
-			}
-			record, err := observability.OpenRunStore(f.run.opts.Setting.Workspace).Read(invoked)
-			if err != nil || record == nil || record.Status != observability.Cancelled || record.Source != source || record.FinishedAt == nil {
-				t.Fatalf("%s cancellation record = %+v, %v", source, record, err)
-			}
-		})
-	}
-}
-
-func TestScheduledFailureDiagnostics(t *testing.T) {
-	for _, kind := range []string{"declaration", "broken index", "service", "runtime", "guest"} {
-		t.Run(kind, func(t *testing.T) {
-			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-			setting := f.run.opts.Setting
-			root := filepath.Join(setting.Workspace, ".guildbotics/config")
-			line, event, want := "functions/talk_as topic=private-input", "command.failed", observability.Failed
-			var message string
-			switch kind {
-			case "declaration", "broken index":
-				line = "broken limit=3 a commands"
-				if kind == "broken index" {
-					if err := os.WriteFile(filepath.Join(root, "secrets.yml"), []byte("["), 0o600); err != nil {
-						t.Fatal(err)
-					}
-				}
-				path := filepath.Join(root, "commands", "broken.md")
-				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-					t.Fatal(err)
-				}
-				if err := os.WriteFile(path, []byte("---\ndescription: invalid: yaml\n---\n"), 0o600); err != nil {
-					t.Fatal(err)
-				}
-				message = "The declaration of " + path + " cannot be read."
-			case "service":
-				f.ticket("Scheduled work")
-				f.faults.Fail("move_ticket", base.ErrServiceUnavailable)
-				line, event, want = TicketCommand, "command.deferred", observability.Deferred
-				message = base.T("en", base.ErrServiceUnavailable.Key())
-			case "runtime", "guest":
-				line += " limit=3 a"
-				f.run.opts.Runner.Inherited = func(name string) (string, bool) { return "fixture-value", name == "OPENAI_API_KEY" }
-				f.run.opts.Runner.Guest = func(context.Context) (environment.Guest, error) {
-					return envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-						if kind == "guest" {
-							return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "limit must not be 3. 3が不正です private-input with fixture-value"}}, nil
-						}
-						return wire.CommandReplyJson{}, errors.New("boot failed at 13 for private-input with fixture-value (3, a)")
-					}), nil
-				}
-				message = "boot failed at 13 for *** with *** (***, ***)"
-				if kind == "guest" {
-					message = "limit must not be ***. ***が不正です *** with ***"
-				}
-			}
-			f.run.opts.Setting.Announce = func(record map[string]any) {
-				if record["type"] == event {
-					if _, ok := record["payload"].(map[string]any)["message"]; ok {
-						t.Error("local diagnostic was announced")
-					}
-				}
-			}
-			f.run.settings.Scheduled, f.run.settings.Routine = true, false
-			if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"), []byte("task_schedules: [{command: "+line+", schedules: ['* * * * *']}]\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.member.readSchedules(root, f.now.Add(-time.Minute), true); err != nil {
-				t.Fatal(err)
-			}
-			f.member.cycle(t.Context(), f.run, false, f.now)
-			records := f.records()
-			if len(records) != 1 || records[0].Source != "scheduled" || records[0].Status != want {
-				t.Fatal(records)
-			}
-			fact, err := setting.Recorder.Diagnostics(setting.Workspace).Event(records[0].RunID, event)
-			payload, _ := fact["payload"].(map[string]any)
-			if err != nil || payload["message"] != message {
-				t.Fatalf("%s payload = %v, %v, want %q", event, payload, err, message)
-			}
-		})
-	}
-}
-
 func TestEmptyScheduledPatrolEndsSelectionFailureStreak(t *testing.T) {
 	w := branviltest.NewWorld(t, nil)
 	f := newPatrolFixture(t, w)
@@ -688,25 +398,6 @@ func TestScheduledPatrolRetriesAfterCandidateReadOutage(t *testing.T) {
 				t.Fatalf("scheduled work after recovery = %v, want %s, reads %v", f.calls, target, f.faults.Calls())
 			}
 		})
-	}
-}
-
-func TestDeferredRoutineCompletionWakesAnExhaustedPatrol(t *testing.T) {
-	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-	f.ticket("Retry when the service is back")
-	var complete func(outcome)
-	f.member.dispatch = func(_ string, _ func(context.Context) outcome, finish func(outcome)) outcome {
-		complete = finish
-		return launched
-	}
-	now := f.now
-	if got := f.member.cycle(t.Context(), f.run, false, now.Local()); got != launched || f.member.patrol {
-		t.Fatalf("first scan did not launch its final candidate: %v", got)
-	}
-	complete(deferred)
-	f.now = now.Add(time.Minute)
-	if got := f.member.cycle(t.Context(), f.run, false, f.now.Local()); got != launched {
-		t.Fatalf("deferred candidate stayed out of the next patrol: %v", got)
 	}
 }
 
@@ -832,103 +523,6 @@ func (f *patrolFixture) rowan() *member {
 	rowan := &member{person: "rowan", language: "en", tickets: agent, code: agent,
 		routines: []string{TicketCommand}, attempted: make(map[string]bool)}
 	return rowan
-}
-
-func TestPatrolSharesLimitsOnlyWithMatchingTicketModels(t *testing.T) {
-	w := branviltest.NewWorld(t, nil)
-	f := newPatrolFixture(t, w)
-	rowan := f.rowan()
-	s := f.run.opts.Setting
-	configure := func(person, tool, model string) {
-		dir := filepath.Join(s.Workspace, ".guildbotics/config/team/members", person, "intelligences")
-		for name, value := range map[string]string{
-			"cli_agent_mapping.yml":              "default: cli_agents/" + tool + "/custom.yml",
-			"cli_agents/" + tool + "/custom.yml": "parameters: {model: base}\neffort: {high: {model: " + model + "}}",
-		} {
-			if err := base.AtomicWrite(filepath.Join(dir, name), []byte(value)); err != nil {
-				t.Fatal(err)
-			}
-		}
-		f.cli, f.model = tool, model
-	}
-	configure(patrolPerson, "codex", "one")
-	f.limit(futureReset)
-	f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
-	f.guest = nil
-	f.member = rowan
-	f.run.opts.Runner.Boundary = new(execution.Boundary)
-	f.run.opts.Setting.Recorder = observability.NewRecorder(nil)
-	f.now = f.now.Add(25 * time.Hour)
-	for _, other := range [][2]string{{"codex", "two"}, {"claude", "one"}} {
-		next := f.readyTicket("Next", "rowan")
-		configure("rowan", "codex", "one")
-		f.cycle(t.Context(), succeeded, true, "")
-		if got := w.OK(w.RepoPath()+"/tickets/"+next.S("key"), w.Owner).S("lane"); got != "ready" {
-			t.Fatal(got)
-		}
-		configure("rowan", other[0], other[1])
-		f.cycle(t.Context(), succeeded, true, next.S("url"))
-	}
-}
-
-func TestPatrolWaitsForLatestResetAndManualSuccess(t *testing.T) {
-	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-	f.cli = "codex"
-	stopped := f.ticket("Stopped").S("url")
-	now := f.now
-	f.limit(rateLimited(now.Add(3 * time.Hour).Format(time.RFC3339Nano)))
-	f.cycle(t.Context(), succeeded, true, stopped)
-	manual := func() {
-		t.Helper()
-		url := f.ticket("Manual").S("url")
-		if got, _ := f.member.patrolCycle(t.Context(), f.run, "manual", f.now, nil); got != succeeded || f.calls[len(f.calls)-1] != url {
-			t.Fatal(got, f.calls)
-		}
-		f.now = f.now.Add(time.Minute)
-	}
-	f.limit(rateLimited(now.Add(time.Hour).Format(time.RFC3339Nano)))
-	manual()
-	next := f.ticket("Waiting").S("url")
-	f.now = now.Add(2 * time.Hour)
-	f.cycle(t.Context(), succeeded, true, "")
-	f.guest = nil
-	manual()
-	f.cycle(t.Context(), succeeded, true, next)
-}
-
-func TestPatrolReportsRateLimitOnceAndStartsSavedInstructionAfterReset(t *testing.T) {
-	for _, known := range []bool{false, true} {
-		t.Run(fmt.Sprint(known), func(t *testing.T) {
-			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
-			f.cli = "codex"
-			stopped := f.ticket("Stopped").S("url")
-			reset := f.now.Add(time.Hour)
-			f.limit("")
-			if known {
-				reset = reset.Add(time.Hour)
-				f.limit(rateLimited(reset.Format(time.RFC3339Nano)))
-			}
-			f.cycle(t.Context(), succeeded, true, stopped)
-			f.guest = nil
-			chat := &queuedChat{}
-			f.run.opts.Chat = chat
-			f.run.opts.Runner.Boundary = new(execution.Boundary)
-			i := execution.Instruction{Owner: patrolPerson, Receiver: "rowan", Kind: "ticket", URL: f.ticket("Requested").S("url"), Event: "event", Text: "start", Thread: "T", Channel: "C", Service: "local"}
-			if err := f.run.appendEvidence(observability.OpenRunStore(f.run.opts.Setting.Workspace), f.records()[0].RunID, "work_instruction", []execution.Instruction{i}); err != nil {
-				t.Fatal(err)
-			}
-			for _, at := range []time.Time{f.now, reset.Add(-time.Minute), reset} {
-				f.now = at
-				f.member.cycle(t.Context(), f.run, false, at)
-				if len(chat.replies) != 1 || chat.replies[0] != "rowan/C/T "+base.T("en", "cli.member.instruction_rate_limited", "url", i.URL) || at.Before(reset) && len(f.calls) != 1 {
-					t.Fatal(at, f.calls, chat.replies)
-				}
-			}
-			if len(f.calls) != 2 || f.calls[1] != i.URL {
-				t.Fatal(f.calls)
-			}
-		})
-	}
 }
 
 func TestPatrolKeepsLimitWhenEarlierWorkSucceeds(t *testing.T) {

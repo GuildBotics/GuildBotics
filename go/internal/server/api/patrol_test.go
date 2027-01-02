@@ -2,6 +2,7 @@ package api_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -332,6 +333,12 @@ func TestOnlyOwnerResumeRestartsPausedTicket(t *testing.T) {
 			f.RunService(t)
 			first := starts.next(t)
 			controlRun(t, f, first.RunID, "stop")
+			id := f.Call(t, "GET", api.Prefix+"/health", nil).JSON(t)["workspace_id"].(string)
+			res := instructWork(t, f, id, "--issue-url", url, "Continue")
+			var answer map[string]string
+			if res.ExitCode != 0 || json.Unmarshal([]byte(res.Stdout), &answer) != nil || answer["status"] != "not_started" || answer["reason"] != "paused" {
+				t.Fatal(res)
+			}
 			if name == "linked feedback" {
 				author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
 				defer author.Close()

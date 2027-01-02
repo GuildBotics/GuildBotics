@@ -1647,3 +1647,34 @@ func TestIncompleteJudgmentWaitsWithoutSpendingAnAttempt(t *testing.T) {
 		})
 	})
 }
+
+func TestChatLeftRunningDefersWithoutSpendingAnAttempt(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		asked := &answering{text: "Duplicate"}
+		f, _ := runFixture(t, asked.guest)
+		configureChat(t, f, "local")
+		at := base.FormatRFC3339(time.Now().UTC().Add(-time.Second))
+		text := "@local-" + member + " work"
+		replaceFixtureFile(t, chatChannel(f), chatMessage("M1", "M1", text))
+		head := chatInput("M1", text, at, "local-"+member)
+		head["run_id"] = "prior-run"
+		_, queue := chatQueue(t, f)
+		prior := observability.RunRecord{RunID: "prior-run", WorkKind: "chat", WorkIdentity: observability.WorkIdentity{"service": "local", "channel_id": "C1", "thread_id": "M1", "event_id": "C1:M1"}, ExecutionMode: observability.Autonomous, MemberID: member, DeviceID: "device", Source: "event_queue", StartedAt: at, Status: observability.Running}
+		if err := base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()).Transaction(func(w *base.Writer) error {
+			if _, err := observability.OpenRunStore(f.Workspace()).Start(w, prior, observability.Redactor{}); err != nil {
+				return err
+			}
+			return w.WriteJSON(queue, map[string]any{"schema_version": base.SharedRecordSchemaVersion, "events": []any{head}})
+		}); err != nil {
+			t.Fatal(err)
+		}
+		f.RunService(t)
+		eventually(t, "no retry", func() bool { q, _ := chatQueue(t, f); return len(q) == 1 && q[0]["next_attempt_at"] != nil })
+		stopScheduler(t, f, true)
+		q, _ := chatQueue(t, f)
+		if len(asked.given()) != 0 || q[0]["attempt_count"] != float64(0) || q[0]["last_error_category"] != "provider_unavailable" || q[0]["run_id"] != "prior-run" {
+			t.Fatal(q)
+		}
+	})
+}
