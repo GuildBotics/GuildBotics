@@ -130,12 +130,18 @@ func (s *Server) SuperviseHubRunner(hub branvil.HubRunner) {
 // Eventually polls f every 20 ms for up to 30 seconds.
 func Eventually(t testing.TB, what string, f func() bool) {
 	t.Helper()
+	Every(t, 20*time.Millisecond, what, f)
+}
+
+// Every polls f at interval for up to 30 seconds.
+func Every(t testing.TB, interval time.Duration, what string, f func() bool) {
+	t.Helper()
 	deadline := time.Now().Add(30 * time.Second)
 	for !f() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s", what)
 		}
-		time.Sleep(20 * time.Millisecond)
+		time.Sleep(interval)
 	}
 }
 
@@ -151,7 +157,9 @@ type Runner struct {
 // token.
 func NewRunner(w *World, name string) *Runner {
 	w.T.Helper()
-	return RunnerAt(w.T, w.URL, w.Member(w.Owner, name, "runner"))
+	r := RunnerAt(w.T, w.URL, w.Member(w.Owner, name, "runner"))
+	r.client.Transport = w.Transport()
+	return r
 }
 
 // NewParallelRunner can hold two live attempts, even without a machine report.

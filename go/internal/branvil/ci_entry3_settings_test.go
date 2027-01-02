@@ -545,13 +545,18 @@ func TestImageOperationsTakeOnlyImageReferencesAndRegularFiles(t *testing.T) {
 func TestTheOwnerDeletesAStoppedRunnerAndItCanJoinAgain(t *testing.T) {
 	t.Parallel()
 	w := worldWithConfig(t, "# kept\n[limits]\ngit_concurrency = 8\n\n[ci]\nrunner_absent_secs = 2\nlease_secs = 600\n")
-	token := w.Member(w.Owner, "old-runner", "runner")
+	w.PushChange("ci", ".guildbotics-ci.toml", imagePipeline)
+	w.OnTestClock(t, deleteStoppedRunner)
+}
+
+func deleteStoppedRunner(t *testing.T, w *branviltest.World) {
+	runner := branviltest.NewRunner(w, "old-runner")
+	token := runner.Token
 	other := w.Member(w.Owner, "kept-runner", "runner")
-	runner := branviltest.RunnerAt(t, w.URL, token)
 	for _, name := range []string{"old-runner", "kept-runner"} {
 		w.Want(http.StatusOK, "PUT", "/admin/ci/runners/"+name+"/limits", w.Owner, object(t, settingsLimits))
 	}
-	queuePipeline(w, "ci")
+	w.OpenPull("ci", []any{})
 	claim := runner.NextClaim()
 	path := "/admin/ci/runners/old-runner"
 	health := func(token string) int {

@@ -4,11 +4,14 @@ import (
 	"encoding/base64"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/store"
@@ -167,6 +170,24 @@ func (w *World) Restart() {
 	w.T.Helper()
 	w.Server.Stop()
 	w.Server = Start(w.T, w.Data, w.Vault)
+}
+
+// OnTestClock stops w and runs f with w served again in a synctest bubble,
+// whose clock advances only while the service and f both wait, however slow
+// the machine is. The server is in memory, out of reach of the hooks of a
+// push: push before.
+func (w *World) OnTestClock(t *testing.T, f func(t *testing.T, w *World)) {
+	t.Helper()
+	w.Stop()
+	// The bubble's clock starts in 2000, before the records of w.
+	stopped := time.Now().Round(0)
+	synctest.Test(t, func(t *testing.T) {
+		time.Sleep(time.Until(stopped))
+		inside := *w
+		inside.T = t
+		inside.Server = start(t, w.Data, w.Vault, w.URL, Host{}, func(h http.Handler) *httptest.Server { return httptest.NewTestServer(t, h) })
+		f(t, &inside)
+	})
 }
 
 // Ticket creates a ticket titled title as mira.

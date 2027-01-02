@@ -122,43 +122,52 @@ func Start(t testing.TB, dataDir string, vault branvil.Vault) *Server {
 // does not reach this server.
 func StartAs(t testing.TB, dataDir string, vault branvil.Vault, baseURL string) *Server {
 	t.Helper()
-	return start(t, dataDir, vault, baseURL, Host{})
+	return listen(t, dataDir, vault, baseURL, Host{})
 }
 
 // StartHosted is Start with host as the service's host, as the Hub
 // embeds it with its own.
 func StartHosted(t testing.TB, dataDir string, vault branvil.Vault, host branvil.Host) *Server {
 	t.Helper()
-	return start(t, dataDir, vault, "", host)
+	return listen(t, dataDir, vault, "", host)
 }
 
-func start(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, host branvil.Host) *Server {
+func listen(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, host branvil.Host) *Server {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	url := "http://" + listener.Addr().String()
 	if baseURL == "" {
-		baseURL = url
+		baseURL = "http://" + listener.Addr().String()
 	}
+	return start(t, dataDir, vault, baseURL, host, func(h http.Handler) *httptest.Server {
+		s := &httptest.Server{Listener: listener, Config: &http.Server{Handler: h}}
+		s.Start()
+		return s
+	})
+}
+
+// start opens the service on dataDir and serves its handler with serve.
+func start(t testing.TB, dataDir string, vault branvil.Vault, baseURL string, host branvil.Host, serve func(http.Handler) *httptest.Server) *Server {
+	t.Helper()
 	cfg, err := branvil.LoadConfig("", dataDir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	svc, err := branvil.Open(t.Context(), cfg, vault, baseURL, GitPath(t))
 	if err != nil {
-		_ = listener.Close()
 		t.Fatal(err)
 	}
 	svc.SetHost(host)
-	s := &Server{t: t, URL: url, Data: dataDir, Vault: vault, Service: svc,
-		http: &httptest.Server{Listener: listener, Config: &http.Server{Handler: svc.HandlerWith(svc.TestRoutes())}}}
-	s.http.Start()
-	s.client = s.http.Client()
+	server := serve(svc.HandlerWith(svc.TestRoutes()))
+	s := &Server{t: t, URL: server.URL, Data: dataDir, Vault: vault, Service: svc, http: server, client: server.Client()}
 	t.Cleanup(s.Stop)
 	return s
 }
+
+// Transport reaches the server, also when it serves in memory.
+func (s *Server) Transport() http.RoundTripper { return s.client.Transport }
 
 // Stop drains the requests in flight and closes the service; stopping
 // again does nothing.

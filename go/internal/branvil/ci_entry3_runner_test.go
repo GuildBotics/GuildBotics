@@ -168,30 +168,32 @@ func TestAJobWithoutItsImageExplainsItsOwnOS(t *testing.T) {
 			token := world.Member(world.Owner, "runner1", "runner")
 			head := world.PushChange("ci", ".guildbotics-ci.toml",
 				"[[jobs]]\nname = 'linux'\nimage = 'absent'\ncommands = ['echo ok']\n\n"+nativeJob("windows", "absent")+nativeJob("macos", "absent"))
-			world.OpenPull("ci", []any{})
-			w := &runnerWorld{world, head, runner.NewRunner(runner.NewAPI(world.URL, token, nil), filepath.Join(world.Dir, "runner"), branviltest.GitPath(t))}
-			home := t.TempDir()
-			both := runner.WithNative(executortest.NewFake(), emptyNative(host, home))
-			branviltest.Eventually(t, "the jobs fail to start", func() bool {
-				w.once(both)
-				return !slices.ContainsFunc(systems, func(os string) bool { return w.check(os).S("conclusion") != "startup_failure" })
-			})
-			for _, os := range systems {
-				check := w.check(os)
-				notices := w.Job(check.S("attempt_id")).Items("notices")
-				if len(notices) < 2 || len(check.Items("notices")) != len(notices) {
-					t.Errorf("%s: notices of the check %v, of the job %v", os, check, notices)
-					continue
-				}
-				if register := notices[len(notices)-2]; register.S("key") != "register_"+os+"_image" || register.S("params", "image") != "absent" {
-					t.Errorf("%s: %v", os, register)
-				}
-				for _, native := range []string{said, home} {
-					if strings.Contains(check.S("details"), native) != (os == host) {
-						t.Errorf("%s: %q in %s", os, native, check.S("details"))
+			world.OnTestClock(t, func(t *testing.T, world *branviltest.World) {
+				world.OpenPull("ci", []any{})
+				w := &runnerWorld{world, head, runner.NewRunner(runner.NewAPI(world.URL, token, world.Transport()), filepath.Join(world.Dir, "runner"), branviltest.GitPath(t))}
+				home := t.TempDir()
+				both := runner.WithNative(executortest.NewFake(), emptyNative(host, home))
+				branviltest.Every(t, time.Second, "the jobs fail to start", func() bool {
+					w.once(both)
+					return !slices.ContainsFunc(systems, func(os string) bool { return w.check(os).S("conclusion") != "startup_failure" })
+				})
+				for _, os := range systems {
+					check := w.check(os)
+					notices := w.Job(check.S("attempt_id")).Items("notices")
+					if len(notices) < 2 || len(check.Items("notices")) != len(notices) {
+						t.Errorf("%s: notices of the check %v, of the job %v", os, check, notices)
+						continue
+					}
+					if register := notices[len(notices)-2]; register.S("key") != "register_"+os+"_image" || register.S("params", "image") != "absent" {
+						t.Errorf("%s: %v", os, register)
+					}
+					for _, native := range []string{said, home} {
+						if strings.Contains(check.S("details"), native) != (os == host) {
+							t.Errorf("%s: %q in %s", os, native, check.S("details"))
+						}
 					}
 				}
-			}
+			})
 		})
 	}
 }
