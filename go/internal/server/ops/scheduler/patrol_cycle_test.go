@@ -382,6 +382,77 @@ func TestPatrolTakesTurnsBetweenResumedTicketAndItsPull(t *testing.T) {
 	}
 }
 
+func TestPatrolResumesTicketAfterItsAwaitedPullMerges(t *testing.T) {
+	for _, name := range []string{"before the checks run", "during an interrupted checks run", "during interrupted work on the pull"} {
+		t.Run(name, func(t *testing.T) {
+			w := branviltest.NewWorld(t, nil)
+			f := newPatrolFixture(t, w)
+			f.run.opts.Runner.Boundary = new(execution.Boundary)
+			ticket := f.ticket("Several parts").S("url")
+			head := w.PushChange("feature", "file", "change")
+			links := []any{map[string]any{"url": ticket, "closes": false}}
+			if name == "during interrupted work on the pull" {
+				other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
+					map[string]any{"title": "Other", "assignee": patrolPerson, "lane": "new"})
+				links = append(links, map[string]any{"url": other.S("url"), "closes": false})
+			}
+			opened := w.OpenPull("feature", links)
+			pull := opened.S("url")
+			report := func(facts wire.CommandFactsJson, reason base.WorkflowStatusReason) jsontext.Value {
+				status, err := base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: reason, PersonID: patrolPerson,
+					RunID: facts.RunID, Head: head, WorkKind: "ticket", WorkIdentity: ticket})
+				if err != nil {
+					t.Fatal(err)
+				}
+				store := observability.OpenRunStore(f.run.opts.Setting.Workspace)
+				if err := f.run.appendEvidence(store, facts.RunID, "ticket_work", map[string]any{"status": status.Payload()}); err != nil {
+					t.Fatal(err)
+				}
+				return status.Payload()
+			}
+			merge := func() {
+				w.Want(200, "POST", w.PullPath(1)+"/merge", w.Owner,
+					map[string]any{"expected_head": head, "expected_base": opened.S("base_sha")})
+			}
+			f.status = observability.AwaitingChecks
+			f.guest = func(facts wire.CommandFactsJson) error {
+				wait := report(facts, base.ReasonAwaitingChecks)
+				return f.run.appendEvidence(observability.OpenRunStore(f.run.opts.Setting.Workspace), facts.RunID, "checks_awaited",
+					map[string]any{"target": map[string]any{"url": pull}, "meta": wait})
+			}
+			f.cycle(t.Context(), succeeded, true, ticket)
+			f.status = observability.Done
+			if name == "before the checks run" {
+				merge()
+			} else {
+				working := ticket
+				if name == "during interrupted work on the pull" {
+					// A chat's later wait on a pull with several tickets belongs to the pull.
+					working = pull
+					f.now = f.now.Add(time.Minute)
+					f.awaitPull(head, pull, "pull_request", pull, observability.RunRecord{RunID: "chat-origin", WorkKind: "chat",
+						WorkIdentity: observability.WorkIdentity{"service": "local", "channel_id": "C", "thread_id": "T"}})
+				}
+				f.guest = func(wire.CommandFactsJson) error {
+					f.guest = nil
+					merge()
+					// Patrol again while this run is still working.
+					f.cycle(t.Context(), succeeded, true, "")
+					return &commands.PlacementFailure{Code: commands.RunnerInterrupted, ErrorType: "InterruptedError",
+						Say: commands.Said("cli.server.member_runner_interrupted"), Deferred: true}
+				}
+				f.cycle(t.Context(), deferred, false, working)
+			}
+			f.guest = func(facts wire.CommandFactsJson) error {
+				report(facts, base.ReasonCompleted)
+				return nil
+			}
+			f.cycle(t.Context(), succeeded, true, ticket)
+			f.cycle(t.Context(), succeeded, true, "")
+		})
+	}
+}
+
 func TestPatrolConsumesFailedRefreshesAndRetriesUnavailableOnes(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	second := f.ticket("Second ticket").S("url")
