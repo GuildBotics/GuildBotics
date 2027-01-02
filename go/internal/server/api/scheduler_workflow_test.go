@@ -1160,6 +1160,72 @@ func TestPatrolResumesAfterDependenciesClose(t *testing.T) {
 	}
 }
 
+func TestRepairResumedFromChecksCompletesOnlyIfItsPullMerged(t *testing.T) {
+	for _, merged := range []bool{false, true} {
+		t.Run(fmt.Sprintf("merged=%t", merged), func(t *testing.T) {
+			t.Parallel()
+			var reasons []string
+			var ticket string
+			var end func()
+			var completion error
+			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				req, err := envtest.Request(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				var task branvil.Task
+				if err := json.Unmarshal(req.Invocation.Payload["task"], &task); err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				reasons = append(reasons, task.TriggerReason)
+				if err := hostMember(ctx, e, "Progress.", "ticket", "comment", "--url", ticket); err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				if task.TriggerReason != "pull_request_checks" {
+					return wire.CommandReplyJson{}, hostMember(ctx, e, "Waiting.", "checks", "await")
+				}
+				end()
+				completion = hostMember(ctx, e, "Repaired.", "task", "complete", "--status", "done")
+				return wire.CommandReplyJson{}, completion
+			})
+			w := branviltest.NewWorld(t, nil)
+			w.Member(w.Owner, member, "agent")
+			runner := branviltest.NewRunner(w, "repair-fixture")
+			w.Land("setup", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("unit")}}, runner)
+			runner.Drain("success")
+			ticket = w.SeedRepair(member).S("url")
+			runner.URL = w.URL
+			attachPatrolWorld(t, f, w)
+			author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
+			defer author.Close()
+			must(author.MoveTicket(t.Context(), ticket, "in_progress"))
+			w.PushChange("fix", "fix.txt", "fix")
+			pull := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "fix", Title: "Fix", Tickets: []branvil.LinkInput{{URL: ticket}}})).View
+			end = func() {
+				path := w.PullPath(pull.Number)
+				if merged {
+					w.Want(200, "POST", path+"/merge", w.Owner, map[string]any{"expected_head": pull.HeadSHA, "expected_base": pull.BaseSHA})
+				} else {
+					w.Want(200, "POST", path+"/close", w.Owner, nil)
+				}
+			}
+			poll := func() {
+				t.Helper()
+				f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+			}
+			poll()
+			runner.Drain("success")
+			poll()
+			if len(reasons) != 2 || reasons[1] != "pull_request_checks" {
+				t.Fatalf("runs %v", reasons)
+			}
+			if merged && completion != nil || !merged && (completion == nil || !strings.Contains(completion.Error(), base.T("en", "capabilities.task_runs.repair_required"))) {
+				t.Fatalf("completion: %v", completion)
+			}
+		})
+	}
+}
+
 func TestPatrolNotifiesOnlyForDependenciesOutsidePatrol(t *testing.T) {
 	for _, manual := range []bool{false, true} {
 		t.Run(fmt.Sprintf("manual=%t", manual), func(t *testing.T) {

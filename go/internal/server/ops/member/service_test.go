@@ -700,7 +700,11 @@ func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
 	responseObject(t, call("Verified", "pr", "review", "--url", fix.S("url"), "--event", "approve", "--head", fix.S("head_sha")))
 	world.Want(http.StatusOK, "POST", world.PullPath(uint64(fix.N("number")))+"/close", world.Owner, nil)
 	responseObject(t, call("Reviewed", "task", "complete", "--status", "done"))
-	for name, pull := range map[string]branviltest.J{"ordinary": ordinary, "closed": fix} {
+	head := world.PushChange("merged", "merged.txt", "merged")
+	merged := world.OpenPull("merged", []any{map[string]any{"url": url, "closes": false}})
+	world.Want(http.StatusOK, "POST", world.PullPath(uint64(merged.N("number")))+"/merge", world.Owner,
+		map[string]any{"expected_head": head, "expected_base": merged.S("base_sha")})
+	for name, pull := range map[string]branviltest.J{"ordinary": ordinary, "closed": fix, "merged": merged} {
 		inv.RunID, inv.WorkKind, inv.WorkIdentity = name, "pull_request", pull.S("url")
 		responseObject(t, call("Report", "ticket", "comment", "--url", url))
 		result := call("Report", "task", "complete", "--status", "done")

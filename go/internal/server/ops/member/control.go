@@ -535,7 +535,12 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		if err != nil {
 			return nil, err
 		}
-		if pull.State != "open" {
+		// The pull request whose checks this run resumed from can merge before the run ends.
+		resumed := pull.Merged && slices.ContainsFunc(record.ProviderEvidence, func(item any) bool {
+			kind, payload := evidence(item)
+			return kind == "checks_resumed" && textAt(objectAt(payload, "target"), "url") == url
+		})
+		if pull.State != "open" && !resumed {
 			continue
 		}
 		if needsRepairPull {
@@ -545,7 +550,7 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 			}
 			needsRepairPull = !linked
 		}
-		if !strings.EqualFold(pull.Author, inv.PersonID) {
+		if pull.State != "open" || !strings.EqualFold(pull.Author, inv.PersonID) {
 			continue
 		}
 		report, err := code.Readiness(s.ctx, url, false, branvil.MaxAgentLogTail)
