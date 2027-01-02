@@ -171,9 +171,11 @@ func TestEnvironmentStatusRetainsSnapshotRetryDeadline(t *testing.T) {
 	status := func(format string) string {
 		cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", root, "status", "--format", format)
 		cmd.Dir = pkg
-		out, err := cmd.CombinedOutput()
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
 		if err != nil {
-			t.Fatalf("%v %s", err, out)
+			t.Fatalf("%v stdout=%q stderr=%q", err, out, stderr.String())
 		}
 		return string(out)
 	}
@@ -202,7 +204,7 @@ func TestEnvironmentStatusRetainsSnapshotRetryDeadline(t *testing.T) {
 	}
 	for language, caption := range map[string]string{"en": "Next automatic build: ", "ja": "次の自動作成: "} {
 		env = env.With("LANGUAGE", language)
-		if out := status("markdown"); !strings.Contains(out, caption+"2026-11-17T00:10:00") {
+		if out := status("markdown"); !strings.Contains(out, caption+"2026-11-17T00:10:00+00:00") {
 			t.Fatal(out)
 		}
 	}
