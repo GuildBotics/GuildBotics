@@ -1,7 +1,7 @@
 // The ticket updates the relations graph's drags make (unit tested).
 
 import type { TicketPatch } from "../../api/endpoints";
-import { ticketRef, type Card, type Lane, type Ticket } from "../../api/types";
+import { ticketRef, type Card, type Lane } from "../../api/types";
 
 /** A ticket's update, or its move in a lane of its board: just before or after a ticket of it (`at`), or to its start. */
 export type Change = { repo: string; key: string } & (
@@ -9,41 +9,25 @@ export type Change = { repo: string; key: string } & (
 );
 
 export interface Edit {
-  /** Written in order: the relation, then the moves of the new tickets it makes ready. */
+  /** Written in order. The server makes the new tickets a relation joins ready. */
   changes: Change[];
 }
 
-/**
- * The moves that make the new tickets among `tickets` ready, as they are being
- * related or dropped on the background: only a ticket without relations is new
- * (in the new tickets panel). A closed one moved would be reopened.
- */
-export const readied = (tickets: Ticket[]): Change[] =>
-  tickets
-    .filter((t) => t.lane === "new" && t.state === "open")
-    .map((t) => ({ repo: t.repository, key: t.key, lane: "ready" }));
-
-function edit(card: Card, patch: TicketPatch, readies: Card[] = []): Edit {
-  return {
-    changes: [{ repo: card.repository, key: card.key, patch }, ...readied(readies)],
-  };
-}
+const edit = (card: Card, patch: TicketPatch): Edit => ({
+  changes: [{ repo: card.repository, key: card.key, patch }],
+});
 
 /**
- * The update for dropping a card onto `target` (null: the graph's background,
- * where a new ticket is made ready); null when it changes no relation. Cycles
- * are left to the server to refuse.
+ * The update for dropping a card onto `target` (null: the graph's background);
+ * null when it changes no relation. Cycles are left to the server to refuse.
  */
 export function parentEdit(dragged: Card, target: Card | null): Edit | null {
   const parent = dragged.parent;
   const child = ticketRef(dragged);
-  if (!target) {
-    if (!parent) return null;
-    return edit(dragged, { parent: null }, [dragged]);
-  }
+  if (!target) return parent && edit(dragged, { parent: null });
   if (ticketRef(target) === child || (parent && ticketRef(target) === ticketRef(parent)))
     return null;
-  return edit(dragged, { parent: target.url }, [dragged, target]);
+  return edit(dragged, { parent: target.url });
 }
 
 /** A panel row enters Ready at the chosen gap, inside its enclosing parent if any. */
@@ -64,16 +48,10 @@ export function linkEdit(blocker: Card, blocked: Card): Edit | null {
   const ref = ticketRef(blocker);
   if (ref === ticketRef(blocked) || blocked.blocked_by.some((r) => ticketRef(r) === ref))
     return null;
-  return dependency(blocker, blocked, true);
+  return edit(blocked, { add_blocked_by: [blocker.url] });
 }
 
 /** The update for the × on a solid line. */
 export function unlinkEdit(blocker: Card, blocked: Card): Edit {
-  return dependency(blocker, blocked, false);
-}
-
-function dependency(blocker: Card, blocked: Card, add: boolean): Edit {
-  return add
-    ? edit(blocked, { add_blocked_by: [blocker.url] }, [blocker, blocked])
-    : edit(blocked, { remove_blocked_by: [blocker.url] });
+  return edit(blocked, { remove_blocked_by: [blocker.url] });
 }

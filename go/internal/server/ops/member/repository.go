@@ -288,8 +288,8 @@ func (s *session) takesUp() bool {
 }
 
 // approve refuses what a person decides about the ticket as it is. Without
-// approval a member takes up an unassigned New ticket and closes their own,
-// and patch changes only the ticket that was checked.
+// approval a member takes up an unassigned New or Ready ticket and closes
+// their own, and patch changes only the ticket that was checked.
 func (s *session) approve(agent *branvil.Agent, patch *branvil.TicketPatch) error {
 	p := s.command
 	if p.Flag("human-approved") || !p.Has("lane") && !p.Has("state") {
@@ -299,7 +299,7 @@ func (s *session) approve(agent *branvil.Agent, patch *branvil.TicketPatch) erro
 	switch {
 	case err != nil:
 		return err
-	case p.Has("lane") && (t.Lane != "new" || t.Assignee != nil):
+	case p.Has("lane") && (t.Lane != "new" && t.Lane != "ready" || t.Assignee != nil):
 		return capability.Approval("cli.member.ticket_assignment_lane")
 	// The code host closes a repair ticket once the checks pass.
 	case p.Has("state") && (t.Repair || !s.has(t)):

@@ -58,6 +58,7 @@ export function ticketNamed(text: string, ticket: Ticket): Named | null {
 export function relationRefusal(err: unknown, t: Translate): string | null {
   if (isApiError(err, "children_open")) return t("ticket.childrenOpen");
   if (isApiError(err, "blocked")) return t("ticket.blocked");
+  if (isApiError(err, "ticket_related")) return t("ticket.related");
   return null;
 }
 

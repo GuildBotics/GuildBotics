@@ -28,6 +28,7 @@ import { CheckSlot, PeopleItems, type Person as PersonChoice } from "../../compo
 import { type Translate, useT } from "../../i18n";
 import { checkOptions, useMemberKinds } from "../../query/hooks";
 import { href, routeOfUrl } from "../../router/routes";
+import { lanesFor } from "../relations/graph";
 import { relationRefusal } from "../ticket/Relations";
 import { TicketLink } from "../ticket/TicketLink";
 import { CardLabels } from "./CardLabels";
@@ -279,7 +280,11 @@ export function LaneButton({
         </button>
       )}
     >
-      <LaneItems lanes={lanes} current={card.lane} onChoose={(l) => onLane(card, l)} />
+      <LaneItems
+        lanes={lanesFor(card, lanes)}
+        current={card.lane}
+        onChoose={(l) => onLane(card, l)}
+      />
     </LazyMenu>
   );
 }

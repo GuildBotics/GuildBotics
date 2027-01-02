@@ -304,6 +304,7 @@ export const en = {
   "ticket.relationMissing": "Ticket not found.",
   "ticket.childrenOpen": "It can be closed as completed once every child ticket is closed.",
   "ticket.blocked": "It can be moved to In progress once every ticket it is blocked by is closed.",
+  "ticket.related": "It can be moved to New once it has no parent, children or dependencies.",
 
   "comment.new": "New comment",
   "comment.link": "Link to this comment",

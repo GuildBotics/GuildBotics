@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Card, TicketRef } from "../api/types";
-import { linkEdit, parentEdit, readied, unlinkEdit } from "../views/relations/edits";
+import { linkEdit, parentEdit, unlinkEdit } from "../views/relations/edits";
 import { card } from "./fixtures";
 
 const ref = (c: Card): TicketRef => ({
@@ -12,8 +12,6 @@ const ref = (c: Card): TicketRef => ({
 });
 
 const url = (key: string) => `${window.location.origin}/workspaces/acme/repos/demo/tickets/${key}`;
-
-const lane = (key: string, to: string) => ({ repo: "acme/demo", key, lane: to });
 
 describe("relations edits", () => {
   const parent = card("1", "ready");
@@ -65,48 +63,6 @@ describe("relations edits", () => {
   it("removes a dependency", () => {
     expect(unlinkEdit(parent, other)).toEqual({
       changes: [{ repo: "acme/demo", key: "2", patch: { remove_blocked_by: [url("1")] } }],
-    });
-  });
-
-  describe("only a ticket without relations is new", () => {
-    const fresh = card("5", "new");
-    const another = card("6", "new");
-    const closed = card("7", "new", { state: "closed" });
-
-    it("makes the new tickets a relation is made between ready after it", () => {
-      expect(parentEdit(fresh, another)).toMatchObject({
-        changes: [
-          { key: "5", patch: { parent: url("6") } },
-          lane("5", "ready"),
-          lane("6", "ready"),
-        ],
-      });
-      expect(parentEdit(child, fresh)).toMatchObject({
-        changes: [{ key: "4" }, lane("5", "ready")],
-      });
-      expect(linkEdit(fresh, other)).toMatchObject({
-        changes: [{ key: "2" }, lane("5", "ready")],
-      });
-      expect(linkEdit(other, fresh)).toMatchObject({
-        changes: [{ key: "5" }, lane("5", "ready")],
-      });
-    });
-
-    it("makes a new child taken out onto the background ready", () => {
-      const inNew = card("8", "new", { parent: ref(parent) });
-      expect(parentEdit(inNew, null)).toMatchObject({
-        changes: [{ key: "8", patch: { parent: null } }, lane("8", "ready")],
-      });
-    });
-
-    it("moves no lane when a dependency is removed, nor for a closed ticket (moving it would reopen it)", () => {
-      const inNew = card("8", "new", { blocked_by: [ref(other)] });
-      expect(unlinkEdit(other, inNew).changes).toHaveLength(1);
-      expect(parentEdit(closed, other)?.changes).toHaveLength(1);
-      expect(
-        parentEdit(card("9", "new", { state: "closed", parent: ref(parent) }), null)?.changes,
-      ).toHaveLength(1);
-      expect(readied([closed, fresh, other])).toEqual([lane("5", "ready")]);
     });
   });
 });

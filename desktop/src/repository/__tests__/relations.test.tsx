@@ -90,6 +90,12 @@ async function shown() {
   return screen.findByRole("article", { name: /^acme\/demo#1 / });
 }
 
+/** Waits until the figure can be changed again: everything an edit writes was sent. */
+const settled = (key: string) =>
+  waitFor(() =>
+    expect(within(article(key)).getByRole("button", { name: /^Progress of/ })).toBeEnabled(),
+  );
+
 /** Opens #1, showing #2 and #3 in its frame. */
 async function openParent(user: ReturnType<typeof userEvent.setup>) {
   await user.click(within(article("1")).getByRole("button", { expanded: false }));
@@ -228,12 +234,10 @@ describe("relations", () => {
     expect(screen.queryByRole("menu")).not.toBeInTheDocument();
   });
 
-  it("makes a dropped card a child and the new tickets it relates ready", async () => {
+  it("makes a dropped card a child with the relation alone: the server makes new tickets ready", async () => {
     const fake = fakeApi(
       routes(undefined, {
         "PATCH /api/v1/repos/acme/demo/tickets/4": json(200, CARDS[1]),
-        "PUT /api/v1/repos/acme/demo/tickets/4/board": json(200, CARDS[1]),
-        "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, CARDS[0]),
       }),
     );
     await shown();
@@ -246,13 +250,9 @@ describe("relations", () => {
       fake.requests
         .filter((r) => r.method !== "GET")
         .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]);
-    await waitFor(() =>
-      expect(writes()).toEqual([
-        ["PATCH", "4", { parent: url("1") }],
-        ["PUT", "4/board", { lane: "ready" }],
-        ["PUT", "1/board", { lane: "ready" }],
-      ]),
-    );
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await settled("4");
+    expect(writes()).toEqual([["PATCH", "4", { parent: url("1") }]]);
   });
 
   it("offers no drop on the dragged card itself or its current parent", async () => {
@@ -362,34 +362,29 @@ describe("relations", () => {
     );
   });
 
-  it("makes a new child taken out of its parent onto the background ready", async () => {
+  it("offers New in the progress menu only for a ticket without relations, and says why the move is refused", async () => {
     const user = userEvent.setup();
-    const open = [
-      card("1", "ready", { children: [ref("2")] }),
-      card("2", "new", { parent: ref("1") }),
-    ];
-    const fake = fakeApi(
+    fakeApi(
       routes(
-        { open },
+        { open: [card("1", "ready", { children: [ref("2")] }), card("5", "ready")] },
         {
-          "PATCH /api/v1/repos/acme/demo/tickets/2": json(200, open[1]),
-          "PUT /api/v1/repos/acme/demo/tickets/2/board": json(200, open[1]),
+          "PUT /api/v1/repos/acme/demo/tickets/5/board": apiError(409, "ticket_related", "related"),
         },
       ),
     );
     await shown();
-    await openParent(user);
-    fireEvent.dragStart(draggable("2"), { dataTransfer: dataTransfer() });
-    fireEvent.drop(document.querySelector(".relations-canvas") as HTMLElement);
-    await waitFor(() =>
-      expect(
-        fake.requests
-          .filter((r) => r.method !== "GET")
-          .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]),
-      ).toEqual([
-        ["PATCH", "2", { parent: null }],
-        ["PUT", "2/board", { lane: "ready" }],
-      ]),
+    const offered = async (key: string) => {
+      await user.click(within(article(key)).getByRole("button", { name: /^Progress of/ }));
+      return (await screen.findAllByRole("menuitem")).map((item) => item.textContent);
+    };
+    expect(await offered("1")).toEqual(["Ready", "In progress", "Done"]);
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(await offered("5")).toEqual(["New", "Ready", "In progress", "Done"]);
+    // #5 was related meanwhile.
+    await user.click(screen.getByRole("menuitem", { name: "New" }));
+    expect(await within(anchor("5")).findByRole("alert")).toHaveTextContent(
+      "It can be moved to New once it has no parent, children or dependencies.",
     );
   });
 
@@ -448,12 +443,10 @@ describe("relations", () => {
     );
   });
 
-  it("draws a dependency from a card's handle: the card it is dropped on waits for it, and the new ones are ready", async () => {
+  it("draws a dependency from a card's handle: the card it is dropped on waits for it, with that write alone", async () => {
     const fake = fakeApi(
       routes(undefined, {
         "PATCH /api/v1/repos/acme/demo/tickets/1": json(200, CARDS[0]),
-        "PUT /api/v1/repos/acme/demo/tickets/4/board": json(200, CARDS[1]),
-        "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, CARDS[0]),
       }),
     );
     await shown();
@@ -465,19 +458,12 @@ describe("relations", () => {
     expect(await screen.findByText("acme/demo#1 waits for acme/demo#4")).toBeInTheDocument();
     fireEvent.pointerUp(article("1"));
 
-    // The last write: the relation and the first ready move were sent before it.
-    await waitFor(() =>
-      expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/1/board")).toHaveLength(1),
-    );
-    expect(fake.calls("PATCH", "/api/v1/repos/acme/demo/tickets/1")[0]?.body).toEqual({
-      add_blocked_by: [url("4")],
-    });
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/4/board")[0]?.body).toEqual({
-      lane: "ready",
-    });
-    expect(fake.calls("PUT", "/api/v1/repos/acme/demo/tickets/1/board")[0]?.body).toEqual({
-      lane: "ready",
-    });
+    const writes = () => fake.requests.filter((r) => r.method !== "GET");
+    await waitFor(() => expect(writes()).toHaveLength(1));
+    await settled("1");
+    expect(writes().map((r) => [r.method, r.path, r.body])).toEqual([
+      ["PATCH", "/api/v1/repos/acme/demo/tickets/1", { add_blocked_by: [url("4")] }],
+    ]);
     expect(screen.queryByText("acme/demo#1 waits for acme/demo#4")).not.toBeInTheDocument();
   });
 
@@ -1647,10 +1633,10 @@ describe("relations: order and new tickets", () => {
   });
 
   it.each([
-    { key: "7", y: 10, mark: "insert-before", at: { before: "acme/demo#7" }, parent: null },
-    { key: "2", y: 90, mark: "insert-after", at: { before: "acme/demo#3" }, parent: "1" },
-    { key: "7", y: 50, mark: "drop-target", at: {}, parent: "7" },
-  ])("drops a panel row on #$key at $mark", async ({ key, y, mark, at, parent }) => {
+    { key: "7", y: 10, mark: "insert-before", before: "acme/demo#7", parent: null },
+    { key: "2", y: 90, mark: "insert-after", before: "acme/demo#3", parent: "1" },
+    { key: "7", y: 50, mark: "drop-target", before: null, parent: "7" },
+  ])("drops a panel row on #$key at $mark", async ({ key, y, mark, before, parent }) => {
     const user = userEvent.setup();
     const path = "/api/v1/repos/acme/demo/tickets/6";
     const fake = fakeApi(
@@ -1666,14 +1652,16 @@ describe("relations: order and new tickets", () => {
     dragAt("dragover", article(key), y);
     expect(anchor(key)).toHaveClass(mark);
     dragAt("drop", article(key), y);
-    await waitFor(() =>
-      expect(fake.calls("PUT", path + "/board").map((r) => r.body)).toEqual([
-        { lane: "ready", ...at },
-      ]),
-    );
-    expect(fake.calls("PATCH", path).map((r) => r.body)).toEqual(
-      parent ? [{ parent: url(parent) }] : [],
-    );
+    // The relation alone makes it ready; only a place in the lane is written besides.
+    const writes = [
+      ...(parent ? [["PATCH", path, { parent: url(parent) }]] : []),
+      ...(before ? [["PUT", path + "/board", { lane: "ready", before }]] : []),
+    ];
+    const sent = () =>
+      fake.requests.filter((r) => r.method !== "GET").map((r) => [r.method, r.path, r.body]);
+    await waitFor(() => expect(sent()).toHaveLength(writes.length));
+    await settled("7");
+    expect(sent()).toEqual(writes);
   });
 
   it("moves a panel row to the top of Ready without a visible anchor", async () => {
@@ -1735,7 +1723,6 @@ describe("relations: order and new tickets", () => {
       withRepo({
         ["PATCH " + path]: json(200, {}),
         ["PUT " + path + "/board"]: json(200, {}),
-        "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, {}),
       }),
     );
     await others(user);
@@ -1747,11 +1734,12 @@ describe("relations: order and new tickets", () => {
     fireEvent.dragStart(freshRow("6"), { dataTransfer: dataTransfer() });
     dragAt("drop", column, y);
     await waitFor(() =>
-      expect(fake.calls("PUT", path + "/board")[0]?.body).toEqual(
-        y === 50 ? { lane: "ready" } : { lane: "ready", before: "acme/demo#3" },
-      ),
+      expect(fake.calls("PATCH", path).map((r) => r.body)).toEqual([{ parent: url("1") }]),
     );
-    expect(fake.calls("PATCH", path)[0]?.body).toEqual({ parent: url("1") });
+    await settled("7");
+    expect(fake.calls("PUT", path + "/board").map((r) => r.body)).toEqual(
+      y === 50 ? [] : [{ lane: "ready", before: "acme/demo#3" }],
+    );
   });
 
   it("still names the allowed lanes when reordering a figure card", async () => {
@@ -2016,7 +2004,6 @@ describe("relations: order and new tickets", () => {
             stage = "related";
             return json(200, {});
           },
-          "PUT /api/v1/repos/acme/demo/tickets/1/board": json(200, {}),
         }),
       );
       await others(user);
@@ -2067,8 +2054,6 @@ describe("relations: order and new tickets", () => {
     expect(fake.requests.some((r) => r.method === "PUT")).toBe(false);
   });
 
-  // #2 is ready, #4 new: related, it is made ready after the relation.
-  const READY_4 = ["PUT", "4/board", { lane: "ready" }];
   it.each([
     {
       item: "Add parent ticket",
@@ -2083,19 +2068,19 @@ describe("relations: order and new tickets", () => {
       item: "Add parent ticket",
       on: "4",
       note: "Made as the parent of acme/demo#4.",
-      writes: [["PATCH", "4", { parent: url("9") }], READY_4],
+      writes: [["PATCH", "4", { parent: url("9") }]],
     },
     {
       item: "Add child ticket",
       on: "4",
       note: "Made as a child of acme/demo#4.",
-      writes: [["PATCH", "9", { parent: url("4") }], READY_4],
+      writes: [["PATCH", "9", { parent: url("4") }]],
     },
     {
       item: "Add next ticket",
       on: "4",
       note: "Made as the next ticket after acme/demo#4: it waits for acme/demo#4.",
-      writes: [["PATCH", "9", { add_blocked_by: [url("4")] }], READY_4],
+      writes: [["PATCH", "9", { add_blocked_by: [url("4")] }]],
     },
   ])(
     "$item on #$on makes the new ticket ready and related to it, in order",
@@ -2107,7 +2092,6 @@ describe("relations: order and new tickets", () => {
           "PATCH /api/v1/repos/acme/demo/tickets/9": json(200, {}),
           "PATCH /api/v1/repos/acme/demo/tickets/2": json(200, {}),
           "PATCH /api/v1/repos/acme/demo/tickets/4": json(200, {}),
-          "PUT /api/v1/repos/acme/demo/tickets/4/board": json(200, {}),
         }),
       );
       await shown();
@@ -2115,13 +2099,21 @@ describe("relations: order and new tickets", () => {
       await pickFromMenu(user, `Actions of acme/demo#${on}`, item, article(on));
       const dialog = await screen.findByRole("dialog");
       expect(dialog).toHaveTextContent(note);
+      await user.click(within(dialog).getByRole("combobox", { name: "Progress" }));
+      expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual([
+        "Ready",
+        "In progress",
+      ]);
+      await user.click(screen.getByRole("option", { name: "Ready" }));
       await fill(user, within(dialog).getByRole("textbox", { name: "Title" }), "Related");
       await user.click(within(dialog).getByRole("button", { name: "Create ticket" }));
       const sent = () =>
         fake.requests
           .filter((r) => r.method === "PATCH" || r.method === "PUT")
           .map((r) => [r.method, r.path.replace("/api/v1/repos/acme/demo/tickets/", ""), r.body]);
-      await waitFor(() => expect(sent()).toEqual(writes));
+      await waitFor(() => expect(sent()).toHaveLength(writes.length));
+      await settled(on);
+      expect(sent()).toEqual(writes);
       expect(fake.calls("POST", "/api/v1/repos/acme/demo/tickets")[0]?.body).toMatchObject({
         lane: "ready",
       });

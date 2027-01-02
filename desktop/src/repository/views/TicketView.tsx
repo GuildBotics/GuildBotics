@@ -49,6 +49,7 @@ import {
 import { keys } from "../query/keys";
 import { Link, ServiceLink } from "../router/Router";
 import { href, routeOfUrl } from "../router/routes";
+import { lanesFor } from "./relations/graph";
 import { labelOf, Relations, relationRefusal } from "./ticket/Relations";
 import { RepositoryField } from "./ticket/RepositoryField";
 import { TicketComment } from "./ticket/TicketComment";
@@ -323,7 +324,7 @@ export function TicketView({
                 disabled={place.isPending}
                 allowDeselect={false}
                 onChange={(v) => v && place.mutate(v as Lane)}
-                data={LANES.map((l) => ({ value: l, label: t(`lane.${l}`) }))}
+                data={lanesFor(tk, LANES).map((l) => ({ value: l, label: t(`lane.${l}`) }))}
               />
               {place.isError && <TicketError error={place.error} />}
               <TicketLabels

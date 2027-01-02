@@ -351,12 +351,70 @@ func resolveTicketURL(r *store.Reader, baseURL, url string) (repo *Repo, t *Tick
 	return repo, t, true, err
 }
 
-func writeTicket(w *store.Writer, old, t *Ticket) error {
-	var oldIndex []ixEntry
-	if old != nil {
-		oldIndex = ticketIndex(old)
+// hasRelations is whether t has a parent, a child, a blocker or a ticket it
+// blocks, open or closed.
+func hasRelations(r *store.Reader, t *Ticket) (bool, error) {
+	if t.Parent != nil || len(t.BlockedBy) > 0 {
+		return true, nil
 	}
-	return putIndexed(w, store.Tickets, itemKey(t.Repo, t.Number), oldIndex, t, ticketIndex(t))
+	children, err1 := referrers(r, idOf(t), "parent")
+	blocks, err2 := referrers(r, idOf(t), "blocked_by")
+	return len(children)+len(blocks) > 0, errors.Join(err1, err2)
+}
+
+// named are the tickets t itself names: its blockers and its parent.
+func named(t *Ticket) []ItemID {
+	ids := slices.Clone(t.BlockedBy)
+	if t.Parent != nil {
+		ids = append(ids, *t.Parent)
+	}
+	return ids
+}
+
+// writeTicket writes t over old (nil: a new ticket). An open ticket with
+// relations is never new: t and the tickets it newly names become ready.
+func writeTicket(w *store.Writer, old, t *Ticket) error {
+	r := &w.Reader
+	if t.State == "open" && t.Lane == "new" {
+		related, err := hasRelations(r, t)
+		if err != nil {
+			return err
+		}
+		if related {
+			placed, err := place(r, t, "ready", nil, nil)
+			if err != nil {
+				return err
+			}
+			*t = *placed
+		}
+	}
+	var oldIndex []ixEntry
+	var known []ItemID
+	if old != nil {
+		oldIndex, known = ticketIndex(old), named(old)
+	}
+	if err := putIndexed(w, store.Tickets, itemKey(t.Repo, t.Number), oldIndex, t, ticketIndex(t)); err != nil {
+		return err
+	}
+	for _, id := range named(t) {
+		if slices.Contains(known, id) {
+			continue
+		}
+		other, err := ticketByID(r, id)
+		if err != nil {
+			return err
+		}
+		if other.State != "open" || other.Lane != "new" {
+			continue
+		}
+		next := cloneTicket(other)
+		next.Revision++
+		next.UpdatedAt = t.UpdatedAt
+		if err := writeTicket(w, other, next); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NewTicket is a ticket to create.
@@ -366,7 +424,8 @@ type NewTicket struct {
 	Labels       []string `json:"labels,omitzero"`
 	DefineLabels []string `json:"define_labels,omitzero"`
 	// Lane is the open lane of its workspace's board the ticket goes to the
-	// start of: new, ready or in_progress.
+	// start of: new (the default), ready or in_progress. New becomes ready
+	// with a parent or blockers.
 	Lane        *string  `json:"lane"`
 	Interactive bool     `json:"interactive,omitzero"`
 	Assignee    *string  `json:"assignee"`
@@ -437,14 +496,11 @@ func (a *App) createTicket(c *caller, repoPath string, input NewTicket) (*Ticket
 		return nil, err
 	}
 	lane := "new"
-	switch {
-	case input.Lane != nil:
+	if input.Lane != nil {
 		if !slices.Contains([]string{"new", "ready", "in_progress"}, *input.Lane) {
 			return nil, errInvalid("unknown variant `%s`, expected one of `new`, `ready`, `in_progress`", *input.Lane)
 		}
 		lane = *input.Lane
-	case input.Parent != nil || len(input.BlockedBy) > 0:
-		lane = "ready"
 	}
 	var upstreamIssue *string
 	if input.UpstreamIssue != nil {
@@ -1065,7 +1121,9 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 	if len(patch.DefineLabels) > 0 {
 		a.Events.PublishAs("repo", after.Repository, "", actor)
 	}
-	if after.Lane == "ready" && (after.Lane != out.before.Lane || after.Rank != out.before.Rank) {
+	// A new relation can move the other ticket on the board too.
+	if patch.Parent.Value != nil || len(patch.AddBlockedBy) > 0 ||
+		after.Lane == "ready" && (after.Lane != out.before.Lane || after.Rank != out.before.Rank) {
 		a.Events.PublishAs("board", workspaceOf(after.Repository), "", actor)
 	}
 	if after.Repair && out.result.StateChanged {
@@ -1275,6 +1333,10 @@ func (a *App) moveTicket(c *caller, repoPath, key string, input TicketMove) (*Ti
 				return nil, err
 			}
 			pullPaths = append(pullPaths, [2]string{in.Path, strconv.FormatUint(p.Number, 10)})
+		}
+		// Writing the tickets that name it can have made it ready.
+		if t, err = ticketByID(r, newID); err != nil {
+			return nil, err
 		}
 		// Its descendants show it as their interactive ancestor, by its URL.
 		ids, err := descendants(r, newID)
@@ -1522,6 +1584,12 @@ func (a *App) putOnBoard(c *caller, repoPath, key string, p Placement) (*TicketV
 			if open, err := anyOpen(r, old.BlockedBy); err != nil || open {
 				return nil, cmpErr(err, newError(http.StatusConflict, "blocked",
 					fmt.Sprintf("Ticket %s is blocked by open tickets; close them before starting it.", key)))
+			}
+		}
+		if p.Lane == "new" && old.Lane != "new" {
+			if related, err := hasRelations(r, old); err != nil || related {
+				return nil, cmpErr(err, errConflictCode("ticket_related",
+					"Ticket %s has a parent, children or dependencies; remove them before moving it to new.", key))
 			}
 		}
 		t, err := place(r, old, p.Lane, p.Before, p.After)

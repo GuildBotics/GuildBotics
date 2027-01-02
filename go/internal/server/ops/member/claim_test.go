@@ -784,7 +784,8 @@ func (e *gitEntry) known(lane, assignee string) string {
 }
 
 // Without a person's approval a member files a ticket nobody starts or one of
-// their own to start, takes up an unassigned New ticket, and closes their own.
+// their own to start, takes up an unassigned New or Ready ticket, and closes
+// their own.
 func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 	e := newGitEntry(t)
 	e.s.Boundary = new(execution.Boundary)
@@ -792,6 +793,7 @@ func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 	readProcedure(t, e.s, run, creating)
 	for _, tc := range []struct{ options, want string }{
 		{"--lane new --interactive", "open new nobody"},
+		{"--lane new --parent " + run.WorkIdentity, "open ready nobody"},
 		{"--lane ready --assignee alex", "open ready alex"},
 		{"", "ticket_create"},
 		{"--lane new --assignee alex", "ticket_create"},
@@ -817,7 +819,9 @@ func TestMemberPlacesTicketsWithoutApproval(t *testing.T) {
 		{run, "new", "", "--lane ready", "ticket_assignment_lane"},
 		{run, "new", "", "--lane ready --assignee ben", "ticket_assignment_lane"},
 		{nil, "new", "", "--lane in_progress --assignee alex", "ticket_assignment_lane"},
-		{run, "ready", "", "--lane ready --assignee alex", "ticket_assignment_lane"},
+		{run, "ready", "", "--lane ready --assignee alex", "open ready alex"},
+		{run, "ready", "ben", "--lane ready --assignee alex", "ticket_assignment_lane"},
+		{run, "in_progress", "", "--lane ready --assignee alex", "ticket_assignment_lane"},
 		{run, "new", "alex", "--lane ready --assignee alex", "ticket_assignment_lane"},
 		{run, "new", "", "--state closed", "ticket_state"},
 		{run, "ready", "ben", "--state closed", "ticket_state"},

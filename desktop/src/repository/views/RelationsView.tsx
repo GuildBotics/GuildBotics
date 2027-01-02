@@ -15,7 +15,7 @@ import { ciUrlsOf, moveRefusal, type Notice as BoardNotice } from "./board/CardV
 import { NewTicketModal, useTicketRepos } from "./board/NewTicket";
 import { ownsEscape } from "../../ui/escape";
 import { hasFilter, NO_FILTER, type CardFilter } from "./board/ordering";
-import { readied, type Change, type Edit } from "./relations/edits";
+import type { Change, Edit } from "./relations/edits";
 import { Figure } from "./relations/Figure";
 import type { Addition, PickupTag } from "./relations/RelationCard";
 import { buildGraph, directRelations, isFresh, type Level } from "./relations/graph";
@@ -388,9 +388,7 @@ export function RelationsView({ workspace }: { workspace: string }) {
       key: ticket.key,
       patch,
     });
-    // The relation, then the new tickets it relates made ready.
-    const related = (changes: Change[]) =>
-      write({ at: { card: made }, changes: [...changes, ...readied([ticket, to])], reveal: made });
+    const related = (changes: Change[]) => write({ at: { card: made }, changes, reveal: made });
     if (adding.as === "parent") {
       // A parent made for a child keeps it where it was: under the child's parent, if it had one.
       const changes = [
@@ -549,8 +547,8 @@ export function RelationsView({ workspace }: { workspace: string }) {
       </Surface>
       <NewTicketModal
         workspace={workspace}
-        lanes={lanes}
         // A ticket made related to a card is ready: only one without relations is new.
+        lanes={adding?.to ? lanes.filter((lane) => lane !== "new") : lanes}
         initialLane={adding && (adding.to ? "ready" : "new")}
         note={adding?.to && addingNote(adding.to, adding.as, t)}
         onCreated={onCreated}

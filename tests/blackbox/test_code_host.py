@@ -90,7 +90,7 @@ def test_file_interactive_child_ticket_with_prerequisites(stack):
     item = ticket(stack, url)
     assert item["interactive"] is True
     assert item["interactive_ancestor"] is None
-    assert item["lane"] == "new"
+    assert item["lane"] == "ready"
     assert item["assignee"] is None
     assert item["parent"]["url"] == parent
     assert sorted(b["url"] for b in item["blocked_by"]) == sorted(prerequisites)
@@ -103,7 +103,7 @@ def test_interactive_ticket_and_inherited_mode(stack):
     inherited = ticket(stack, child)
     assert inherited["interactive"] is False
     assert inherited["interactive_ancestor"]["url"] == parent
-    assert inherited["lane"] == "new"
+    assert inherited["lane"] == "ready"
 
     started = create_ticket(
         stack,
@@ -146,7 +146,7 @@ def test_device_checks_surround_isolated_implementation(stack):
         item = ticket(stack, url)
         assert item["interactive"] is interactive
         assert item["interactive_ancestor"] is None
-        assert item["lane"] == "new"
+        assert item["lane"] == "ready"
         assert item["assignee"] is None
         assert [b["url"] for b in item["blocked_by"]] == blockers
 

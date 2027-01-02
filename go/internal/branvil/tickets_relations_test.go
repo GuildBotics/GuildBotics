@@ -593,6 +593,88 @@ func TestATicketIsAPartOfTheInteractiveWorkOfItsNearestInteractiveAncestor(t *te
 	want(bottom, nil)
 }
 
+func TestAnOpenTicketWithRelationsIsNeverNew(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	lane := func(ticket branviltest.J, want string) {
+		t.Helper()
+		if got := w.OK(pathOf(w, ticket), w.Mira).S("lane"); got != want {
+			t.Errorf("%s is %s, not %s", ticket.S("title"), got, want)
+		}
+	}
+	for _, relation := range []struct{ create, add, none string }{
+		{"parent", "parent", "parent"},
+		{"blocked_by", "add_blocked_by", "remove_blocked_by"},
+	} {
+		value := func(other branviltest.J) any {
+			if relation.create == "parent" {
+				return other.S("url")
+			}
+			return []string{other.S("url")}
+		}
+		// Filed as new with a relation: both sides are ready.
+		named := w.Ticket("Named by a new ticket")
+		made := w.Want(201, "POST", ticketsPath(w), w.Mira,
+			map[string]any{"title": "Made", "lane": "new", relation.create: value(named)})
+		if made.S("lane") != "ready" || !made.Null("assignee") {
+			t.Errorf("made with %s: %v", relation.create, made)
+		}
+		lane(named, "ready")
+
+		// Related later: both sides go to the start of ready, and the screens
+		// are told of the other side too.
+		from, to := w.Ticket("From"), w.Ticket("To")
+		events := w.Events(w.Mira)
+		w.Want(200, "PATCH", pathOf(w, from), w.Mira, map[string]any{relation.add: value(to)})
+		events.Expect(map[string]any{"kind": "ticket", "id": to.S("key")}, map[string]any{"kind": "board", "path": "acme"})
+		lane(from, "ready")
+		lane(to, "ready")
+		var ready []string
+		for _, c := range w.OK("/workspaces/acme/board/cards?lane=ready", w.Mira).Items("items") {
+			ready = append(ready, c.S("key"))
+		}
+		if first := ready[:2]; !slices.Contains(first, from.S("key")) || !slices.Contains(first, to.S("key")) {
+			t.Errorf("the ready lane: %v", ready)
+		}
+
+		// Either side is refused as new, and reopened as ready.
+		for _, side := range []branviltest.J{from, to} {
+			st, v := w.Put(pathOf(w, side)+"/board", w.Mira, map[string]any{"lane": "new"})
+			branviltest.WantError(t, st, v, 409, "ticket_related", "moved to new with a relation")
+		}
+		w.Want(200, "PATCH", pathOf(w, from), w.Mira, map[string]any{"state": "closed"})
+		w.Want(200, "PATCH", pathOf(w, from), w.Mira, map[string]any{"state": "open"})
+		lane(from, "ready")
+
+		// A relation refused with a cycle moves neither side.
+		fresh, other := w.Ticket("Fresh"), w.Ticket("Other")
+		body := map[string]any{"add_blocked_by": []string{other.S("url"), fresh.S("url")}}
+		if relation.create == "parent" {
+			body = map[string]any{"parent": other.S("url"), "add_blocked_by": []string{fresh.S("url")}}
+		}
+		w.Want(400, "PATCH", pathOf(w, fresh), w.Mira, body)
+		lane(fresh, "new")
+		lane(other, "new")
+
+		// Without relations it stays ready, and can be new again.
+		none := map[string]any{relation.none: nil}
+		if relation.create != "parent" {
+			none[relation.none] = value(to)
+		}
+		w.Want(200, "PATCH", pathOf(w, from), w.Mira, none)
+		lane(from, "ready")
+		w.Want(200, "PUT", pathOf(w, from)+"/board", w.Mira, map[string]any{"lane": "new"})
+		lane(from, "new")
+
+		// A closed ticket stays closed, and counts as a relation.
+		closed := w.Ticket("Closed")
+		w.Want(200, "PATCH", pathOf(w, closed), w.Mira, map[string]any{"state": "closed"})
+		w.Want(200, "PATCH", pathOf(w, from), w.Mira, map[string]any{relation.add: value(closed)})
+		lane(closed, "done")
+		lane(from, "ready")
+	}
+}
+
 func TestCardsAwaitingAnInteractiveStart(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
@@ -623,7 +705,7 @@ func TestCardsAwaitingAnInteractiveStart(t *testing.T) {
 	w.Want(200, "PATCH", pathOf(w, work), w.Mira, map[string]any{
 		"add_blocked_by": []string{bridge.S("url"), direct.S("url"), automatic.S("url")},
 	})
-	want(child.S("key"), direct.S("key"))
+	want(direct.S("key"), child.S("key"))
 	w.Want(200, "PUT", pathOf(w, direct)+"/board", w.Mira, map[string]any{"lane": "in_progress"})
 	want(child.S("key"))
 	w.Want(200, "PATCH", pathOf(w, bridge), w.Mira, map[string]any{"state": "closed"})
@@ -713,7 +795,7 @@ func TestATicketMovesToAnotherRepositoryOfItsWorkspaceWithWhatNamesIt(t *testing
 	if !reflect.DeepEqual(ticket.At("labels").V, []any{"bug"}) || !reflect.DeepEqual(moved.At("removed_labels").V, []any{"docs"}) {
 		t.Errorf("the moved ticket's labels: %v, removed %v", ticket.At("labels"), moved.At("removed_labels"))
 	}
-	if ticket.S("title") != moving.S("title") || ticket.S("lane") != moving.S("lane") {
+	if ticket.S("title") != moving.S("title") || ticket.S("lane") != "ready" {
 		t.Errorf("the moved ticket's title and lane: %v", ticket)
 	}
 	if ticket.S("parent", "url") != parent.S("url") || ticket.S("blocks", 0, "url") != waiting.S("url") {
