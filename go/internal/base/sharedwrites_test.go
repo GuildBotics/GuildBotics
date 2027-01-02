@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"guildbotics/go/internal/base/basetest"
@@ -123,27 +124,31 @@ func TestClosureUpdatesPreserveEveryConcurrentIncrementAndDelete(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	path := filepath.Join(root, "workspace", ".guildbotics", "state", "count.json")
-	var wg sync.WaitGroup
-	for range 4 {
-		wg.Go(func() {
-			writes := sharedWritesAt(root)
-			writes.Timeout = 3 * time.Second
-			for range 8 {
-				err := writes.At(path, func(w *Writer) error {
-					_, _, err := w.UpdateJSON(path, func(old any, _ bool) (any, bool, error) {
-						n, _ := old.(uint64)
-						time.Sleep(time.Microsecond)
-						return n + 1, true, nil
+	// The bubble's clock stands still while a writer works on the files, so
+	// a slow machine cannot use up the wait for the lock.
+	synctest.Test(t, func(t *testing.T) {
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				writes := sharedWritesAt(root)
+				writes.Timeout = 3 * time.Second
+				for range 8 {
+					err := writes.At(path, func(w *Writer) error {
+						_, _, err := w.UpdateJSON(path, func(old any, _ bool) (any, bool, error) {
+							n, _ := old.(uint64)
+							time.Sleep(lockPoll) // the other writers find the lock held
+							return n + 1, true, nil
+						})
+						return err
 					})
-					return err
-				})
-				if err != nil {
-					t.Error(err)
+					if err != nil {
+						t.Error(err)
+					}
 				}
-			}
-		})
-	}
-	wg.Wait()
+			})
+		}
+		wg.Wait()
+	})
 	if got := readText(t, path); got != "32\n" {
 		t.Fatalf("the count is %q", got)
 	}
