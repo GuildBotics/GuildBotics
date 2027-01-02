@@ -98,11 +98,20 @@ import {
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { z } from "zod";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useLocation, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import {
   type CommandOption,
@@ -330,6 +339,7 @@ export function SetupPage({
 } = {}) {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: getConfigStatus });
   // A member form is composed in the workspace open when it was: each time the
@@ -485,8 +495,18 @@ export function SetupPage({
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback & { section: CoreSection }>();
   // Kept with the location: creating the settings can move this page to the
   // new workspace's URL, which builds it anew. Opening another section drops it.
-  const createdConfigDir = (useLocation().state as { createdConfigDir?: string } | null)
+  const location = useLocation();
+  const createdConfigDir = (location.state as { createdConfigDir?: string } | null)
     ?.createdConfigDir;
+  // Where this page is shown when an answer arrives: another section may have
+  // been opened meanwhile, and null once the page was left.
+  const shownAt = useRef<typeof location | null>(null);
+  useLayoutEffect(() => {
+    shownAt.current = location;
+    return () => {
+      shownAt.current = null;
+    };
+  }, [location]);
   // A saved project whose content is loaded: only then is there something
   // to compare a save against, and something to save into.
   // The project is saved only while the workspace the screen shows is the one
@@ -590,10 +610,12 @@ export function SetupPage({
     try {
       const written = await saveMutation.mutateAsync(form.values);
       if (initialSetupRequest) {
-        setSearchParams(searchParams, {
-          replace: true,
-          state: { createdConfigDir: initialSetupRequest.config_dir },
-        });
+        if (shownAt.current) {
+          void navigate(shownAt.current, {
+            replace: true,
+            state: { createdConfigDir: initialSetupRequest.config_dir },
+          });
+        }
         await Promise.all([
           queryClient.refetchQueries({ queryKey: ["config"] }),
           queryClient.refetchQueries({ queryKey: ["team"] }),
@@ -667,7 +689,7 @@ export function SetupPage({
           !hasExistingProject && !repositorySettings ? t("setup.saveMode.manual") : undefined
         }
       />
-      {hasExistingProject && createdConfigDir && (
+      {createdConfigDir && (
         <Stack gap="xxs" ref={scrollToNotice}>
           <Notice>{t("setup.initialCreated.title")}</Notice>
           <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>

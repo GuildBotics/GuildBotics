@@ -1,7 +1,7 @@
 import { Notifications } from "@mantine/notifications";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { Link } from "react-router";
+import { Link, Route, Routes, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -618,6 +618,54 @@ describe("SetupPage", () => {
 
     await user.click(screen.getByRole("button", { name: t("setup.status.back") }));
     expect(await screen.findByLabelText("Project description")).toBeInTheDocument();
+  });
+
+  it.each([
+    { to: "/setup?section=integrations", told: true },
+    { to: "/service", told: false },
+  ])("stays at $to opened while the initial settings are created", async ({ to, told }) => {
+    const user = userEvent.setup();
+    routes[paths.config] = json(200, configStatus({ project_file_exists: false }));
+    routes[paths.init] = () => {
+      routes[paths.config] = json(200, configStatus({ project_file_exists: true }));
+      return json(200, configWriteResponse());
+    };
+    const release = hold(paths.init);
+    const Shown = () => {
+      const { pathname, search } = useLocation();
+      return <output>{pathname + search}</output>;
+    };
+    renderWithProviders(
+      <>
+        <Link to={to}>open elsewhere</Link>
+        <Shown />
+        <Routes>
+          <Route path="/setup" element={<SetupPage />} />
+          <Route path="/service" element={null} />
+        </Routes>
+      </>,
+      { router: "memory", initialPath: "/setup" },
+    );
+    await fill(user, await screen.findByLabelText("Project description"), "Demo project");
+    await user.click(screen.getByRole("link", { name: "LLM / AI CLI tools" }));
+    await user.click(
+      await screen.findByRole("button", {
+        name: t("setup.intelligence.apiKeyButtonLabel", { provider: "OpenAI" }),
+      }),
+    );
+    await fill(user, await screen.findByLabelText("OpenAI API key"), "sk-test");
+    await user.click(await screen.findByRole("button", { name: t("setup.saveInitial") }));
+    await readTerms(user, "OpenAI API terms");
+    await waitFor(() => expect(requests(paths.init)).toHaveLength(1));
+    await user.click(screen.getByRole("link", { name: "open elsewhere" }));
+
+    const readBefore = requests(paths.config).length;
+    release();
+
+    // The page reads the settings again once they are created.
+    await waitFor(() => expect(requests(paths.config).length).toBeGreaterThan(readBefore));
+    if (told) expect(await screen.findByText(t("setup.initialCreated.title"))).toBeVisible();
+    expect(screen.getByText(to)).toBeVisible();
   });
 
   it("saves an existing project through updateProjectConfig when asked to", async () => {
