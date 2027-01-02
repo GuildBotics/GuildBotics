@@ -416,7 +416,7 @@ func TestPatrolManualSuccessClearsLatestReset(t *testing.T) {
 func TestDeferredPatrolRetriesBeforeRoutineInterval(t *testing.T) {
 	t.Parallel()
 	var first atomic.Bool
-	starts := make(patrolStarts)
+	starts := make(patrolStarts, 1)
 	f, clock, tick := scheduledFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		req, err := envtest.Request(e)
 		if err != nil || req.Name != patrol {
@@ -435,9 +435,15 @@ func TestDeferredPatrolRetriesBeforeRoutineInterval(t *testing.T) {
 	if run.Status != observability.Deferred || run.WorkIdentity["ticket_url"] != url {
 		t.Fatalf("unexpected run %s: %s %v", run.RunID, run.Status, run.Result)
 	}
-	tick()
-	clock.Advance(time.Minute)
-	tick()
+	// The run record settles before the worker receives the completion.
+	// Keep polling across the retry boundary, well before the hourly scan.
+	for range 24 {
+		if len(starts) > 0 {
+			break
+		}
+		clock.Advance(5 * time.Second)
+		tick()
+	}
 	if got := starts.next(t); got.WorkIdentity != url || got.RunID == run.RunID {
 		t.Fatalf("unexpected work: %s %s", got.WorkKind, got.WorkIdentity)
 	}
