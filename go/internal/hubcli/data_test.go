@@ -688,7 +688,7 @@ func TestHubDataMovesTheUnsentNoticesOfRepairs(t *testing.T) {
 		if len(notices) != 1 {
 			t.Fatalf("notices: %v", notices)
 		}
-		if n := notices[0].(map[string]any); n["title"] != "Main verification failed" || n["url"] != url || n["unsent"] != true {
+		if n := notices[0].(map[string]any); n["kind"] != "verification" || n["title"] != "Main verification failed" || n["url"] != url || n["unsent"] != true {
 			t.Errorf("notice: %v", n)
 		}
 	}

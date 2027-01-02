@@ -322,7 +322,7 @@ func moveRepairNotices(w *store.Writer) error {
 		if old.Repair == nil || old.Repair.Notice == nil {
 			continue
 		}
-		n := &notice{Workspace: old.Workspace, CreatedAt: old.CreatedAt, Unsent: true}
+		n := &notice{Kind: NoticeVerification, Workspace: old.Workspace, CreatedAt: old.CreatedAt, Unsent: true}
 		n.Title, n.Body, _ = strings.Cut(*old.Repair.Notice, "\n")
 		if _, ticket, found := strings.Cut(n.Body, "\nRepair ticket: "); found {
 			n.URL, _, _ = strings.Cut(ticket, ", assigned to ")
