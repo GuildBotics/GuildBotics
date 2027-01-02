@@ -26,6 +26,7 @@ RESOURCE_SUBJECTS: dict[str, ReadSubject] = {
     "ticket_attachments": "ticket",
     "ticket_pull_requests": "ticket",
     "pull_requests": "pull_request",
+    "pull_request_attachments": "pull_request",
     "pull_request_comments": "pull_request",
     "pull_request_reviews": "pull_request",
     "pull_request_files": "pull_request",

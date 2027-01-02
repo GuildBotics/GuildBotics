@@ -226,11 +226,28 @@ func (a *Agent) Attachment(ctx context.Context, url, id string, limit int) (Down
 	if err != nil {
 		return Download[AgentAttachment]{}, err
 	}
-	return agentCall(ctx, a, "attachments_of_ticket", func(c *caller) (Download[AgentAttachment], error) {
+	return agentAttachment(ctx, a, url, id, limit, "attachments_of_ticket", func(c *caller, page *pageReq) (Page[ReferencedAttachment], error) {
+		return a.app.ticketAttachments(c, repo, key, page)
+	})
+}
+
+func (a *Agent) PullAttachment(ctx context.Context, url, id string, limit int) (Download[AgentAttachment], error) {
+	repo, number, err := a.pullItem(url)
+	if err != nil {
+		return Download[AgentAttachment]{}, err
+	}
+	return agentAttachment(ctx, a, url, id, limit, "attachments_of_pull", func(c *caller, page *pageReq) (Page[ReferencedAttachment], error) {
+		return a.app.pullAttachments(c, repo, number, page)
+	})
+}
+
+// agentAttachment downloads an attachment the item at url refers to: one of
+// those load lists.
+func agentAttachment(ctx context.Context, a *Agent, url, id string, limit int, operation string,
+	load func(*caller, *pageReq) (Page[ReferencedAttachment], error)) (Download[AgentAttachment], error) {
+	return agentCall(ctx, a, operation, func(c *caller) (Download[AgentAttachment], error) {
 		var out Download[AgentAttachment]
-		items, err := agentPages(a, c, "attachment:"+url, func(page *pageReq) (Page[TicketAttachment], error) {
-			return a.app.ticketAttachments(c, repo, key, page)
-		})
+		items, err := agentPages(a, c, "attachment:"+url, func(page *pageReq) (Page[ReferencedAttachment], error) { return load(c, page) })
 		if err != nil {
 			return out, err
 		}
@@ -241,7 +258,7 @@ func (a *Agent) Attachment(ctx context.Context, url, id string, limit int) (Down
 			if limit < 0 || item.Size > uint64(limit) {
 				return out, base.AttachmentTooLargeError(item.Name, limit)
 			}
-			_, content, err := a.app.attachment(c, repo, id)
+			_, content, err := a.app.attachment(c, item.repo, id)
 			if err != nil {
 				return out, agentError(err, "attachments_get")
 			}

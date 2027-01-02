@@ -229,11 +229,12 @@ func TestATicketListsTheAttachmentsItsBodyAndCommentsReferTo(t *testing.T) {
 	}
 }
 
-func TestAttachmentsNoTicketRefersToAreDeletedAfterTheirGrace(t *testing.T) {
+func TestAttachmentsNothingRefersToAreDeletedAfterTheirGrace(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
 	var urls []string
-	for _, name := range []string{"body.png", "comment.png", "deleted.png", "loose.png", "fresh.png", "moved.png"} {
+	for _, name := range []string{"body.png", "comment.png", "deleted.png", "loose.png", "fresh.png", "moved.png",
+		"pull.png", "both.png", "dropped.png"} {
 		urls = append(urls, upload(t, w.Server, w.Mira, name, "image/png", pngOf(16)).json().S("url"))
 	}
 	tickets := w.RepoPath() + "/tickets"
@@ -248,6 +249,15 @@ func TestAttachmentsNoTicketRefersToAreDeletedAfterTheirGrace(t *testing.T) {
 	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/other"})
 	moved := w.Want(201, "POST", tickets, w.Mira, map[string]any{"title": "M", "body": "![m](" + urls[5] + ")"}).S("key")
 	w.Want(200, "PUT", tickets+"/"+moved+"/repository", w.Mira, map[string]any{"repository": "acme/other"})
+	// A ticket and a pull request refer to the last two. The ticket drops
+	// both, and the pull request one of them.
+	shared := tickets + "/" + w.Want(201, "POST", tickets, w.Mira,
+		map[string]any{"title": "S", "body": urls[7] + " " + urls[8]}).S("key")
+	w.PushChange("feature", "README.md", "changed\n")
+	pull := w.PullPath(uint64(w.OpenPull("feature", nil).N("number")))
+	w.Want(200, "PATCH", pull, w.Mira, map[string]any{"body": urls[6] + " " + urls[7] + " " + urls[8]})
+	w.Want(200, "PATCH", shared, w.Mira, map[string]any{"body": "no image"})
+	w.Want(200, "PATCH", pull, w.Mira, map[string]any{"body": urls[6] + " " + urls[7]})
 	w.Server.Stop()
 	// Age every upload but the fresh one past the grace, and leave a file that
 	// has had no record for as long, and a new one.
@@ -290,6 +300,9 @@ func TestAttachmentsNoTicketRefersToAreDeletedAfterTheirGrace(t *testing.T) {
 		{404, "nothing refers to it"},
 		{200, "within its grace"},
 		{200, "a moved ticket refers to it"},
+		{200, "only a pull request refers to it"},
+		{200, "a pull request still refers to it"},
+		{404, "the ticket and the pull request dropped it"},
 	} {
 		if r := sendRaw(t, w.Server, "GET", urls[i], w.Mira, nil, nil); r.status != c.want {
 			t.Errorf("%s: %d, not %d", c.why, r.status, c.want)
@@ -304,10 +317,10 @@ func TestAttachmentsNoTicketRefersToAreDeletedAfterTheirGrace(t *testing.T) {
 		kept = append(kept, branviltest.J{V: a}.S("name"))
 	}
 	slices.Sort(kept)
-	if want := []string{"body.png", "comment.png", "fresh.png", "moved.png"}; !reflect.DeepEqual(kept, want) {
+	if want := []string{"body.png", "both.png", "comment.png", "fresh.png", "moved.png", "pull.png"}; !reflect.DeepEqual(kept, want) {
 		t.Errorf("kept: %v, not %v", kept, want)
 	}
-	for _, u := range urls[2:4] {
+	for _, u := range []string{urls[2], urls[3], urls[8]} {
 		if _, err := os.Stat(filepath.Join(dir, u[strings.LastIndex(u, "/")+1:])); !os.IsNotExist(err) {
 			t.Errorf("%s was not deleted: %v", u, err)
 		}
