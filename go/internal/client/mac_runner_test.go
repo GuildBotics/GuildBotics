@@ -278,17 +278,20 @@ func checkRunnerExits(t *testing.T, plist []byte, executable, log string) {
 		}
 	}
 
-	// A job-directed stop must reach the worker before the supervisor exits.
+	// A job-directed stop must reach the worker before the supervisor exits,
+	// even right after the launch and when the first signal is lost.
 	const worker = `#!/bin/sh
-trap 'echo stopped; exit 0' TERM
+trap 'trap "echo stopped; exit 0" TERM' TERM
 echo ready
 for i in 1 2 3 4 5; do /bin/sleep 1; done
 `
 	if err := os.WriteFile(executable, []byte(worker), 0700); err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(t.Context(), agent.Args[0], agent.Args[1:]...)
-	cmd.Env = []string{}
+	// Tracing expands PS4 before each step. $! is set only after the launch and
+	// only in the supervisor, so this holds it there while the worker gets ready.
+	cmd := exec.CommandContext(t.Context(), agent.Args[0], append([]string{"-x"}, agent.Args[1:]...)...)
+	cmd.Env = []string{`PS4=$(test -z "$!" || /bin/sleep 0.3)`}
 	pipe, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
