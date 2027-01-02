@@ -810,6 +810,7 @@ export const ja: Record<MessageKey, string> = {
   "relations.unseen": "未確認",
   "relations.unseenCount": "未確認 {{count}} 件",
   "relations.newCount": "新規 {{count}}",
+  "relations.comments": "コメント {{count}} 件 · 最終",
   "relations.closeFresh": "新規チケットを閉じる",
   "relations.noFresh": "新規チケットはありません。",
   "relations.topReady": "着手可の最初へ",

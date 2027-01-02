@@ -204,6 +204,8 @@ export interface Card extends Ticket {
   awaiting_start: boolean;
   /** Whether the owner has seen it in the new tickets panel, on any screen. */
   seen: boolean;
+  /** Its comments, when it is an open New ticket with any. */
+  comment_summary: { count: number; last_at: string } | null;
   pull_requests: PullSummary[];
 }
 

@@ -296,7 +296,7 @@ describe("relations graph", () => {
     expect(at(g.level, 0, 2)).toMatchObject({ hasChildren: false });
   });
 
-  it("keeps board order in the panel and lane order in the figure", () => {
+  it("keeps board order among new tickets of the same time and lane order in the figure", () => {
     const lanes: Record<string, Card["lane"]> = {
       A: "new",
       N: "new",

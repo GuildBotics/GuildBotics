@@ -21,6 +21,7 @@ import {
 } from "react";
 import { ticketRef, type Card, type Lane } from "../../api/types";
 import type { Person } from "../../components/PeoplePicker";
+import { Time } from "../../components/common";
 import { useT } from "../../i18n";
 import { insertReady, linkEdit, parentEdit, unlinkEdit, type Edit } from "./edits";
 import { hasRelations, type Graph, type GraphEdge, type Level } from "./graph";
@@ -585,6 +586,12 @@ export function Figure({
                     <Text component="div" size="xs" c="dimmed" truncate>
                       {ticketRef(card)} {card.labels.join(" · ")}
                     </Text>
+                    {card.comment_summary && (
+                      <Text component="div" size="xs" c="dimmed" truncate>
+                        {t("relations.comments", { count: card.comment_summary.count })}{" "}
+                        <Time date value={card.comment_summary.last_at} />
+                      </Text>
+                    )}
                   </TicketLink>
                   <ActionIcon
                     color="neutral"
