@@ -73,6 +73,38 @@ test("a notification stays unseen in every tab until its screen is opened", asyn
   await page.reload();
   await expect(row).toBeVisible();
   await expect(row.getByRole("img")).toHaveCount(0);
+
+  // A row that opens its subject leaves the dot's explanation and the mark within reach.
+  // A notice that arrives with the screen open is seen at once, so leave it first.
+  await page.goto("/workspaces/acme/notes");
+  const create = async (data: object) => {
+    const created = await page.request.post("/api/v1/repos/acme%2Fdemo/tickets", {
+      headers: { "X-GuildBotics-CSRF": csrf },
+      data,
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    return (await created.json()) as { key: string; url: string };
+  };
+  const before = await create({ title: `Before ${title}` });
+  const talk = await create({
+    title: `Talk ${title}`,
+    interactive: true,
+    blocked_by: [before.url],
+  });
+  const closed = await page.request.patch(`/api/v1/repos/acme%2Fdemo/tickets/${before.key}`, {
+    headers: { "X-GuildBotics-CSRF": csrf },
+    data: { state: "closed", state_reason: "completed" },
+  });
+  expect(closed.ok(), await closed.text()).toBe(true);
+  await expect(entryOf(page).getByRole("img")).toBeVisible();
+  await entryOf(page).click();
+  const linked = page.getByRole("row").filter({ hasText: `Talk ${title}` });
+  // Playwright hovers only where the element itself receives the pointer.
+  await linked.getByRole("img", { name: "Unseen" }).hover();
+  await linked.getByRole("button").click();
+  await expect(linked.getByRole("button")).toHaveAttribute("aria-expanded", "true");
+  await linked.getByRole("cell").nth(2).click();
+  await expect(page).toHaveURL(new URL(talk.url).pathname);
 });
 
 test("uses one sidebar and session when changing screens and workspaces", async ({

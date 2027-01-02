@@ -30,8 +30,14 @@ func TestHubNotifyReachesTheOwnerWithAndWithoutTheHub(t *testing.T) {
 		t.Fatal(err)
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target)
+	// Whether the Hub's answers are lost on the way back.
+	var lost atomic.Bool
 	p := newCLIPeer(t, func(out http.ResponseWriter, r *http.Request) {
 		r.Header.Set("Authorization", "Bearer "+w.Owner)
+		if lost.Load() {
+			proxy.ServeHTTP(httptest.NewRecorder(), r)
+			panic(http.ErrAbortHandler)
+		}
 		proxy.ServeHTTP(out, r)
 	})
 	identity := t.TempDir()
@@ -96,4 +102,15 @@ func TestHubNotifyReachesTheOwnerWithAndWithoutTheHub(t *testing.T) {
 		t.Fatalf("with the Hub: %+v %v, %d sent", result, err, calls.Load())
 	}
 	unseen(2)
+
+	// The Hub sent the notice, though the updater cannot tell and asks again.
+	lost.Store(true)
+	if result, err := notify("lost answer", false); err == nil || calls.Load() != 3 {
+		t.Fatalf("without the Hub's answer: %+v %v, %d sent", result, err, calls.Load())
+	}
+	lost.Store(false)
+	if result, err := notify("lost answer", false); err != nil || !result.Stored || calls.Load() != 3 {
+		t.Fatalf("asked again: %+v %v, %d sent", result, err, calls.Load())
+	}
+	unseen(3)
 }

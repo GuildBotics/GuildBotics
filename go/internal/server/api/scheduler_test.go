@@ -1496,8 +1496,12 @@ func TestSchedulesContinueAfterMissingAndFailedWebhook(t *testing.T) {
 			if int(failed.Load()) != sends || len(calls) != sends {
 				t.Fatalf("failed sends %d, delivered %d", failed.Load(), len(calls))
 			}
-			if got := host.OK("/workspaces/testing/notices", branviltest.OwnerToken).Items("items"); len(got) != 1 {
+			got := host.OK("/workspaces/testing/notices", branviltest.OwnerToken).Items("items")
+			if len(got) != 1 {
 				t.Fatalf("shown notices: %v", got)
+			}
+			if !missing {
+				wantNotice(t, host, <-calls, got[0].S("url"))
 			}
 		})
 	}

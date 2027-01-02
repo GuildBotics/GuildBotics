@@ -177,8 +177,9 @@ type hubNotifyResult struct {
 	Stored bool `json:"stored"`
 }
 
-// hubNotify hands the notice to the live Hub, which sends it. Without one it
-// goes straight to the webhook, unless the webhook has it already.
+// hubNotify hands the notice to the live Hub, which sends it. Without a Hub
+// that takes it, it goes straight to the webhook, unless that has it already.
+// When the Hub may have taken it, the caller asks again with the same key.
 func (e cliEntry) hubNotify(ctx context.Context, key string, sent bool) error {
 	message, err := io.ReadAll(e.stdin)
 	if err != nil {

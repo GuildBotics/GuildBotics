@@ -976,6 +976,7 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 :is(.release-cols, .notice-list) button,
+.notice-list .attention-dot,
 .release-cols a[target="_blank"],
 .release-cols .person-description,
 .release-tag-label {

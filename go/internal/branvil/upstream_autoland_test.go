@@ -404,6 +404,14 @@ func TestGitHubAutolandRequiresCurrentHostVerdictAndAnsweredStatements(t *testin
 			if calls.Load() != 2 {
 				t.Errorf("received %d notices across two heads", calls.Load())
 			}
+			// Ready again with the same head, it is told of again.
+			w.Want(200, "POST", path+"/close", w.Owner, map[string]any{})
+			w.Want(200, "POST", path+"/reopen", w.Owner, map[string]any{})
+			refreshGitHub(w)
+			waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+			if shown := shownNotices(w, "acme"); calls.Load() != 3 || len(shown) != 3 {
+				t.Errorf("received %d notices after reopening, shown %v", calls.Load(), shown)
+			}
 		})
 	}
 }

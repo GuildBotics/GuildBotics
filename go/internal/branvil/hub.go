@@ -75,12 +75,17 @@ func asciiAlnum(c rune) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9'
 }
 
-// ErrHubUnavailable is a Hub that cannot answer now.
+// ErrHubUnavailable is a Hub that did not take a request: nothing connected,
+// or it refused the request unprocessed.
 var ErrHubUnavailable = errors.New("the Hub is unavailable")
 
-type transientHubError struct{ error }
+type transientHubError struct {
+	error
+	// untaken is false when the Hub may have processed the request.
+	untaken bool
+}
 
-func (transientHubError) Is(target error) bool { return target == ErrHubUnavailable }
+func (e transientHubError) Is(target error) bool { return e.untaken && target == ErrHubUnavailable }
 
 func hubRequest(ctx context.Context, method, hub, token, path string, body any, timeout time.Duration) (*http.Response, error) {
 	u, err := localHub(hub)
@@ -103,14 +108,15 @@ func hubRequest(ctx context.Context, method, hub, token, path string, body any, 
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, transientHubError{errors.New("cannot reach the Hub")}
+		network, ok := errors.AsType[*net.OpError](err)
+		return nil, transientHubError{errors.New("cannot reach the Hub"), ok && network.Op == "dial"}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		resp.Body.Close()
 		err := fmt.Errorf("GuildBotics HTTP %d", resp.StatusCode)
 		switch resp.StatusCode {
 		case http.StatusRequestTimeout, http.StatusTooManyRequests, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
-			return nil, transientHubError{err}
+			return nil, transientHubError{err, resp.StatusCode == http.StatusServiceUnavailable}
 		}
 		return nil, err
 	}
@@ -127,7 +133,7 @@ func hubJSON(ctx context.Context, hub, token, path string, value any) error {
 		endpoint, _, _ := strings.Cut(path, "?")
 		failure := base.ResponseDecodeError("", "Hub GET "+endpoint, err)
 		if _, network := errors.AsType[net.Error](err); network || errors.Is(err, io.ErrUnexpectedEOF) {
-			return transientHubError{failure}
+			return transientHubError{failure, false}
 		}
 		return failure
 	}
@@ -202,7 +208,8 @@ func RequestBackup(ctx context.Context, hub, token, dest string, withoutCI, link
 
 // RequestNotice hands the live Hub a notice about itself, whose first line is
 // the title, to keep and to send to the webhook unless that has it already.
-// It fails with ErrHubUnavailable when the Hub cannot take it now.
+// It fails with ErrHubUnavailable when the Hub did not take it. After any other
+// failure the Hub may have sent it, so only the Hub may be asked again.
 func RequestNotice(ctx context.Context, hub, token, key, message string, sent bool) error {
 	title, body, _ := strings.Cut(message, "\n")
 	// Longer than the Hub itself waits for the webhook.

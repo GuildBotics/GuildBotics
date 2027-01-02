@@ -52,9 +52,11 @@ const (
 	IxMemberTokens Table = "ix_member_tokens"
 	IxPaths        Table = "ix_paths"
 	IxCards        Table = "ix_cards"
-	// IxNoticeKeys is (key, notice id): the notices whose source gave a key.
+	// IxNoticeKeys is (source's key, notice key): the notices whose source gave
+	// a key, newest first.
 	IxNoticeKeys Table = "ix_notice_keys"
-	// IxNoticesUnsent is the keys of the notices still to be delivered.
+	// IxNoticesUnsent is the keys of the notices the landing sweep has yet to
+	// deliver.
 	IxNoticesUnsent  Table = "ix_notices_unsent"
 	IxOpenRepairs    Table = "ix_open_repairs"
 	IxTicketLabels   Table = "ix_ticket_labels"

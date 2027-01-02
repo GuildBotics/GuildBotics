@@ -14,9 +14,10 @@ import (
 // screen, and sent to the webhook when one is set.
 type OwnerNotice struct {
 	// Key tells the notice apart for a source that may send it again after a
-	// failed delivery: a key is kept once. Without one it is always new.
+	// failed delivery: until the webhook has the notice, its key is kept once.
+	// Without one it is always new.
 	Key string
-	// Again is a new occurrence of a notice kept before under the same key.
+	// Again is a new occurrence, even if the webhook lacks the last one.
 	Again bool
 	// Workspace is the name of the workspace it is about; empty is the Hub.
 	Workspace string
@@ -41,7 +42,8 @@ type notice struct {
 	URL       string `json:"url,omitempty"`
 	Body      string `json:"body,omitempty"`
 	CreatedAt string `json:"created_at"`
-	// Unsent is whether the landing sweep has yet to deliver it.
+	// Unsent is whether the webhook has yet to get it. The source of one with a
+	// key asks again; the landing sweep delivers the rest.
 	Unsent bool `json:"unsent,omitzero"`
 }
 
@@ -51,9 +53,9 @@ func noticeKey(id uint64) []byte { return store.Key{}.U(math.MaxUint64 - id) }
 func noticeIndex(n *notice) []ixEntry {
 	var out []ixEntry
 	if n.Key != "" {
-		out = append(out, mark(store.IxNoticeKeys, store.Key{}.S(n.Key).U(n.ID)))
+		out = append(out, mark(store.IxNoticeKeys, append(store.Key{}.S(n.Key), noticeKey(n.ID)...)))
 	}
-	if n.Unsent {
+	if n.Unsent && n.Key == "" {
 		out = append(out, mark(store.IxNoticesUnsent, noticeKey(n.ID)))
 	}
 	return out
@@ -67,39 +69,76 @@ func insertNotice(w *store.Writer, n *notice) error {
 	return putIndexed(w, store.Notices, noticeKey(n.ID), nil, n, noticeIndex(n))
 }
 
-// saveNotice keeps n unless its key is kept already.
-func (a *App) saveNotice(n OwnerNotice) error {
-	added, err := write(a.Store, func(w *store.Writer) (bool, error) {
+// keepNotice keeps n unless one with its key waits for the webhook, and returns
+// the notice to send: the one kept, or nil when the webhook has it. With once,
+// the key never stands for a later occurrence; with sent, the webhook has n.
+func (a *App) keepNotice(n OwnerNotice, once, sent bool) (*notice, error) {
+	added := false
+	unsent, err := write(a.Store, func(w *store.Writer) (*notice, error) {
 		if n.Key != "" && !n.Again {
-			known, err := w.PrefixRaw(store.IxNoticeKeys, store.Key{}.S(n.Key), nil, 1)
-			if err != nil || len(known) > 0 {
-				return false, err
+			prefix := store.Key{}.S(n.Key)
+			known, err := w.PrefixRaw(store.IxNoticeKeys, prefix, nil, 1)
+			if err != nil {
+				return nil, err
+			}
+			if len(known) > 0 {
+				var kept notice
+				if found, err := w.Get(store.Notices, known[0].Key[len(prefix):], &kept); err != nil || !found {
+					return nil, cmpErr(err, errInternal("kept notice is missing"))
+				}
+				switch {
+				case kept.Unsent && sent:
+					return nil, markNoticeSent(w, kept)
+				case kept.Unsent:
+					return &kept, nil
+				case once:
+					return nil, nil
+				}
 			}
 		}
-		record := &notice{Key: n.Key, Title: n.Title, URL: n.URL, Body: n.Body, CreatedAt: now()}
+		record := &notice{Key: n.Key, Title: n.Title, URL: n.URL, Body: n.Body, CreatedAt: now(), Unsent: n.Key != "" && !sent}
 		if n.Workspace != "" {
 			ws, err := workspaceByName(&w.Reader, n.Workspace)
 			if err != nil {
-				return false, err
+				return nil, err
 			}
 			record.Workspace = ws.ID
 		}
-		return true, insertNotice(w, record)
+		added = true
+		if err := insertNotice(w, record); err != nil || sent {
+			return nil, err
+		}
+		return record, nil
 	})
 	if err == nil && added {
 		a.Events.Publish("notice", n.Workspace, "")
 	}
-	return err
+	return unsent, err
+}
+
+func markNoticeSent(w *store.Writer, n notice) error {
+	sent := n
+	sent.Unsent = false
+	return putIndexed(w, store.Notices, noticeKey(n.ID), noticeIndex(&n), &sent, noticeIndex(&sent))
+}
+
+// deliverNotice sends a kept notice to the webhook and records that it has it.
+func (a *App) deliverNotice(ctx context.Context, n *notice) error {
+	if err := a.sendWebhook(ctx, noticeMessage(n.Title, n.URL, n.Body)); err != nil || !n.Unsent {
+		return err
+	}
+	return a.Store.Write(func(w *store.Writer) error { return markNoticeSent(w, *n) })
 }
 
 // Notify keeps n for the notifications screen and sends it to the webhook.
 // It succeeds without a webhook: the screen has it. After a failed delivery
-// the source decides whether to call again.
+// the source decides whether to call again, which sends the notice as kept.
 func (a *App) Notify(ctx context.Context, n OwnerNotice) error {
-	if err := a.saveNotice(n); err != nil {
+	unsent, err := a.keepNotice(n, false, false)
+	if err != nil {
 		return err
 	}
-	return a.sendWebhook(ctx, noticeMessage(n.Title, n.URL, n.Body))
+	return a.deliverNotice(ctx, unsent)
 }
 
 // sweepNotices delivers, oldest first, the notices that were kept together
@@ -122,14 +161,7 @@ func (a *App) sweepNotices(ctx context.Context) error {
 		return err
 	}
 	for _, n := range slices.Backward(unsent) {
-		if err := a.sendWebhook(ctx, noticeMessage(n.Title, n.URL, n.Body)); err != nil {
-			return err
-		}
-		sent := n
-		sent.Unsent = false
-		if err := a.Store.Write(func(w *store.Writer) error {
-			return putIndexed(w, store.Notices, noticeKey(n.ID), noticeIndex(&n), &sent, noticeIndex(&sent))
-		}); err != nil {
+		if err := a.deliverNotice(ctx, &n); err != nil {
 			return err
 		}
 	}
@@ -277,11 +309,18 @@ func (a *App) takeHubNotice(ctx context.Context, c *caller, input hubNotice) (hu
 	if err := c.requireOwner(); err != nil {
 		return hubNoticeResult{}, err
 	}
-	if err := a.saveNotice(OwnerNotice{Key: input.Key, Title: input.Title, Body: input.Body}); err != nil || input.Sent {
-		return hubNoticeResult{}, err
-	}
-	if err := a.sendWebhook(ctx, noticeMessage(input.Title, "", input.Body)); err != nil {
-		return hubNoticeResult{err.Error()}, nil
-	}
-	return hubNoticeResult{}, nil
+	var result hubNoticeResult
+	// Neither a caller that goes away nor a stopping Hub leaves a delivery
+	// unrecorded, which would be repeated.
+	err := a.Finish(ctx, func(ctx context.Context) error {
+		unsent, err := a.keepNotice(OwnerNotice{Key: input.Key, Title: input.Title, Body: input.Body}, true, input.Sent)
+		if err != nil || unsent == nil {
+			return err
+		}
+		if err := a.deliverNotice(ctx, unsent); err != nil {
+			result.Problem = err.Error()
+		}
+		return nil
+	})
+	return result, err
 }

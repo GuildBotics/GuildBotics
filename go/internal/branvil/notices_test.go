@@ -45,11 +45,8 @@ func TestTheOwnerSeesTheNoticesOfAWorkspaceAndTheHub(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	// Without a webhook a notice is delivered by being kept: the source that
-	// asks again neither adds a notice nor has one sent later.
-	for range 2 {
-		notify(branvil.OwnerNotice{Key: "first", Workspace: "acme", Title: "First", URL: w.URL + "/workspaces/acme/tickets", Body: "More\nof it"})
-	}
+	// Without a webhook a notice is delivered by being kept, and not sent later.
+	notify(branvil.OwnerNotice{Key: "first", Workspace: "acme", Title: "First", URL: w.URL + "/workspaces/acme/tickets", Body: "More\nof it"})
 	notify(branvil.OwnerNotice{Workspace: "elsewhere", Title: "Other"})
 	notify(branvil.OwnerNotice{Title: "Hub"})
 	events.Expect(map[string]any{"kind": "notice", "path": "acme"}, map[string]any{"kind": "notice", "path": ""})
@@ -130,13 +127,19 @@ func TestTheHubKeepsTheNoticesOfItsMaintenanceOnce(t *testing.T) {
 	if err := request("stopped", false); err == nil || !strings.Contains(err.Error(), "500") {
 		t.Errorf("refused delivery: %v", err)
 	}
+	if err := request("refused, then sent while down", false); err == nil {
+		t.Error("a refused delivery succeeded")
+	}
 	status.Store(200)
-	for _, err := range []error{request("stopped", false), request("while down", true), request("while down", true)} {
-		if err != nil {
-			t.Error(err)
+	// A notice the webhook has is not sent again, however it got there.
+	for _, key := range []string{"stopped", "refused, then sent while down", "while down"} {
+		for _, sent := range []bool{key != "stopped", false} {
+			if err := request(key, sent); err != nil {
+				t.Error(err)
+			}
 		}
 	}
-	if got := shownNotices(w, "acme"); calls.Load() != 2 || len(got) != 2 || !got[0].B("hub") ||
+	if got := shownNotices(w, "acme"); calls.Load() != 3 || len(got) != 3 || !got[0].B("hub") ||
 		got[0].S("title") != "Updates stopped" || got[0].S("body") != "Disk is full." {
 		t.Errorf("%d sent, shown %v", calls.Load(), got)
 	}
