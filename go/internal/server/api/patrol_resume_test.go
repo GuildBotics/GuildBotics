@@ -14,6 +14,7 @@ import (
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/environment"
+	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol"
@@ -55,6 +56,7 @@ func TestDirectPatrolInstruction(t *testing.T) {
 	})
 	s, path := patrolFixture(t, f)
 	setRoutine(t, f, patrol, 3)
+	choicetest.Confirmed(t, f.Data(), "codex", "login", "own", "read")
 	held := s.Want(201, "POST", path, branviltest.OwnerToken, map[string]any{"title": "Later", "lane": "new", "assignee": member}).S("url")
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
@@ -76,6 +78,8 @@ func TestDirectPatrolInstruction(t *testing.T) {
 	}
 	replaceFixtureFile(t, prefs, "is_active: true\nroutine_commands: ["+patrol+"]\n")
 	url := readyFixtureTicket(t, s, path, "Change")
+	check(url, "not_started", "tool")
+	choicetest.Choose(t, f.Data(), must(filepath.Abs("../../../../guildbotics")), "codex")
 	run := finished(t, f, check(url, "started", ""))
 	if run.Result == nil || run.Result.Status != observability.Done || run.Result.SubjectURL != url {
 		t.Fatalf("unexpected run %s: %s %v", run.RunID, run.Status, run.Result)
@@ -436,5 +440,45 @@ func TestDeferredPatrolRetriesBeforeRoutineInterval(t *testing.T) {
 	tick()
 	if got := starts.next(t); got.WorkIdentity != url || got.RunID == run.RunID {
 		t.Fatalf("unexpected work: %s %s", got.WorkKind, got.WorkIdentity)
+	}
+}
+
+func TestDirectPatrolInstructionResumesBlockedPull(t *testing.T) {
+	t.Parallel()
+	f, clock, tick := scheduledFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		req, err := envtest.Request(e)
+		if err != nil || req.Name != patrol {
+			return wire.CommandReplyJson{}, err
+		}
+		if err := hostMember(ctx, e, "Runner unavailable", "pr", "comment", "--url", req.Invocation.Work.Identity); err != nil {
+			return wire.CommandReplyJson{}, err
+		}
+		return wire.CommandReplyJson{}, hostMember(ctx, e, "Waiting", "task", "complete", "--status", "blocked")
+	}, "scheduled: false\nroutine_interval_minutes: 1\n", "routine_commands: ["+patrol+"]\n")
+	w := pullPatrolFixture(t, f, nil)
+	author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
+	defer author.Close()
+	pull, at := requestFeedback(t, w, author, "standalone")
+	clock.Advance(at.Add(time.Hour).Sub(clock.Now()))
+	f.RunService(t)
+	defer stopScheduler(t, f, true)
+	first := awaitRun(t, f, member)
+	if first.Result == nil || first.Result.Status != observability.Blocked {
+		t.Fatal(first.Result)
+	}
+	clock.Advance(time.Minute)
+	tick()
+	tick()
+	if len(must(observability.OpenRunStore(f.Workspace()).Records())) != 1 {
+		t.Fatal("patrol resumed a blocked pull")
+	}
+	id := f.Call(t, "GET", api.Prefix+"/health", nil).JSON(t)["workspace_id"].(string)
+	res := instructWork(t, f, id, "--pr-url", pull.URL, "Try again")
+	var got map[string]string
+	if res.ExitCode != 0 || json.Unmarshal([]byte(res.Stdout), &got) != nil || got["status"] != "started" || got["work_kind"] != "pull_request" || got["url"] != pull.URL || got["run_id"] == first.RunID {
+		t.Fatal(res)
+	}
+	if run := finished(t, f, got["run_id"]); run.Result == nil || run.Result.Status != observability.Blocked || run.Result.SubjectURL != pull.URL {
+		t.Fatal(run.Result)
 	}
 }
