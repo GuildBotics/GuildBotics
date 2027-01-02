@@ -3,10 +3,9 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { dictionaries } from "../test/words";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, renderAppWithEvents, SESSION } from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose, pickFromMenu } from "../test/mantine";
-import { applyChange } from "../query/events";
 import { ticketNamed } from "../views/ticket/Relations";
 import { card } from "./fixtures";
 
@@ -73,15 +72,15 @@ describe("ticket view", () => {
         ],
       }),
     );
-    const { client } = renderApp("/workspaces/acme/repos/demo/tickets/1");
+    const notify = renderAppWithEvents("/workspaces/acme/repos/demo/tickets/1");
     await screen.findByText("Title of 1");
-    act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "2" }, client));
-    act(() => applyChange({ kind: "repo", path: "acme/demo" }, client));
+    notify({ kind: "ticket", path: "acme/demo", id: "2" });
+    notify({ kind: "repo", path: "acme/demo" });
     expect(fake.calls("GET", TICKET)).toHaveLength(1);
-    act(() => applyChange({ kind: "ticket", path: "ACME/Demo", id: "1" }, client));
+    notify({ kind: "ticket", path: "ACME/Demo", id: "1" });
     await screen.findByText("New title");
     expect(fake.calls("GET", `${TICKET}/comments`)).toHaveLength(2);
-    act(() => applyChange({ kind: "pull", path: "acme/web", id: "3" }, client));
+    notify({ kind: "pull", path: "acme/web", id: "3" });
     expect(await screen.findByText("acme/web !3 Fix login")).toBeVisible();
     expect(fake.calls("GET", TICKET)).toHaveLength(2);
   });

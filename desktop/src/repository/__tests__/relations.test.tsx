@@ -3,7 +3,15 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ticketRef, type Card, type TicketRef } from "../api/types";
-import { apiError, fakeApi, json, type Recorded, renderApp, SESSION } from "../test/fakeApi";
+import {
+  apiError,
+  fakeApi,
+  json,
+  type Recorded,
+  renderApp,
+  renderAppWithEvents,
+  SESSION,
+} from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose, pickFromMenu } from "../test/mantine";
 import { narrowScreen } from "../test/media";
@@ -908,16 +916,16 @@ describe("relations", () => {
   it("clears the dots once the new tickets were seen on another screen", async () => {
     const open = [...CARDS, card("6", "new")];
     const fake = fakeApi(routes({ open }));
-    const { client } = renderApp("/workspaces/acme/task-flow");
+    const notify = renderAppWithEvents("/workspaces/acme/task-flow");
     const button = await screen.findByRole("button", { name: "New 1" });
     expect(button).toHaveAccessibleDescription("1 unseen");
     const entry = screen.getByRole("link", { name: /^Ticket management ?1 unseen$/ });
     open[open.length - 1] = card("6", "new", { seen: true });
     const reads = () => fake.calls("GET", "/api/v1/workspaces/acme/board/cards").length;
     const initial = reads();
-    act(() => applyChange({ kind: "board", path: "beta" }, client));
+    notify({ kind: "board", path: "beta" });
     expect(reads()).toBe(initial);
-    act(() => applyChange({ kind: "board", path: "ACME" }, client));
+    notify({ kind: "board", path: "ACME" });
     await waitFor(() => expect(button).toHaveAccessibleDescription(""));
     expect(entry).toHaveAccessibleName("Ticket management");
   });

@@ -2,8 +2,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { Releases, VerificationCommit } from "../api/types";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
-import { applyChange } from "../query/events";
+import { apiError, fakeApi, json, renderApp, renderAppWithEvents, SESSION } from "../test/fakeApi";
 import { choose } from "../test/mantine";
 
 const NEWEST = "d".repeat(40);
@@ -93,9 +92,9 @@ it("moves a commit out of the candidates when another screen releases it", async
       page([]),
     ],
   });
-  const { client } = renderApp("/workspaces/acme/repos/demo/releases");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/releases");
   await screen.findByText("Newest");
-  act(() => applyChange({ kind: "release", path: "acme/demo" }, client));
+  notify({ kind: "release", path: "acme/demo" });
   await screen.findByText("Released");
   await waitFor(() => expect(screen.queryByText("Newest")).not.toBeInTheDocument());
   expect(fake.calls("GET", "/api/v1/repos/acme/demo/releases")).toHaveLength(2);
@@ -125,17 +124,17 @@ it("refreshes commit checks without reloading the commit, even during the first 
       checks("failed"),
     ],
   });
-  const { client } = renderApp(`/workspaces/acme/repos/demo/commits/${POINT}`, "ja");
+  const notify = renderAppWithEvents(`/workspaces/acme/repos/demo/commits/${POINT}`, "ja");
   await waitFor(() => expect(fake.calls("GET", `${path}/checks`)).toHaveLength(1));
-  act(() => applyChange({ kind: "check", path: "acme/demo", id: NEWEST }, client));
+  notify({ kind: "check", path: "acme/demo", id: NEWEST });
   await act(async () =>
     answer(json(200, { sha: POINT, checks: [], verification: { mark: "waiting" } })),
   );
   const region = within(await screen.findByRole("region", { name: "チェック" }));
   await region.findByText("確認中");
-  act(() => applyChange({ kind: "verification", path: "acme/demo" }, client));
+  notify({ kind: "verification", path: "acme/demo" });
   await region.findByText("確認済み");
-  act(() => applyChange({ kind: "repo", path: "acme/demo" }, client));
+  notify({ kind: "repo", path: "acme/demo" });
   await region.findByText("失敗");
   expect(fake.calls("GET", path)).toHaveLength(1);
 });

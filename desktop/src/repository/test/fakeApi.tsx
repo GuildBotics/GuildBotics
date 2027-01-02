@@ -1,12 +1,14 @@
 import i18n from "../../i18n";
 
-import { render } from "@testing-library/react";
+import { act, render } from "@testing-library/react";
 import { EntryPage } from "../../session/EntryPage";
 import { theme } from "../../ui/theme";
 import { App } from "../../App";
 import { BrowserRouter } from "react-router";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { TestMantineProvider } from "../../test/TestMantineProvider";
+import { installChangeSource, TestChangeSource } from "../../test/changeSource";
+import type { ChangeEvent } from "../api/types";
 import { createQueryClient } from "../query/hooks";
 
 export { fakeApi, json, apiError, type Recorded } from "../../test/http";
@@ -39,4 +41,11 @@ export function renderApp(path: string, language: "en" | "ja" = "en") {
     </TestMantineProvider>,
   );
   return { ...utils, client };
+}
+
+/** Render one tab and deliver server changes through its EventSource. */
+export function renderAppWithEvents(...args: Parameters<typeof renderApp>) {
+  installChangeSource();
+  renderApp(...args);
+  return (event: ChangeEvent) => act(() => TestChangeSource.current!.change(event));
 }

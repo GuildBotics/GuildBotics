@@ -15,7 +15,7 @@ const REPO: Repository = {
   responder: { member: "aiko", chosen: false },
   required_approvals: 1,
   auto_land: false,
-  hold_while_failing: false,
+  hold_while_failing: true,
   review_rounds: 3,
   ci_network: false,
   labels: [],
@@ -87,7 +87,7 @@ describe("independent landing", () => {
     files: [],
     ...extra,
   });
-  const listed = (number: number, l: Landing | null) =>
+  const listed = (number: number, l: Landing) =>
     pull({
       number,
       label: `!${number}`,
@@ -137,7 +137,11 @@ describe("independent landing", () => {
     const l = landing({
       next: "conditions",
       blockers: [required, condition("unanswered")],
-      met: [condition("draft"), condition("approvals", { count: 1, required: 1 })],
+      met: [
+        condition("draft"),
+        condition("conflict"),
+        condition("approvals", { count: 1, required: 1 }),
+      ],
     });
     fakeApi(
       routes(l, {
@@ -156,7 +160,7 @@ describe("independent landing", () => {
     );
     renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
     const journey = within(await journeyRegion());
-    expect(journey.getByText("4 件中 2 件を満たしています")).toBeInTheDocument();
+    expect(journey.getByText("5 件中 3 件を満たしています")).toBeInTheDocument();
     const group = journey.getByRole("group", { name: "条件" });
     const [left, met] = within(group).getAllByRole("list");
     expect(await within(left!).findByText("失敗 1 · 未実行 1 · 実行中 1 · 確認中 2")).toBeVisible();
@@ -166,13 +170,13 @@ describe("independent landing", () => {
       "href",
       "#question",
     );
-    expect(within(met!).getAllByRole("img", { name: "満たしています" })).toHaveLength(2);
+    expect(within(met!).getAllByRole("img", { name: "満たしています" })).toHaveLength(3);
     const approvals = within(met!).getByText("承認：1 / 1").closest("li")!;
     expect(within(approvals).getByRole("button", { name: /レビュアー.*lee/ })).toBeVisible();
     expect(group).not.toHaveTextContent("Server");
   });
 
-  it("shows the hold, detailed blockers and unknown requirements in the PR list", async () => {
+  it("shows the hold and detailed blockers in the PR list", async () => {
     const blocked = landing({
       next: "conditions",
       blockers: [
@@ -185,7 +189,6 @@ describe("independent landing", () => {
     const items = [
       listed(3, blocked),
       listed(4, landing({ next: "conditions", blockers: [held(null)] })),
-      listed(5, null),
     ];
     fakeApi(
       routes(blocked, {
@@ -206,7 +209,6 @@ describe("independent landing", () => {
       "title",
       expect.stringContaining("修復 #42、担当なし"),
     );
-    expect((await row(5)).getByText("条件待ち").closest("[title]")).toHaveAttribute("title", "");
     expect(blockedRow.getByText("条件待ち").closest("[title]")).toHaveStyle({
       "--badge-color": "var(--color-danger-text)",
     });
@@ -217,7 +219,12 @@ describe("independent landing", () => {
 
   it("marks a failed automatic merge on a feature base without a host step", async () => {
     const l = landing({ next: "owner_fix_auto", host_url: null });
-    fakeApi(routes(l, { [`GET ${P}`]: json(200, pull({ base: "ticket/parent", landing: l })) }));
+    fakeApi(
+      routes(l, {
+        "GET /api/v1/repos/acme/demo": json(200, { ...REPO, auto_land: true }),
+        [`GET ${P}`]: json(200, pull({ base: "ticket/parent", landing: l })),
+      }),
+    );
     renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
     const journey = within(await screen.findByRole("region", { name: /ticket\/parent/ }));
     const merge = journey.getByText("マージ", { selector: "li" });
@@ -252,14 +259,25 @@ describe("independent landing", () => {
     "auto_merge",
     "owner_merge",
   ] as Exclude<LandingNext, "conditions">[])("shows the next action for %s", async (next) => {
-    fakeApi(routes(landing({ next })));
+    const local = next === "auto_merge" || next === "owner_merge";
+    const repo = {
+      ...REPO,
+      upstream: local ? null : REPO.upstream,
+      auto_land: next === "auto_merge" || next === "owner_fix_auto" || next === "publishing",
+    };
+    const published = !local && !["owner_fix_auto", "owner_publish", "publishing"].includes(next);
+    fakeApi(
+      routes(landing({ next, host_url: published ? "https://example.test/pulls/3" : null }), {
+        "GET /api/v1/repos/acme/demo": json(200, repo),
+      }),
+    );
     renderApp("/workspaces/acme/repos/demo/pulls/3", "ja");
     const journey = await screen.findByRole("region", {
       name: words["landing.journey"].replace("{{base}}", "main"),
     });
     expect(
       within(journey).getByText("条件", { selector: "li" }).closest("ol")?.children,
-    ).toHaveLength(4);
+    ).toHaveLength(local ? 3 : 4);
     if (next === "auto_merge") {
       const merge = within(journey).getByText("マージ", { selector: "li" });
       expect(merge).toHaveAttribute("aria-current", "step");

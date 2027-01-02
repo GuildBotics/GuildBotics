@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { Check, Checks } from "../api/types";
 import { dictionaries } from "../test/words";
 import { applyChange } from "../query/events";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, renderAppWithEvents, SESSION } from "../test/fakeApi";
 import { BASE, HEAD, NEW_HEAD, card, landing, pull } from "./fixtures";
 
 const P = "/api/v1/repos/acme/demo/pulls/3";
@@ -31,7 +31,7 @@ it("keeps the server's queue order and reloads it when another PR changes priori
   });
   let checks = [queued("z-first"), queued("a-second")];
   const fake = fakeApi(pullRoutes({ [`GET ${P}/checks`]: () => json(200, { ...CHECKS, checks }) }));
-  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
   const region = await screen.findByRole("region", { name: "Checks" });
   const names = () =>
     within(region)
@@ -39,10 +39,10 @@ it("keeps the server's queue order and reloads it when another PR changes priori
       .map((li) => li.querySelector(".check-name .list-line")?.textContent);
   await waitFor(() => expect(names()).toEqual(["z-first", "a-second"]));
   checks = [queued("a-second"), queued("z-first")];
-  act(() => applyChange({ kind: "pull", path: "acme/other", id: "12" }, client));
+  notify({ kind: "pull", path: "acme/other", id: "12" });
   await waitFor(() => expect(names()).toEqual(["a-second", "z-first"]));
-  act(() => applyChange({ kind: "pull", path: "acme/demo", id: "4" }, client));
-  act(() => applyChange({ kind: "ticket", path: "acme/web", id: "99" }, client));
+  notify({ kind: "pull", path: "acme/demo", id: "4" });
+  notify({ kind: "ticket", path: "acme/web", id: "99" });
   expect(fake.calls("GET", P)).toHaveLength(1);
 });
 
@@ -50,9 +50,9 @@ it("refreshes both the PR and checks when a notification has no path", async () 
   const fake = fakeApi(
     pullRoutes({ [`GET ${P}`]: [json(200, pull()), json(200, pull({ title: "Changed" }))] }),
   );
-  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
   await screen.findByRole("heading", { name: "!3 Fix login" });
-  act(() => applyChange({ kind: "upstream" }, client));
+  notify({ kind: "upstream" });
   await screen.findByRole("heading", { name: "!3 Changed" });
   expect(fake.calls("GET", `${P}/checks`)).toHaveLength(2);
 });
@@ -71,9 +71,9 @@ it("rechecks landing after a change to an ancestor of a linked ticket in another
       ],
     }),
   );
-  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
   expect(await screen.findByRole("button", { name: "Merge" })).toBeDisabled();
-  act(() => applyChange({ kind: "ticket", path: "acme/web", id: "99" }, client));
+  notify({ kind: "ticket", path: "acme/web", id: "99" });
   await waitFor(() => expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled());
 });
 
@@ -83,18 +83,18 @@ it("refreshes a PR after a push without reloading the unchanged diff", async () 
       [`GET ${P}`]: [json(200, pull()), json(200, pull({ base_sha: NEW_HEAD, title: "Rebased" }))],
     }),
   );
-  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
   await waitFor(() => expect(fake.calls("GET", `${P}/files`)).toHaveLength(1));
-  act(() => applyChange({ kind: "repo", path: "acme/demo" }, client));
+  notify({ kind: "repo", path: "acme/demo" });
   await screen.findByRole("heading", { name: "!3 Rebased" });
   expect(fake.calls("GET", `${P}/files`)).toHaveLength(1);
 });
 
 it("leaves a failed PR read alone when a check changes", async () => {
   const fake = fakeApi(pullRoutes({ [`GET ${P}`]: apiError(404, "not_found", "PR not found.") }));
-  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
   await screen.findByText(/PR not found/);
-  await act(async () => applyChange({ kind: "check", path: "acme/demo", id: HEAD }, client));
+  notify({ kind: "check", path: "acme/demo", id: HEAD });
   expect(fake.calls("GET", P)).toHaveLength(1);
 });
 
@@ -111,9 +111,9 @@ it("reads landing again when a check finishes before the PR first loads", async 
       ],
     }),
   );
-  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
   await waitFor(() => expect(fake.calls("GET", P)).toHaveLength(1));
-  act(() => applyChange({ kind: "check", path: "acme/demo", id: HEAD }, client));
+  notify({ kind: "check", path: "acme/demo", id: HEAD });
   await act(async () => answer(json(200, pull())));
   expect(await screen.findByRole("heading", { name: "!3 After checks" })).toBeVisible();
 });
@@ -2804,16 +2804,13 @@ describe("pull request review", () => {
       }),
     );
     const user = userEvent.setup();
-    const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+    const notify = renderAppWithEvents("/workspaces/acme/repos/demo/pulls/3");
     await user.click(await screen.findByRole("button", { name: "Open check test" }));
     const drawer = await screen.findByRole("dialog", { name: /test/ });
     await waitFor(() => expect(answer).toBeTypeOf("function"));
     // A retry queued elsewhere, and the jobs it starts, are announced before the first answer,
     // which predates them: they make one more read once that answer has come.
-    act(() => {
-      for (let i = 0; i < 3; i++)
-        applyChange({ kind: "check", path: "acme/demo", id: HEAD }, client);
-    });
+    for (let i = 0; i < 3; i++) notify({ kind: "check", path: "acme/demo", id: HEAD });
     await act(async () => answer(json(200, first)));
     expect(await within(drawer).findByRole("link", { name: "#2" })).toHaveAttribute(
       "href",
