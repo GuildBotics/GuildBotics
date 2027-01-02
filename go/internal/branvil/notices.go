@@ -10,9 +10,24 @@ import (
 	"guildbotics/go/internal/branvil/store"
 )
 
+// NoticeKind is what kind of event a notice tells of, which the notifications
+// screen names.
+type NoticeKind string
+
+const (
+	NoticeQuestion     NoticeKind = "question"
+	NoticeStopped      NoticeKind = "stopped"
+	NoticeMergeReady   NoticeKind = "merge_ready"
+	NoticeStartable    NoticeKind = "startable"
+	NoticeVerification NoticeKind = "verification"
+	NoticeAutomation   NoticeKind = "automation"
+	NoticeHubUpdate    NoticeKind = "hub_update"
+)
+
 // OwnerNotice is what the owner is told of: shown on the notifications
 // screen, and sent to the webhook when one is set.
 type OwnerNotice struct {
+	Kind NoticeKind
 	// Key tells the notice apart for a source that may send it again after a
 	// failed delivery: until the webhook has the notice, its key is kept once.
 	// Without one it is always new.
@@ -34,8 +49,10 @@ func noticeMessage(title, url, body string) string {
 
 // notice is the record of an OwnerNotice.
 type notice struct {
-	ID  uint64 `json:"id"`
-	Key string `json:"key,omitempty"`
+	ID uint64 `json:"id"`
+	// Kind is empty on a notice kept before kinds were.
+	Kind NoticeKind `json:"kind,omitempty"`
+	Key  string     `json:"key,omitempty"`
 	// Workspace is a workspace's id; empty is the Hub.
 	Workspace string `json:"workspace,omitempty"`
 	Title     string `json:"title"`
@@ -96,7 +113,7 @@ func (a *App) keepNotice(n OwnerNotice, once, sent bool) (*notice, error) {
 				}
 			}
 		}
-		record := &notice{Key: n.Key, Title: n.Title, URL: n.URL, Body: n.Body, CreatedAt: now(), Unsent: n.Key != "" && !sent}
+		record := &notice{Kind: n.Kind, Key: n.Key, Title: n.Title, URL: n.URL, Body: n.Body, CreatedAt: now(), Unsent: n.Key != "" && !sent}
 		if n.Workspace != "" {
 			ws, err := workspaceByName(&w.Reader, n.Workspace)
 			if err != nil {
@@ -186,11 +203,13 @@ func (l Layout) OwnerLanguage() (string, error) {
 type NoticeView struct {
 	ID uint64 `json:"id"`
 	// Hub is whether it is about the Hub rather than the workspace.
-	Hub       bool   `json:"hub"`
-	Title     string `json:"title"`
-	URL       string `json:"url"`
-	Body      string `json:"body"`
-	CreatedAt string `json:"created_at"`
+	Hub bool `json:"hub"`
+	// Kind is empty on a notice kept before kinds were.
+	Kind      NoticeKind `json:"kind"`
+	Title     string     `json:"title"`
+	URL       string     `json:"url"`
+	Body      string     `json:"body"`
+	CreatedAt string     `json:"created_at"`
 }
 
 // notices are those of a workspace and of the Hub, newest first.
@@ -208,7 +227,7 @@ func (a *App) notices(c *caller, workspace string, page *pageReq) (Page[NoticeVi
 			if err := store.Decode(value, &n); err != nil || n.Workspace != "" && n.Workspace != ws.ID {
 				return nil, err
 			}
-			return &NoticeView{n.ID, n.Workspace == "", n.Title, n.URL, n.Body, n.CreatedAt}, nil
+			return &NoticeView{n.ID, n.Workspace == "", n.Kind, n.Title, n.URL, n.Body, n.CreatedAt}, nil
 		})
 	})
 }
@@ -326,7 +345,7 @@ func (a *App) takeHubNotice(ctx context.Context, c *caller, input hubNotice) (hu
 	// Neither a caller that goes away nor a stopping Hub leaves a delivery
 	// unrecorded, which would be repeated.
 	err = a.Finish(ctx, func(ctx context.Context) error {
-		unsent, err := a.keepNotice(OwnerNotice{Key: input.Key, Title: input.Title, Body: input.Body}, true, input.Sent)
+		unsent, err := a.keepNotice(OwnerNotice{Kind: NoticeHubUpdate, Key: input.Key, Title: input.Title, Body: input.Body}, true, input.Sent)
 		if err != nil || unsent == nil {
 			return err
 		}

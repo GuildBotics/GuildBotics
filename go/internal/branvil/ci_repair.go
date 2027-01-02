@@ -532,7 +532,7 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 				pulls = append(pulls, fmt.Sprintf("!%d", pull.Number))
 			}
 			sha := fmt.Sprintf("%.7s", p.SHA)
-			if err := insertNotice(w, &notice{Workspace: repo.Workspace, CreatedAt: at, Unsent: true,
+			if err := insertNotice(w, &notice{Kind: NoticeVerification, Workspace: repo.Workspace, CreatedAt: at, Unsent: true,
 				Title: base.T(lang, failed, "repo", repo.Path, "branch", branch, "sha", sha, "jobs", strings.Join(jobs, ", ")),
 				URL:   ticketURL(a.BaseURL, repo, n),
 				Body: base.T(lang, "integrations.branvil.api.repair_details", "verified", verified, "sha", sha,

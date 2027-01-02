@@ -3,11 +3,11 @@ import { useDocumentVisibility } from "@mantine/hooks";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { AttentionDot } from "../../ui/AttentionDot";
-import { DisclosureButton } from "../../ui/Disclosure";
+import { DisclosureButton, DisclosureRow } from "../../ui/Disclosure";
 import { Header } from "../../ui/Header";
 import * as api from "../api/endpoints";
 import type { Notice } from "../api/types";
-import { ErrorMessage, Loading, Time } from "../components/common";
+import { ErrorMessage, Loading, StateBadge, Time } from "../components/common";
 import { useT } from "../i18n";
 import { useUnseenNotices } from "../query/hooks";
 import { keys } from "../query/keys";
@@ -55,8 +55,9 @@ export function NoticesView({ workspace }: { workspace: string }) {
               <span role="columnheader" />
               <span className="list-line-group" role="columnheader">
                 <span className="attention-slot" />
-                {t("notices.title")}
+                {t("notices.kind")}
               </span>
+              <span role="columnheader">{t("notices.title")}</span>
               <span role="columnheader">{t("notices.at")}</span>
             </div>
             {notices.length === 0 ? (
@@ -91,13 +92,13 @@ export function NoticesView({ workspace }: { workspace: string }) {
   );
 }
 
-/** The row opens what the notice is about; its mark opens the whole text. */
+/** The row opens the whole text under it, which links what the notice is about. */
 function NoticeRow({ notice, unseen }: { notice: Notice; unseen: boolean }) {
   const t = useT();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="list-row" role="row">
+      <DisclosureRow className="list-row" role="row">
         <div role="cell">
           <DisclosureButton
             label={t("notices.whole", { title: notice.title })}
@@ -109,24 +110,22 @@ function NoticeRow({ notice, unseen }: { notice: Notice; unseen: boolean }) {
           <span className="attention-slot">
             {unseen && <AttentionDot label={t("relations.unseen")} />}
           </span>
-          <span className="list-line" title={notice.title}>
-            {notice.url ? (
-              <ServiceLink url={notice.url} className="row-link">
-                {notice.title}
-              </ServiceLink>
-            ) : (
-              notice.title
-            )}
-          </span>
+          {notice.kind && <StateBadge>{t(`notices.kind.${notice.kind}`)}</StateBadge>}
+        </div>
+        <div className="list-line" role="cell" title={notice.title}>
+          {notice.title}
         </div>
         <Text span size="xs" c="dimmed" role="cell">
-          <Time value={notice.created_at} />
+          <Time value={notice.created_at} brief />
         </Text>
-      </div>
+      </DisclosureRow>
       {open && (
         <div role="row">
-          <div role="cell" aria-colspan={3} className="notice-text">
-            {linked([notice.title, notice.url, notice.body].filter(Boolean).join("\n"))}
+          <div role="cell" aria-colspan={4} className="notice-text">
+            <Text size="xs" c="dimmed">
+              <Time value={notice.created_at} />
+            </Text>
+            <div>{linked([notice.title, notice.url, notice.body].filter(Boolean).join("\n"))}</div>
           </div>
         </div>
       )}

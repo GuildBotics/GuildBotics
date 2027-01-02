@@ -671,7 +671,7 @@ func TestRepairCreationNotifiesOnceAndRecoverySendsNothing(t *testing.T) {
 		finishAs(runner, t, failed, "failure")
 	}
 	bt.Eventually(t, "repair notice", func() bool { return len(notices) > 0 })
-	sameNotice(t, w, <-notices)
+	sameNotice(t, w, "verification", <-notices)
 	w.Want(200, "POST", w.RepoPath()+"/jobs/"+failed.S("attempt_id")+"/retry", w.Owner, map[string]any{})
 	finishAs(runners[0], t, runners[0].ClaimHead(sha), "success")
 	awaitVerification(w, sha, "passed")

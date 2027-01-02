@@ -1236,7 +1236,7 @@ func TestScheduledFailuresNotifyOnceUntilSuccess(t *testing.T) {
 			if sent < 0 {
 				t.Fatalf("missing safe notice for %s: %q", name, messages)
 			}
-			wantNotice(t, host, messages[sent], link)
+			wantNotice(t, host, "testing", "automation", messages[sent], link)
 		}
 		alerts := f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)["alerts"]
 		commands := map[string]bool{}
@@ -1429,7 +1429,7 @@ func TestScheduledPatrolReportsEachFailedTicketOnce(t *testing.T) {
 			!strings.Contains(msg, "trace_id=") || !strings.Contains(msg, "internal_error") || strings.Contains(msg, "private") {
 			t.Errorf("%s: %s", title, msg)
 		}
-		wantNotice(t, host, msg, url)
+		wantNotice(t, host, "testing", "stopped", msg, url)
 	}
 }
 
@@ -1452,7 +1452,7 @@ func TestSchedulerNotifiesWhenPatrolStops(t *testing.T) {
 	if !strings.Contains(msg, "Fixture Member") || !strings.Contains(msg, "2") || strings.Contains(msg, "private") {
 		t.Fatal(msg)
 	}
-	wantNotice(t, host, msg, "")
+	wantNotice(t, host, "testing", "automation", msg, "")
 }
 
 // A failure whose delivery failed is sent again at the next one, and one kept
@@ -1501,7 +1501,7 @@ func TestSchedulesContinueAfterMissingAndFailedWebhook(t *testing.T) {
 				t.Fatalf("shown notices: %v", got)
 			}
 			if !missing {
-				wantNotice(t, host, <-calls, got[0].S("url"))
+				wantNotice(t, host, "testing", "automation", <-calls, got[0].S("url"))
 			}
 		})
 	}
