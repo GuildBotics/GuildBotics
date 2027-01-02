@@ -348,6 +348,21 @@ func TestSchedulerFailureSpeechUsesTheBoundRunAndFallsBackToNotice(t *testing.T)
 func pullPatrolFixture(t *testing.T, f *servertest.Fixture, configure func(string)) *branviltest.World {
 	t.Helper()
 	w := branviltest.NewWorld(t, configure)
+	attachPatrolWorld(t, f, w)
+	return w
+}
+
+func repairPatrolFixture(t *testing.T, f *servertest.Fixture) (*branviltest.World, branviltest.J) {
+	t.Helper()
+	w := branviltest.NewWorld(t, nil)
+	w.Member(w.Owner, member, "agent")
+	repair := w.SeedRepair(member)
+	attachPatrolWorld(t, f, w)
+	return w, repair
+}
+
+func attachPatrolWorld(t *testing.T, f *servertest.Fixture, w *branviltest.World) {
+	t.Helper()
 	ws := f.Workspace()
 	if err := w.Service.Store.Write(func(writer *store.Writer) error {
 		workspaces, err := store.PrefixAll[branvil.Workspace](&writer.Reader, store.Workspaces, nil)
@@ -367,17 +382,29 @@ func pullPatrolFixture(t *testing.T, f *servertest.Fixture, configure func(strin
 	f.API.AttachCodeHost(schedulerBranvil{w.Service})
 	replaceFixtureFile(t, filepath.Join(ws, ".guildbotics/config/team/project.yml"),
 		"language: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n")
-	return w
 }
 
-func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T) {
-	t.Parallel()
-	var guests atomic.Int32
-	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-		guests.Add(1)
-		return wire.CommandReplyJson{}, nil
-	})
-	w := pullPatrolFixture(t, f, nil)
+func TestSchedulerReviewLimit(t *testing.T) {
+	for _, repair := range []bool{false, true} {
+		t.Run(fmt.Sprintf("repair=%t", repair), func(t *testing.T) {
+			t.Parallel()
+			testReviewLimit(t, repair)
+		})
+	}
+}
+
+func testReviewLimit(t *testing.T, repair bool) {
+	starts := make(patrolStarts, 1)
+	f, _ := runFixture(t, starts.guest)
+	var w *branviltest.World
+	input := branvil.NewPull{Head: "fix", Title: "Review limit"}
+	if repair {
+		var ticket branviltest.J
+		w, ticket = repairPatrolFixture(t, f)
+		input.Tickets = []branvil.LinkInput{{URL: ticket.S("url")}}
+	} else {
+		w = pullPatrolFixture(t, f, nil)
+	}
 	calls := workStopHook(t, w.Server)
 	ws := f.Workspace()
 	setRoutine(t, f, patrol, 3)
@@ -387,7 +414,7 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 	sha := w.PushChange("fix", "README.md", "first")
 	author := w.Service.Agent(branviltest.WS, "mira", "Mira", nil)
 	defer author.Close()
-	url := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "fix", Title: "Review limit"})).View.URL
+	url := must(author.CreatePull(t.Context(), branviltest.Repo, input)).View.URL
 	agent := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
 	defer agent.Close()
 	_, err := agent.Review(t.Context(), url, branvil.NewReview{Verdict: "request_changes", Commit: sha, Body: "Please fix"})
@@ -396,6 +423,14 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 	}
 	w.PushChange("fix", "README.md", "fixed")
 	f.RunService(t)
+	if repair {
+		got := starts.next(t)
+		if got.WorkKind != "pull_request_review" || got.WorkIdentity != url || must(agent.PullView(t.Context(), url)).Draft {
+			t.Fatalf("expected a review of the new repair head, got %s %s", got.WorkKind, got.WorkIdentity)
+		}
+		stopScheduler(t, f, true)
+		return
+	}
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		got := must(agent.PullView(t.Context(), url))
@@ -406,7 +441,7 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 				t.Fatal("no review limit notice")
 			}
 			wantStopComment(t, calls, comment.URL, comment.Body)
-			if guests.Load() != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
+			if len(starts) != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
 				t.Fatal("a guest ran for the review limit")
 			}
 			return
@@ -825,46 +860,38 @@ func TestFailedRepairDoesNotCountTowardSchedulerErrorLimit(t *testing.T) {
 		}
 		return wire.CommandReplyJson{}, hostMember(ctx, entry, "Done.", "task", "complete", "--status", "done")
 	})
-	w := pullPatrolFixture(t, f, nil)
+	w, ticket := repairPatrolFixture(t, f)
 	path := w.RepoPath() + "/tickets"
-	repair = readyFixtureTicket(t, w.Server, path, "Repair main")
-	head := w.Git("rev-parse", "main")
-	if err := w.Service.Store.Write(func(writer *store.Writer) error {
-		tickets, err := store.PrefixAll[branvil.Ticket](&writer.Reader, store.Tickets, nil)
-		if err != nil {
-			return err
-		}
-		ticket := tickets[0]
-		ticket.Repair = &branvil.Repair{Jobs: []string{"test"}, Reported: head}
-		return writer.Put(store.Tickets, store.Key{}.S(ticket.Repo).U(ticket.Number), &ticket)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	ordinary := readyFixtureTicket(t, w.Server, path, "Independent ticket")
+	repair = w.Want(200, "PUT", path+"/"+ticket.S("key")+"/board", w.Owner, map[string]any{"lane": "ready"}).S("url")
+	ordinary := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Independent ticket", "assignee": member, "lane": "in_progress"}).S("url")
 	setRoutine(t, f, patrol, 1)
-	f.RunService(t)
-
-	until(t, "the repair run fails", func() bool {
-		for _, record := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
-			if record.WorkIdentity["ticket_url"] == repair && record.Status == observability.Failed {
-				return true
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/service.yml"),
+		"scheduled: false\nevent_queue: false\nmax_consecutive_errors: 1\nmax_in_progress_tickets: 1\n")
+	for attempt := 1; attempt <= 2; attempt++ {
+		// A new patrol retries the failed repair without another owner comment.
+		f.RunService(t)
+		waitForScheduler(t, f, "run the repair and finish the independent ticket", func(state map[string]any) bool {
+			if state["cycle_failure_count"] != float64(0) {
+				t.Fatalf("the repair was counted against the worker: %v", state)
 			}
-		}
-		return false
-	})
-	waitForScheduler(t, f, "start the next ticket after the repair fails", func(state map[string]any) bool {
-		if state["cycle_failure_count"] != float64(0) {
-			t.Fatalf("the repair was counted against the worker: %v", state)
-		}
-		for _, record := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
-			if record.WorkIdentity["ticket_url"] == ordinary && record.Status == observability.Succeeded {
-				return true
+			var failures, completed int
+			for _, record := range must(observability.OpenRunStore(f.Workspace()).MemberRecords(member)) {
+				switch record.WorkIdentity["ticket_url"] {
+				case repair:
+					if record.Status == observability.Failed {
+						failures++
+					}
+				case ordinary:
+					if record.Status == observability.Succeeded {
+						completed++
+					}
+				}
 			}
+			return failures == attempt && completed == 1
+		})
+		if view := stopScheduler(t, f, false)["scheduler"].(map[string]any); view["cycle_failure_count"] != float64(0) {
+			t.Fatalf("the repair was counted against the worker: %v", view)
 		}
-		return false
-	})
-	if view := stopScheduler(t, f, false)["scheduler"].(map[string]any); view["cycle_failure_count"] != float64(0) {
-		t.Fatalf("the repair was counted against the worker: %v", view)
 	}
 }
 
