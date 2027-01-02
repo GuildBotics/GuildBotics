@@ -90,11 +90,6 @@ func TestAReadOnlyCommandRunsInItsOwnAreaWithOnlyWhatItIsGiven(t *testing.T) {
 		if _, inherited := env["PATH"]; inherited {
 			t.Error("the host's environment reached the guest")
 		}
-		for _, name := range []string{"GOCACHE", "GOPATH"} {
-			if _, told := env[name]; told {
-				t.Errorf("a read-only command is told of %s", name)
-			}
-		}
 		if !slices.Equal(entry.Process.Argv, environment.EntryArgv) || entry.Process.Cwd != workspace {
 			t.Errorf("process %v in %s", entry.Process.Argv, entry.Process.Cwd)
 		}

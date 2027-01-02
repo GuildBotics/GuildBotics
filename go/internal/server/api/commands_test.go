@@ -151,6 +151,12 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		!strings.HasPrefix(env["GUILDBOTICS_HOST_URL"], "http://") || env["GUILDBOTICS_HOST_TOKEN"] == "" {
 		t.Errorf("env %v", env)
 	}
+	// A read-only command's builds stay on the microVM's own disk.
+	for _, name := range []string{"GOCACHE", "GOPATH"} {
+		if place, told := env[name]; told {
+			t.Errorf("a read-only command builds in %s=%s", name, place)
+		}
+	}
 	// Every command the member may run is at its path in the microVM.
 	commands, _ := resolved["commands"].(map[string]any)
 	for name, path := range commands {
