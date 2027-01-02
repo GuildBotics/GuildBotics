@@ -64,8 +64,8 @@ config/resolvedguest config/team config/yaml config/agentenvironment
 config/keychain/credentialmanager config/keychain/secretservice
 environment/cancellation environment/guest_path environment/guestprocess
 environment/image_sweep environment/image environment/language environment/settle
-loopbackauth/codes loopbackauth/consent loopbackauth/origin loopbackauth/routes loopbackauth/secret loopbackauth/session
-member/command member/output observability/activity observability/boundaries
+loopbackauth/codes loopbackauth/origin loopbackauth/routes loopbackauth/secret loopbackauth/session
+member/command member/output observability/activity
 observability/diagnostics observability/health observability/reader observability/resolution
 observability/run_index observability/streams observability/trace
 protocol/auth protocol/command protocol/endpoint protocol/member
