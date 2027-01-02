@@ -403,8 +403,11 @@ describe("Service Runtime integration (real client + mock server)", () => {
 describe("Setup integration (real client + mock server)", () => {
   it("drives first-time setup to a member add and project init with real requests", async () => {
     let members: Array<Record<string, unknown>> = [];
+    let created = false;
     const server = new MockServer()
-      .json("GET", "/config/status", configStatus({ project_file_exists: false }))
+      .on("GET", "/config/status", () => ({
+        body: configStatus({ project_file_exists: created }),
+      }))
       .json("POST", "/workspace", configStatus({ project_file_exists: false }))
       .on("GET", "/team", () => ({
         body: {
@@ -471,7 +474,10 @@ describe("Setup integration (real client + mock server)", () => {
         ];
         return { body: configWriteResponse() };
       })
-      .json("POST", "/config/init", configWriteResponse());
+      .on("POST", "/config/init", () => {
+        created = true;
+        return { body: configWriteResponse() };
+      });
     const user = userEvent.setup();
     renderSetup(server, "/setup");
 

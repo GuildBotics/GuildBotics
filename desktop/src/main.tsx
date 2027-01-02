@@ -45,7 +45,9 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
     >
       <Notifications position="top-right" />
       <QueryClientProvider client={sessionClient}>
-        <BrowserRouter>
+        {/* As a transition, a navigation would show after data that arrived later,
+            and a redirect that data causes would start from the old location. */}
+        <BrowserRouter useTransitions={false}>
           <Screen />
         </BrowserRouter>
       </QueryClientProvider>

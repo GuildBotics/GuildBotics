@@ -71,7 +71,6 @@ import {
 } from "@mantine/core";
 import { useElementSize } from "@mantine/hooks";
 import { useForm, type UseFormReturnType } from "@mantine/form";
-import { notifications } from "@mantine/notifications";
 import { schemaResolver } from "@mantine/form";
 import {
   Bell,
@@ -99,11 +98,20 @@ import {
 } from "lucide-react";
 import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
-import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { z } from "zod";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { Link, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import {
   type CommandOption,
@@ -312,6 +320,12 @@ function SlotNameInput({ label, value, readOnly, onRename, flex }: SlotNameInput
   );
 }
 
+// The button pressed may be at the end of a long section. Defined once, so that
+// React calls it only when the notice appears.
+function scrollToNotice(notice: HTMLElement | null) {
+  notice?.scrollIntoView({ block: "nearest" });
+}
+
 export function SetupPage({
   menu,
   workspace = null,
@@ -325,6 +339,7 @@ export function SetupPage({
 } = {}) {
   const { t, i18n } = useTranslation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const config = useQuery({ queryKey: ["config"], queryFn: getConfigStatus });
   // A member form is composed in the workspace open when it was: each time the
@@ -478,6 +493,20 @@ export function SetupPage({
   const focusElement = searchParams.get("focus")?.trim() || undefined;
   const openAdvanced = searchParams.get("advanced") === "intelligence";
   const [saveFeedback, setSaveFeedback] = useState<SaveFeedback & { section: CoreSection }>();
+  // Kept with the location: creating the settings can move this page to the
+  // new workspace's URL, which builds it anew. Opening another section drops it.
+  const location = useLocation();
+  const createdConfigDir = (location.state as { createdConfigDir?: string } | null)
+    ?.createdConfigDir;
+  // Where this page is shown when an answer arrives: another section may have
+  // been opened meanwhile, and null once the page was left.
+  const shownAt = useRef<typeof location | null>(null);
+  useLayoutEffect(() => {
+    shownAt.current = location;
+    return () => {
+      shownAt.current = null;
+    };
+  }, [location]);
   // A saved project whose content is loaded: only then is there something
   // to compare a save against, and something to save into.
   // The project is saved only while the workspace the screen shows is the one
@@ -580,30 +609,22 @@ export function SetupPage({
     let revisionsWritten: ConfigRevisions | null = null;
     try {
       const written = await saveMutation.mutateAsync(form.values);
-      if (creatingInitialSetup) {
+      if (initialSetupRequest) {
+        if (shownAt.current) {
+          void navigate(shownAt.current, {
+            replace: true,
+            state: { createdConfigDir: initialSetupRequest.config_dir },
+          });
+        }
         await Promise.all([
           queryClient.refetchQueries({ queryKey: ["config"] }),
           queryClient.refetchQueries({ queryKey: ["team"] }),
         ]);
+      } else {
+        setSaveFeedback({ section: activeSection, key: "setup.save.saved" });
       }
       form.resetDirty(form.values);
-      setSaveFeedback({ section: activeSection, key: "setup.save.saved" });
       revisionsWritten = "revisions" in written ? written.revisions : {};
-      if (initialSetupRequest) {
-        notifications.show({
-          autoClose: false,
-          color: "success",
-          icon: <Check size={18} />,
-          title: t("setup.initialCreated.title"),
-          message: (
-            <Text size="sm" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
-              {t("setup.initialCreated.body", {
-                configDir: initialSetupRequest.config_dir,
-              })}
-            </Text>
-          ),
-        });
-      }
     } catch (error) {
       const key = isStaleConfigSave(error)
         ? "setup.staleSave.title"
@@ -668,6 +689,14 @@ export function SetupPage({
           !hasExistingProject && !repositorySettings ? t("setup.saveMode.manual") : undefined
         }
       />
+      {createdConfigDir && (
+        <Stack gap="xxs" ref={scrollToNotice}>
+          <Notice>{t("setup.initialCreated.title")}</Notice>
+          <Text size="xs" c="dimmed" style={{ overflowWrap: "anywhere" }}>
+            {t("setup.initialCreated.body", { configDir: createdConfigDir })}
+          </Text>
+        </Stack>
+      )}
 
       {teamSummary?.problem && (
         <Refusal>
@@ -797,9 +826,7 @@ export function SetupPage({
                   </Button>
                 )}
               </Group>
-              {feedback && feedback.key !== "setup.save.saved" && (
-                <SaveResult feedback={feedback} />
-              )}
+              {feedback && <SaveResult feedback={feedback} />}
             </Stack>
           )}
         </Stack>

@@ -83,11 +83,8 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await test.step("5. Create the initial settings and open Service", async () => {
     await page.getByRole("button", { name: "Create initial settings" }).click();
     await closeTerms("OpenAI API terms");
-    const created = page.getByRole("alert").filter({ hasText: "Initial settings created" });
-    await expect(created).toBeVisible();
-    // It stays until closed, over the top right corner of a dialog.
-    await created.getByRole("button").click();
-    await expect(created).toHaveCount(0);
+    await expect(page.getByText("Initial settings created", { exact: true })).toBeInViewport();
+    await expect(page.getByText(/^Settings directory: \/.+\/config$/)).toBeInViewport();
     await expect(
       page.getByRole("navigation", { name: "Settings sections" }).locator('[aria-current="page"]'),
     ).toBeVisible();
