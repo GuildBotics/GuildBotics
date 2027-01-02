@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net"
@@ -11,118 +12,280 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/vm"
 )
 
-// The runtime boundary records which namespace a process entered, and
-// exposes the actual listeners the microVM can reach.
-type areaRuntime struct {
-	execution
-	stops    []string
+// areaVM stands in for the microVM runtime behind MicroVM. Each work's
+// process is handed over on entered and runs until the test ends it; without
+// entered it ends at once.
+type areaVM struct {
+	GuestRuntime
+	RunningVM
+	home    string
+	bootErr error
+	entered chan *areaWork
+	// panel answers the usage probe of a running work.
+	panel func(ctx context.Context, argv []string, env map[string]string) ([]byte, error)
+
+	mu       sync.Mutex
+	boots    []vm.Boot
+	closed   int
 	commands [][]string
-	failure  error
+	events   []string
 	busy     bool
+	stuck    bool
 }
 
-func (m *areaRuntime) Capture(_ context.Context, argv []string, _ []byte, _ map[string]string, _ int) ([]byte, error) {
+// areaWork is a work's process in the microVM.
+type areaWork struct {
+	process vm.Process
+	end     chan error
+	result  <-chan error
+}
+
+// areaCall is what a command line asks of the scripts inside the microVM, and
+// of which work.
+func areaCall(argv []string) (action, work string) {
+	if len(argv) < 6 || argv[0] == "nsenter" {
+		return "", ""
+	}
+	return argv[4], argv[5]
+}
+
+func (m *areaVM) Home() string                                         { return m.home }
+func (m *areaVM) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
+func (m *areaVM) RemoveVolume(context.Context, string) error           { return nil }
+
+func (m *areaVM) Boot(_ context.Context, b vm.Boot) (RunningVM, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.boots, m.events = append(m.boots, b), append(m.events, "boot")
+	if m.bootErr != nil {
+		return nil, m.bootErr
+	}
+	return m, nil
+}
+
+func (m *areaVM) Close() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.closed++
+}
+
+func (m *areaVM) Capture(ctx context.Context, argv []string, _ []byte, env map[string]string, _ int) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.commands = append(m.commands, argv)
-	if argv[0] == "sh" {
-		switch argv[4] {
-		case "remove":
-			if m.busy {
-				return []byte("busy"), nil
-			}
-		case "usage":
-			return []byte("2000\n1048576\n"), nil
-		case "stop":
-			m.stops = append(m.stops, argv[5])
-			return nil, m.failure
+	switch action, _ := areaCall(argv); action {
+	case "remove":
+		if m.busy {
+			return []byte("busy"), nil
 		}
+	case "usage":
+		return []byte("2000\n1048576\n"), nil
+	case "stop":
+		if m.stuck {
+			return nil, io.ErrUnexpectedEOF
+		}
+	case "probe":
+		m.mu.Unlock()
+		defer m.mu.Lock()
+		return m.panel(ctx, argv, env)
 	}
 	return nil, nil
 }
 
-func (m *areaRuntime) Exec(_ context.Context, p vm.Process, _ vm.Stop) (vm.Ended, error) {
-	m.commands = append(m.commands, p.Argv)
-	return vm.Ended{}, m.failure
+func (m *areaVM) Exec(_ context.Context, p vm.Process, _ vm.Stop) (vm.Ended, error) {
+	m.mu.Lock()
+	m.events = append(m.events, "exec")
+	m.mu.Unlock()
+	var err error
+	if m.entered != nil {
+		work := &areaWork{process: p, end: make(chan error)}
+		m.entered <- work
+		err = <-work.end
+	}
+	return vm.Ended{Reply: []byte("{}\n")}, err
 }
 
-func (m *areaRuntime) RunGuest(_ context.Context, p vm.GuestProcess, _ map[string]string, _ time.Time, _ <-chan struct{}) (vm.Output, error) {
+func (m *areaVM) RunGuest(_ context.Context, p vm.GuestProcess, _ map[string]string, _ time.Time, _ <-chan struct{}) (vm.Output, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.commands = append(m.commands, p.Argv)
 	return vm.Output{}, nil
 }
 
-func TestClaudeSharesOneBootUntilTheLastWorkLeaves(t *testing.T) {
+// start runs e and waits until its process is in the microVM.
+func (m *areaVM) start(t *testing.T, e Entry) *areaWork {
+	t.Helper()
+	return m.launch(t, func() error {
+		_, err := MicroVM{Runtime: m}.Run(t.Context(), e)
+		return err
+	})
+}
+
+// launch is the work run starts, once its process is in the microVM.
+func (m *areaVM) launch(t *testing.T, run func() error) *areaWork {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() { result <- run() }()
+	select {
+	case work := <-m.entered:
+		work.result = result
+		return work
+	case err := <-result:
+		t.Fatalf("the work did not start: %v", err)
+		return nil
+	}
+}
+
+// refused is why e did not start.
+func (m *areaVM) refused(t *testing.T, ctx context.Context, e Entry) error {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() {
+		_, err := MicroVM{Runtime: m}.Run(ctx, e)
+		result <- err
+	}()
+	select {
+	case <-m.entered:
+		t.Fatal("the work joined the microVM")
+		return nil
+	case err := <-result:
+		return err
+	}
+}
+
+// stop ends the work's process with err, and waits for what its run answers.
+func (w *areaWork) stop(t *testing.T, err error) {
+	t.Helper()
+	w.end <- err
+	if got := <-w.result; !errors.Is(got, err) {
+		t.Fatalf("the run answered %v, want %v", got, err)
+	}
+}
+
+func (w *areaWork) id() string {
+	_, id := areaCall(w.process.Argv)
+	return id
+}
+
+// asked are the works the microVM was asked action for, in order, since the
+// command numbered from.
+func (m *areaVM) asked(action string, from int) []string {
+	var works []string
+	for _, argv := range m.ran()[from:] {
+		if called, work := areaCall(argv); called == action {
+			works = append(works, work)
+		}
+	}
+	return works
+}
+
+// ran are the commands the microVM ran, in order.
+func (m *areaVM) ran() [][]string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.commands)
+}
+
+// git is the command line of the one Git process the host had run.
+func (m *areaVM) git(t *testing.T) []string {
+	t.Helper()
+	commands := slices.DeleteFunc(m.ran(), func(argv []string) bool { return argv[len(argv)-1] != "git" })
+	if len(commands) != 1 {
+		t.Fatalf("Git ran as %q", commands)
+	}
+	return commands[0]
+}
+
+// signedIn is a machine whose person is signed in to Claude Code, and the
+// stand-in its works run on.
+func signedIn(t *testing.T) (LocalClaude, *claudeMachine, *areaVM) {
+	t.Helper()
 	machine := &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}
 	local := localClaude(t, machine, io.Discard)
 	if _, err := local.Login(t.Context(), newPerson()); err != nil {
 		t.Fatal(err)
 	}
-	runtime := &areaRuntime{}
-	var boots []vm.Boot
-	closed := 0
-	start := func(_ string, b vm.Boot) (execution, func(), error) {
-		boots = append(boots, b)
-		return runtime, func() { closed++ }, nil
-	}
-	pool := &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
+	return local, machine, &areaVM{home: local.Home, entered: make(chan *areaWork)}
+}
+
+// claudeEntry is a work of the person signed in on a machine with two slots.
+func claudeEntry(local LocalClaude, mounts ...vm.Mount) Entry {
+	cli := local.claude(Recipe{})
+	cli.Slots = 2
+	return Entry{Claude: &cli, Boot: vm.Boot{CPUs: 1, MemoryMiB: 512, Mounts: mounts}}
+}
+
+func TestClaudeSharesOneBootUntilTheLastWorkLeaves(t *testing.T) {
+	local, machine, runtime := signedIn(t)
+	login := machine.volumes[0]
+	stale := filepath.Join(local.Home, "claude-exchange", "boot-stale")
+	mkdir(t, stale)
 	const window = "GUILDBOTICS_HOST_URL"
-	run := func(name string, read bool) (*workArea, Entry) {
+	var usage sampling.Usage
+	git := NewGuestProcesses()
+	run := func(name string, read bool) *areaWork {
 		t.Helper()
 		host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, name) }))
 		t.Cleanup(host.Close)
-		port := uint16(host.Listener.Addr().(*net.TCPAddr).Port)
-		cli := local.claude(Recipe{})
-		cli.Slots, cli.LogicalCPUs, cli.ReadOnly = 2, 3, read
-		e := Entry{Claude: &cli, Boot: vm.Boot{CPUs: 2, MemoryMiB: 1024, Network: vm.Network{Domains: []string{"example.org"}, HostPorts: []uint16{port}}, Mounts: []vm.Mount{{Guest: "/work", Host: t.TempDir()}}}, Process: vm.Process{Argv: EntryArgv, Cwd: "/work", Env: map[string]string{window: strings.Replace(host.URL, "127.0.0.1", "host.microsandbox.internal", 1) + "/host"}}}
-		a, err := pool.enter(t.Context(), local.Home, &e, start)
-		if err != nil {
-			t.Fatal(err)
+		e := claudeEntry(local, vm.Mount{Guest: "/work", Host: t.TempDir()})
+		e.Claude.LogicalCPUs, e.Claude.ReadOnly = 3, read
+		e.Boot.CPUs, e.Boot.MemoryMiB = 2, 1024
+		e.Boot.Network = vm.Network{Domains: []string{"example.org"}, HostPorts: []uint16{uint16(host.Listener.Addr().(*net.TCPAddr).Port)}}
+		e.Process = vm.Process{Argv: EntryArgv, Cwd: "/work", Env: map[string]string{window: strings.Replace(host.URL, "127.0.0.1", "host.microsandbox.internal", 1) + "/host"}}
+		if read {
+			e.Usage = &usage
+		} else {
+			e.Processes = git
 		}
-		return a, e
+		return runtime.start(t, e)
 	}
-	check := func(e Entry, name string) {
+	check := func(w *areaWork, name string) {
 		t.Helper()
-		u := strings.Replace(e.Process.Env[window], "host.microsandbox.internal", "127.0.0.1", 1)
-		response, err := http.Get(u)
+		response, err := http.Get(strings.Replace(w.process.Env[window], "host.microsandbox.internal", "127.0.0.1", 1))
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer response.Body.Close()
-		data, err := io.ReadAll(response.Body)
-		if err != nil || string(data) != name {
+		if data, err := io.ReadAll(response.Body); err != nil || string(data) != name {
 			t.Fatalf("wrong window: %q %v", data, err)
 		}
 	}
-	first, e := run("ticket", false)
-	second, f := run("chat", true)
-	if first.id == second.id || len(boots) != 1 || boots[0].CPUs != 3 || boots[0].MemoryMiB != 2048 || volumeAt(boots[0], "/login") != machine.volumes[0] {
-		t.Fatal("boot did not reuse the existing login at the requested size")
+	first, second := run("ticket", false), run("chat", true)
+	boot := runtime.boots[0]
+	if first.id() == second.id() || len(runtime.boots) != 1 || boot.User != "root" || boot.CPUs != 3 || boot.MemoryMiB != 2048 || volumeAt(boot, "/login") != login {
+		t.Fatalf("the works do not share one boot of the login at the requested size: %+v", runtime.boots)
 	}
-	if !strings.Contains(f.Boot.Setup[6], `"allowedDomains":[]`) || !strings.Contains(e.Boot.Setup[6], "example.org") {
-		t.Fatal("policies are not per command")
+	if exists(stale) {
+		t.Error("the files of a crashed boot survived the next one")
 	}
-	check(e, "ticket")
-	check(f, "chat")
-	if _, err := first.Exec(t.Context(), e.Process, vm.Stop{}); err != nil {
+	// Each work's tools have the network of their own command.
+	var reach []bool
+	for _, argv := range runtime.ran() {
+		if policy := strings.Join(argv, " "); strings.Contains(policy, `"allowedDomains"`) {
+			reach = append(reach, strings.Contains(policy, `"allowedDomains":["example.org"]`))
+		}
+	}
+	if !slices.Equal(reach, []bool{true, false}) {
+		t.Errorf("the works' tools reach their domains: %v", reach)
+	}
+	check(first, "ticket")
+	check(second, "chat")
+	if _, err := git.Execute(t.Context(), vm.GuestProcess{Argv: []string{"git"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := first.RunGuest(t.Context(), vm.GuestProcess{Argv: []string{"git"}}, nil, time.Time{}, nil); err != nil {
-		t.Fatal(err)
-	}
-	last := runtime.commands[len(runtime.commands)-2:]
-	if last[0][5] != first.id || last[1][5] != first.id || !slices.Contains(last[1], claudeLoginDir) {
-		t.Fatal("Git did not enter the same work with the login hidden")
-	}
-	if m, err := second.Metrics(t.Context()); err != nil || m.CPUMs() != 2 || *m.GuestMiB() != 1 {
-		t.Fatalf("usage %+v %v", m, err)
+	if argv := runtime.git(t); !slices.Contains(argv, first.id()) || !slices.Contains(argv, claudeLoginDir) {
+		t.Errorf("Git did not enter the same work with the login hidden: %q", argv)
 	}
 	deleted := make(chan error, 1)
 	go func() { deleted <- local.Delete(t.Context()) }()
@@ -141,118 +304,167 @@ func TestClaudeSharesOneBootUntilTheLastWorkLeaves(t *testing.T) {
 		case <-time.After(time.Millisecond):
 		}
 	}
-	first.close()
-	if closed != 0 || !slices.Equal(runtime.stops, []string{first.id}) {
-		t.Fatal("stopping one work stopped another")
+	first.stop(t, nil)
+	if stopped := runtime.asked("stop", 0); runtime.closed != 0 || !slices.Equal(stopped, []string{first.id()}) {
+		t.Fatalf("stopping one work stopped another: %v, closed %d", stopped, runtime.closed)
 	}
-	check(f, "chat")
-	second.close()
-	if err := <-deleted; err != nil || closed != 1 || len(machine.volumes) != 0 {
-		t.Fatalf("delete: %v, closed %d", err, closed)
+	check(second, "chat")
+	select {
+	case err := <-deleted:
+		t.Fatalf("the login went under a work: %v", err)
+	default:
 	}
-	if _, err := os.Stat(boots[0].Mounts[0].Host); !os.IsNotExist(err) {
-		t.Fatal("exchange directory survived shutdown")
+	second.stop(t, nil)
+	if err := <-deleted; err != nil || runtime.closed != 1 || len(machine.volumes) != 0 {
+		t.Fatalf("delete: %v, closed %d, left %v", err, runtime.closed, machine.volumes)
+	}
+	if usage.CPUMs == nil || *usage.CPUMs != 2 || usage.GuestPeakMemoryMiB == nil || *usage.GuestPeakMemoryMiB != 1 {
+		t.Errorf("usage %+v", usage)
+	}
+	if exists(boot.Mounts[0].Host) {
+		t.Error("the files of the boot survived its shutdown")
 	}
 }
 
-type areaVolumes struct{ home string }
+// readyGuest is a MicroVM on a device that refuses nothing.
+type readyGuest struct{ MicroVM }
 
-func (v areaVolumes) Home() string                                       { return v.home }
-func (areaVolumes) RemoveVolume(context.Context, string) error           { return nil }
-func (areaVolumes) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
+func (readyGuest) Machine() Machine { return deviceMachine(nil) }
 
-func TestClaudeRetryDuringAnotherWork(t *testing.T) {
-	local := localClaude(t, &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}, io.Discard)
-	if _, err := local.Login(t.Context(), newPerson()); err != nil {
+// Claude Code's tools build with the member's cache, and write only there, in
+// the work's directory, in the member's clones and in /tmp.
+func TestClaudeCodesToolsWriteOnlyWhereTheCommandWorksAndBuilds(t *testing.T) {
+	local, _, runtime := signedIn(t)
+	host, workspace := deviceFixture(t)
+	config, err := CopyConfiguration(host, workspace)
+	if err != nil {
 		t.Fatal(err)
 	}
-	stale := filepath.Join(local.Home, "claude-exchange", "boot-stale")
-	if err := os.MkdirAll(stale, 0700); err != nil {
-		t.Fatal(err)
+	t.Cleanup(func() { _ = config.Close() })
+	cli := local.claude(Recipe{})
+	command := Command{
+		Workspace: workspace, Config: config, PersonID: "mirabel", RunID: "trace-1", Claude: &cli, Tools: []string{ClaudeTool}, Elsewhere: true,
+		Path: filepath.Join(host.Package, "templates", "commands", "functions", "get_os_ui_language.py"), Cwd: filepath.Join(workspace, "somewhere"),
 	}
-	pool := &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
-	machine := &areaRuntime{}
-	boots := 0
-	start := func(_ string, b vm.Boot) (execution, func(), error) {
-		boots++
-		if b.User != "root" {
-			t.Error("area entry depends on the image user")
+	work := runtime.launch(t, func() error {
+		_, err := Run(t.Context(), readyGuest{MicroVM{Runtime: runtime}}, host, command, Session{}, nil)
+		return err
+	})
+	var cache string
+	var write []string
+	for _, argv := range runtime.ran() {
+		if action, _ := areaCall(argv); action == "make" {
+			// Its disks are named by kind, key and place.
+			cache = argv[slices.Index(argv, "cache")+2]
 		}
-		return machine, func() {}, nil
+		if i := slices.Index(argv, claudePolicy); i >= 0 {
+			var settings struct {
+				Sandbox struct {
+					Filesystem struct {
+						Write []string `json:"allowWrite"`
+					} `json:"filesystem"`
+				} `json:"sandbox"`
+			}
+			if err := json.Unmarshal([]byte(argv[i+1]), &settings); err != nil {
+				t.Fatal(err)
+			}
+			write = settings.Sandbox.Filesystem.Write
+		}
 	}
+	if env := work.process.Env; env["GOCACHE"] != cache || env["GOPATH"] != cache+"/gopath" {
+		t.Errorf("the cache at %q, GOCACHE %q, GOPATH %q", cache, env["GOCACHE"], env["GOPATH"])
+	}
+	want := []string{
+		"/tmp", cache, spelled(t, hostNamed(t, command.Cwd)),
+		spelled(t, hostNamed(t, filepath.Join(workspace, ".guildbotics", "local", "clones", "mirabel"))),
+	}
+	slices.Sort(write)
+	slices.Sort(want)
+	if !slices.Equal(write, want) {
+		t.Errorf("the tools write %q, want %q", write, want)
+	}
+	work.stop(t, nil)
+}
+
+// A checkout or cache given up is deleted in the microVM before a later work
+// gets the one of the same name, and not while another work uses it.
+func TestAWorkGetsNoRetiredFolderOfAnEarlierOne(t *testing.T) {
+	local, _, runtime := signedIn(t)
+	other := runtime.start(t, claudeEntry(local))
+	folders := []string{CheckoutFolder(VolumeKey("slot")), CacheFolder(VolumeKey("member"))}
+	entry := func() Entry {
+		return claudeEntry(local, vm.Mount{Guest: "/clone", Folder: folders[0]}, vm.Mount{Guest: "/cache", Folder: folders[1]})
+	}
+	runtime.start(t, entry()).stop(t, nil)
+	if removed := runtime.asked("remove", 0); len(removed) != 0 {
+		t.Errorf("removed folders in use: %v", removed)
+	}
+	for _, folder := range folders {
+		if err := RemoveMemberFolder(t.Context(), runtime, folder); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.busy = true
+	if err := runtime.refused(t, t.Context(), entry()); !errors.Is(err, ErrRunActive) {
+		t.Fatalf("reused a retired folder another work still has: %v", err)
+	}
+	runtime.busy = false
+	before := len(runtime.ran())
+	retry := runtime.start(t, entry())
+	var order []string
+	for _, argv := range runtime.ran()[before:] {
+		action, name := areaCall(argv)
+		switch action {
+		case "remove":
+			order = append(order, name)
+		case "make":
+			order = append(order, action)
+		}
+	}
+	if want := []string{VolumeKey(folders[0]), VolumeKey(folders[1]), "make"}; !slices.Equal(order, want) {
+		t.Errorf("before the work %q, want %q", order, want)
+	}
+	before = len(runtime.ran())
+	retry.stop(t, nil)
+	other.stop(t, nil)
+	if removed := runtime.asked("remove", before); len(removed) != 0 || len(runtime.boots) != 1 {
+		t.Errorf("removed the folders made anew: %v, %d boots", removed, len(runtime.boots))
+	}
+}
+
+// What a work leaves in its writable directory replaces the host's, and
+// neither an old nor a new entry of it leads the host elsewhere.
+func TestAWorksFilesReplaceTheHostsThroughNoLink(t *testing.T) {
+	local, _, vms := signedIn(t)
 	lease, err := PrepareRunFiles(t.TempDir(), strings.Repeat("a", 32))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer lease.Release()
-	enter := func(mounts ...vm.Mount) *workArea {
-		t.Helper()
-		c := local.claude(Recipe{})
-		c.Slots = 2
-		e := Entry{Claude: &c, Boot: vm.Boot{CPUs: 1, MemoryMiB: 512, Mounts: mounts}}
-		a, err := pool.enter(t.Context(), local.Home, &e, start)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return a
-	}
-	other := enter()
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Error("stale exchange survived boot")
-	}
-	write := func(dir, name, value string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(value), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(lease.Path, "a", "old")
-	write(lease.Path, "gone", "old")
+	write(t, filepath.Join(lease.Path, "a"), "old")
+	write(t, filepath.Join(lease.Path, "gone"), "old")
 	outside := t.TempDir()
-	if runtime.GOOS != "windows" {
+	links := runtime.GOOS != "windows"
+	if links {
 		if err := os.Symlink(outside, filepath.Join(lease.Path, "link")); err != nil {
 			t.Fatal(err)
 		}
 	}
-	volumes := []string{CheckoutFolder(VolumeKey("slot")), CacheFolder(VolumeKey("member"))}
-	mounts := []vm.Mount{{Guest: "/work", Host: lease.Path}, {Guest: "/clone", Folder: volumes[0]}, {Guest: "/cache", Folder: volumes[1]}}
-	previous := enter(mounts...)
-	previous.close()
-	for _, v := range volumes {
-		if err := RemoveMemberFolder(t.Context(), areaVolumes{local.Home}, v); err != nil {
-			t.Fatal(err)
-		}
-	}
-	machine.busy = true
-	c := local.claude(Recipe{})
-	c.Slots = 2
-	if _, err := pool.enter(t.Context(), local.Home, &Entry{Claude: &c, Boot: vm.Boot{CPUs: 1, MemoryMiB: 512, Mounts: mounts}}, start); err != ErrRunActive {
-		t.Fatalf("reused busy retired folder: %v", err)
-	}
-	machine.busy = false
-	machine.commands = nil
-	retry := enter(mounts...)
-
-	for i, v := range volumes {
-		if len(machine.commands) <= i || machine.commands[i][4] != "remove" || machine.commands[i][5] != VolumeKey(v) {
-			t.Errorf("missing removal before reuse: %s", v)
-		}
-	}
-
-	dir := filepath.Join(pool.live.exchange, retry.id, "0")
-	if err := os.Remove(filepath.Join(dir, "gone")); err != nil {
+	var live string
+	e := claudeEntry(local, vm.Mount{Guest: "/work", Host: lease.Path})
+	e.LiveMount = func(_, path string) { live = path }
+	work := vms.start(t, e)
+	if err := os.Remove(filepath.Join(live, "gone")); err != nil {
 		t.Fatal(err)
 	}
-	if runtime.GOOS != "windows" {
-		link := filepath.Join(dir, "link")
+	if links {
+		link := filepath.Join(live, "link")
 		if err := os.Remove(link); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Mkdir(link, 0700); err != nil {
-			t.Fatal(err)
-		}
-		write(link, "result", "safe")
-		t.Chdir(dir)
+		mkdir(t, link)
+		write(t, filepath.Join(link, "result"), "safe")
+		t.Chdir(live)
 		socket, err := net.ListenUnix("unix", &net.UnixAddr{Name: "socket", Net: "unix"})
 		if err != nil {
 			t.Fatal(err)
@@ -261,179 +473,145 @@ func TestClaudeRetryDuringAnotherWork(t *testing.T) {
 		socket.Close()
 		t.Chdir(outside)
 	}
-	write(dir, "a", "updated")
-	write(dir, "z", "new")
-	if _, err := retry.Exec(t.Context(), vm.Process{}, vm.Stop{}); err != nil {
-		t.Error(err)
-	}
+	write(t, filepath.Join(live, "a"), "updated")
+	write(t, filepath.Join(live, "z"), "new")
+	work.stop(t, nil)
 	for name, want := range map[string]string{"a": "updated", "z": "new"} {
 		if got, err := os.ReadFile(filepath.Join(lease.Path, name)); err != nil || string(got) != want {
 			t.Errorf("%s: %q %v", name, got, err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(lease.Path, "gone")); !os.IsNotExist(err) {
+	if exists(filepath.Join(lease.Path, "gone")) {
 		t.Error("deleted file survived")
 	}
-	if _, err := os.Stat(filepath.Join(outside, "result")); !os.IsNotExist(err) {
-		t.Error("followed an old link")
-	}
-	if runtime.GOOS != "windows" {
+	if links {
+		if exists(filepath.Join(outside, "result")) {
+			t.Error("followed an old link")
+		}
 		if got, err := os.ReadFile(filepath.Join(lease.Path, "link", "result")); err != nil || string(got) != "safe" {
-			t.Error("missing replacement directory")
+			t.Errorf("missing replacement directory: %q %v", got, err)
 		}
 		if _, err := os.Lstat(filepath.Join(lease.Path, "socket")); !os.IsNotExist(err) {
 			t.Error("copied a socket")
 		}
 	}
-	machine.commands = nil
-	retry.close()
-	machine.failure = io.ErrUnexpectedEOF
-	if _, err := other.Exec(t.Context(), vm.Process{}, vm.Stop{}); err != machine.failure {
-		t.Errorf("lost VM failure: %v", err)
-	}
-	other.close()
-	for _, cmd := range machine.commands {
-		if cmd[4] == "remove" {
-			t.Error("removed fresh volume")
-		}
-	}
-	if boots != 1 {
-		t.Fatal("unnecessary reboot")
-	}
-	machine.failure = nil
-	fresh := enter()
-	fresh.close()
-	if boots != 2 {
-		t.Fatal("reused failed VM")
-	}
 }
 
-type waitingPanel struct {
-	execution
-	ready  chan struct{}
-	answer chan []byte
-}
-
-func (m waitingPanel) Capture(ctx context.Context, argv []string, _ []byte, env map[string]string, _ int) ([]byte, error) {
-	if argv[4] != "probe" || !slices.Contains(argv, "guildbotics.guest.claude_usage") || env["CLAUDE_CONFIG_DIR"] != claudeRoot || env["GUILDBOTICS_HOST_URL"] != "" {
-		return nil, os.ErrInvalid
+// A work that could not be stopped may still run in the microVM: no later
+// work joins it there.
+func TestNoWorkJoinsAMicroVMThatCouldNotStopOne(t *testing.T) {
+	local, _, runtime := signedIn(t)
+	other := runtime.start(t, claudeEntry(local))
+	failed := runtime.start(t, claudeEntry(local))
+	runtime.stuck = true
+	failed.stop(t, io.ErrUnexpectedEOF)
+	runtime.stuck = false
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := runtime.refused(t, ctx, claudeEntry(local)); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
 	}
-	close(m.ready)
-	select {
-	case data := <-m.answer:
-		return data, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	other.stop(t, nil)
+	runtime.start(t, claudeEntry(local)).stop(t, nil)
+	if len(runtime.boots) != 2 || runtime.closed != 2 {
+		t.Errorf("%d boots, %d closed", len(runtime.boots), runtime.closed)
 	}
 }
 
 func TestClaudePanelDoesNotHoldUpWorkOrSurviveANewLogin(t *testing.T) {
-	home := t.TempDir()
-	synctest.Test(t, func(t *testing.T) {
-		pool := &machinePool{}
-		machinePools.Store(home, pool)
-		defer machinePools.Delete(home)
-		login := ClaudeLogin{Contract: "claude-ai", ID: "first", State: ClaudeReady}
-		panel := waitingPanel{execution: &areaRuntime{}, ready: make(chan struct{}), answer: make(chan []byte)}
-		area := &workArea{execution: panel, pool: pool, id: "work", loginID: login.ID}
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		if err := os.WriteFile(claudeLoginFile(home), []byte(`{"state":"ready","contract":"claude-ai","id":"first","disk":"disk"}`), 0600); err != nil {
-			t.Fatal(err)
-		}
-		pool.readings.add(area)
-		local := LocalClaude{Home: home, Contract: login.Contract}
-		reading := func() *base.ClaudeUsage { u, _ := ClaudeReading(home, login); return u }
-		go local.ReadUsage(ctx)
-		<-panel.ready
-		if _, err := area.Exec(ctx, vm.Process{}, vm.Stop{}); err != nil || reading() != nil {
-			t.Fatal("the unfinished probe affected the run")
-		}
-		panel.answer <- []byte(`{"checked_at":"2026-12-28T10:00:00Z","windows":[{"window":"session","used_percent":42,"resets_at":"2026-12-28T11:00:00Z"}]}`)
-		synctest.Wait()
-		cancel()
-		if reading().Windows[0].UsedPercent != 42 {
-			t.Fatal("lost idle reading")
-		}
-		login.ID = "next"
-		if reading() != nil {
-			t.Fatal("another login's reading")
-		}
-	})
-}
-
-func TestWorkspaceSharesBootWithSeparateNetworksAndLiveFiles(t *testing.T) {
-	home := t.TempDir()
-	pool := &machinePool{admit: make(chan struct{}, 1), changed: make(chan struct{})}
-	runtime := &areaRuntime{}
-	boots, closed := 0, 0
-	start := func(login string, b vm.Boot) (execution, func(), error) {
-		boots++
-		if login != "" || b.MemoryMiB != 2048 || b.CPUs != 3 || slices.ContainsFunc(b.Mounts, func(m vm.Mount) bool { return m.Guest == "/login" }) {
-			t.Fatal("unexpected login or VM size")
-		}
-		return runtime, func() { closed++ }, nil
-	}
-	run := func(read bool) *workArea {
-		host := t.TempDir()
-		jobs := NewGuestProcesses()
-		e := Entry{AreaSize: AreaSize{Slots: 2, LogicalCPUs: 3}, WorkspaceKey: "example", ReadOnly: read, Processes: jobs,
-			Boot: vm.Boot{MemoryMiB: 1024, CPUs: 2, Mounts: []vm.Mount{{Guest: "/sessions", Host: host}}, Network: vm.Network{HostPorts: []uint16{9443}, Domains: []string{"example.org"}}}}
-		a, err := pool.enter(t.Context(), home, &e, start)
+	local, _, runtime := signedIn(t)
+	reading := func() *base.ClaudeUsage {
+		t.Helper()
+		login, err := ReadClaudeLogin(local.Home, local.Contract)
 		if err != nil {
 			t.Fatal(err)
 		}
-		network := runtime.commands[len(runtime.commands)-1]
-		if network[4] != "network" || network[5] != a.id || network[6] != strconv.FormatBool(read) || !strings.HasPrefix(network[8], "9443:") {
-			t.Fatal("wrong area or gateway")
+		usage, _ := ClaudeReading(local.Home, login)
+		return usage
+	}
+	asked := make(chan struct{})
+	runtime.panel = func(ctx context.Context, argv []string, env map[string]string) ([]byte, error) {
+		if !slices.Contains(argv, "guildbotics.guest.claude_usage") || env["CLAUDE_CONFIG_DIR"] != claudeRoot || env["GUILDBOTICS_HOST_URL"] != "" {
+			t.Errorf("probe %q with %v", argv, env)
 		}
-		if live := jobs.LivePath(host); live == host || !strings.Contains(live, a.id) {
-			t.Fatal("capture missed live directory")
-		}
-		return a
+		close(asked)
+		<-ctx.Done()
+		return nil, ctx.Err()
 	}
-	first := run(false)
-	second := run(true)
-	if boots != 1 || first.id == second.id || runtime.commands[1][8] == runtime.commands[3][8] {
-		t.Fatal("works did not get independent port leases in one boot")
+	work := runtime.start(t, claudeEntry(local))
+	read := make(chan struct{})
+	go func() { defer close(read); local.ReadUsage(t.Context()) }()
+	<-asked
+	work.stop(t, nil)
+	<-read
+	if usage := reading(); usage != nil {
+		t.Fatalf("an unfinished probe left %+v", usage)
 	}
-	first.close()
-	if closed != 0 || !slices.Equal(runtime.stops, []string{first.id}) {
-		t.Fatal("stopped sibling")
+	runtime.panel = func(context.Context, []string, map[string]string) ([]byte, error) {
+		return []byte(`{"checked_at":"2026-12-28T10:00:00Z","windows":[{"window":"session","used_percent":42,"resets_at":"2026-12-28T11:00:00Z"}]}`), nil
 	}
-	if _, err := second.RunGuest(t.Context(), vm.GuestProcess{Argv: []string{"git"}}, nil, time.Time{}, nil); err != nil {
+	work = runtime.start(t, claudeEntry(local))
+	local.ReadUsage(t.Context())
+	work.stop(t, nil)
+	if usage := reading(); usage == nil || usage.Windows[0].UsedPercent != 42 {
+		t.Fatalf("the reading went with the work: %+v", usage)
+	}
+	if _, err := local.Login(t.Context(), newPerson()); err != nil {
 		t.Fatal(err)
 	}
-	cmd := runtime.commands[len(runtime.commands)-1]
-	if cmd[5] != second.id || cmd[len(cmd)-1] != "git" {
-		t.Fatal("wrong guest process namespace")
-	}
-	second.close()
-	if closed != 1 {
-		t.Fatal("last work did not shut down VM")
+	if usage := reading(); usage != nil {
+		t.Fatalf("another login's reading: %+v", usage)
 	}
 }
 
-type startRuntime struct {
-	GuestRuntime
-	areaRuntime
-	home    string
-	bootErr error
-	events  []string
-}
-
-func (r *startRuntime) Home() string { return r.home }
-func (r *startRuntime) Boot(context.Context, vm.Boot) (RunningVM, error) {
-	r.events = append(r.events, "boot")
-	if r.bootErr != nil {
-		return nil, r.bootErr
+func TestWorkspaceSharesBootWithSeparateNetworksAndLiveFiles(t *testing.T) {
+	runtime := &areaVM{home: t.TempDir(), entered: make(chan *areaWork)}
+	type forwarded struct{ work, readOnly, port string }
+	var networks []forwarded
+	run := func(read bool) (*areaWork, *GuestProcesses) {
+		t.Helper()
+		host, jobs := t.TempDir(), NewGuestProcesses()
+		work := runtime.start(t, Entry{AreaSize: AreaSize{Slots: 2, LogicalCPUs: 3}, WorkspaceKey: "example", ReadOnly: read, Processes: jobs,
+			Boot: vm.Boot{MemoryMiB: 1024, CPUs: 2, Mounts: []vm.Mount{{Guest: "/sessions", Host: host}}, Network: vm.Network{HostPorts: []uint16{9443}, Domains: []string{"example.org"}}}})
+		// A session is captured from the directory the work writes to.
+		if live := jobs.LivePath(host); live == host || !exists(live) {
+			t.Errorf("no live directory of %s: %s", host, live)
+		}
+		commands := runtime.ran()
+		network := commands[len(commands)-1]
+		if action, id := areaCall(network); action != "network" || id != work.id() {
+			t.Fatalf("the work has no network of its own: %q", network)
+		}
+		port, found := strings.CutPrefix(network[len(network)-1], "9443:")
+		if !found {
+			t.Errorf("the window is not forwarded: %q", network)
+		}
+		networks = append(networks, forwarded{work.id(), network[6], port})
+		return work, jobs
 	}
-	return r, nil
-}
-func (r *startRuntime) Close() {}
-func (r *startRuntime) Exec(context.Context, vm.Process, vm.Stop) (vm.Ended, error) {
-	r.events = append(r.events, "exec")
-	return vm.Ended{Reply: []byte("{}\n")}, nil
+	first, _ := run(false)
+	second, git := run(true)
+	boot := runtime.boots[0]
+	if len(runtime.boots) != 1 || boot.MemoryMiB != 2048 || boot.CPUs != 3 || slices.ContainsFunc(boot.Mounts, func(m vm.Mount) bool { return m.Guest == "/login" }) {
+		t.Fatalf("the works do not share one boot without a login at the requested size: %+v", runtime.boots)
+	}
+	if networks[0].work == networks[1].work || networks[0].port == networks[1].port || networks[0].readOnly != "false" || networks[1].readOnly != "true" {
+		t.Fatalf("the works' networks: %+v", networks)
+	}
+	first.stop(t, nil)
+	if stopped := runtime.asked("stop", 0); runtime.closed != 0 || !slices.Equal(stopped, []string{first.id()}) {
+		t.Fatalf("stopped the other work: %v, closed %d", stopped, runtime.closed)
+	}
+	if _, err := git.Execute(t.Context(), vm.GuestProcess{Argv: []string{"git"}}); err != nil {
+		t.Fatal(err)
+	}
+	if argv := runtime.git(t); !slices.Contains(argv, second.id()) {
+		t.Errorf("Git ran in another work: %q", argv)
+	}
+	second.stop(t, nil)
+	if runtime.closed != 1 {
+		t.Error("the last work did not shut the microVM down")
+	}
 }
 
 func TestClaudeUsageWaitsForDemandAfterFailureAndExpiry(t *testing.T) {
@@ -492,8 +670,6 @@ func (m idlePanel) Once(ctx context.Context, _ vm.Boot, p vm.Process) (vm.Ended,
 	return vm.Ended{}, ctx.Err()
 }
 
-func (r *startRuntime) VolumeKeys(context.Context, string) ([]string, error) { return nil, nil }
-
 func TestWorkInterruptsIdleClaudePanel(t *testing.T) {
 	machine := &claudeMachine{reply: "ready", dialogue: func(context.Context, attachRequest) error { return nil }}
 	local := localClaude(t, machine, io.Discard)
@@ -511,7 +687,7 @@ func TestWorkInterruptsIdleClaudePanel(t *testing.T) {
 	case <-done:
 		t.Fatal("no idle probe")
 	}
-	runtime := &startRuntime{home: local.Home}
+	runtime := &areaVM{home: local.Home}
 	cli := local.claude(Recipe{})
 	_, err := (MicroVM{Runtime: runtime}).Run(ctx, Entry{Claude: &cli, Boot: vm.Boot{CPUs: 1, MemoryMiB: 1024}})
 	if err != nil || ctx.Err() != nil || !slices.Equal(runtime.events, []string{"boot", "exec"}) {
@@ -522,7 +698,7 @@ func TestWorkInterruptsIdleClaudePanel(t *testing.T) {
 
 func TestMicroVMReportsStartOnlyAfterSuccessfulBoot(t *testing.T) {
 	for _, bootErr := range []error{nil, errors.New("boot failed")} {
-		r := &startRuntime{home: t.TempDir(), bootErr: bootErr}
+		r := &areaVM{home: t.TempDir(), bootErr: bootErr}
 		guest := MicroVM{Runtime: r}
 		_, err := guest.Run(t.Context(), Entry{
 			WorkspaceKey: "workspace",

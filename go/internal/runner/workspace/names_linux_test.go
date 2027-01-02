@@ -21,7 +21,7 @@ func TestAnArtifactNameThatIsNotUTF8IsZippedLossily(t *testing.T) {
 	if err != nil || packed == nil {
 		t.Fatal(packed, err)
 	}
-	if names := zipNames(packed.Data); !slices.Equal(names, []string{"out/r�e.txt"}) {
+	if names := zipNames(t, packed.Data); !slices.Equal(names, []string{"out/r�e.txt"}) {
 		t.Fatalf("%q", names)
 	}
 }

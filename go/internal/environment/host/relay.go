@@ -44,7 +44,7 @@ type Gateway struct {
 
 	server *http.Server
 	client *http.Transport
-	leases Leases
+	leases leases
 }
 
 // OpenGateway serves HTTP on loopback. With names, it serves TLS for those
@@ -130,14 +130,14 @@ func (g *Gateway) URL() string {
 }
 
 // Lend admits the stand-in that belongs to the turn.
-func (g *Gateway) Lend(standIn string) *Lease { return g.leases.LendToken(standIn) }
+func (g *Gateway) Lend(standIn string) { g.leases.lend(standIn) }
 
 // Revoke ends the current turn and cancels its provider connections.
-func (g *Gateway) Revoke() { g.leases.Revoke() }
+func (g *Gateway) Revoke() { g.leases.revoke() }
 
 // Close revokes the lease and closes all of the connections it served.
 func (g *Gateway) Close() error {
-	g.leases.Revoke()
+	g.leases.revoke()
 	g.client.CloseIdleConnections()
 	return g.server.Close()
 }

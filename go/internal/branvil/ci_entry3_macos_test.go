@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -28,7 +29,7 @@ import (
 
 // tartScript stands in for tart: a VM is a directory, which is also the home
 // directory of its user, and a command in it runs on this machine with the
-// transfer directory at its place. It records its calls.
+// transfer directory at its place. It records its calls, and a command's flushes.
 const tartScript = `#!/bin/sh
 echo "tart $*" >>"$TART_HOME/calls"
 vms=$TART_HOME/vms
@@ -54,7 +55,7 @@ exec)
         shift
         set -- "$@" "$(printf '%s' "$a" | sed "s|/Volumes/My Shared Files/io|$io|g")"
     done
-    exec env HOME="$vms/$name" PATH=/usr/bin:/bin "$@"
+    exec env HOME="$vms/$name" PATH="$TART_HOME/bin:/usr/bin:/bin" "$@"
     ;;
 esac
 `
@@ -80,6 +81,7 @@ func standInTart(t *testing.T, privileged bool) *native.Tart {
 		tart.Softnet: "",
 		tart.Caffeinate: "#!/bin/sh\necho \"caffeinate $*\" >>" +
 			"'" + filepath.Join(tart.TartHome(), "calls") + "'\n",
+		filepath.Join(tart.TartHome(), "bin", "sync"):                           "#!/bin/sh\necho flushed >>'" + filepath.Join(tart.TartHome(), "calls") + "'\n",
 		filepath.Join(dir, "images.json"):                                       `{"docker.io/library/alpine:latest": "sha256:` + macDigest + `"}`,
 		filepath.Join(tart.TartHome(), "vms", "image-"+macDigest, "from-image"): "",
 	} {
@@ -133,7 +135,7 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 	t.Parallel()
 	tart := standInTart(t, true)
 	w := newRunnerWorld(t, macJob("build", "artifacts = [{name = \"report\", paths = [\"out\"]}]\ncache = {paths = [\"kept\"], key_files = [\".guildbotics-ci.toml\"]}",
-		"ls \"$HOME/from-image\" && cat .guildbotics-ci.toml | head -1 && echo $GB_CI_SHA",
+		"echo 'two  words' kept", "ls \"$HOME/from-image\" && cat .guildbotics-ci.toml | head -1 && echo $GB_CI_SHA",
 		"cat kept/value || echo no cache", "mkdir -p out kept; echo made >out/report.txt; echo from an earlier job >kept/value"), 10, nil)
 	w.limit(map[string]any{"max_cpus": 3, "max_memory_mib": 6144})
 	both := runner.WithNative(executortest.NewFake(), tart)
@@ -156,7 +158,7 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 	if got := w.Job(check.S("attempt_id")).S("image_digest"); got != "sha256:"+macDigest {
 		t.Errorf("image digest %s", got)
 	}
-	for _, want := range []string{"/from-image\n[[jobs]]\n" + w.head + "\n", "no cache"} {
+	for _, want := range []string{"\n$ echo 'two  words' kept\ntwo  words kept\n", "/from-image\n[[jobs]]\n" + w.head + "\n", "no cache"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("%q not in %s", want, log)
 		}
@@ -166,8 +168,22 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 		t.Fatalf("artifact: %d %s", status, data)
 	}
 	files, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || !slices.ContainsFunc(files.File, func(f *zip.File) bool { return f.Name == "out/report.txt" }) {
-		t.Errorf("artifact %v %v", files, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reading a file to its end checks its CRC too.
+	if report, err := fs.ReadFile(files, "out/report.txt"); err != nil || string(report) != "made\n" {
+		t.Errorf("artifact %q %v", report, err)
+	}
+	for _, file := range files.File {
+		// Bit 11 says that the name is UTF-8.
+		if file.Mode() != 0o644 || file.Flags&(1<<11) == 0 {
+			t.Errorf("%s has the mode %v and the flags %#x", file.Name, file.Mode(), file.Flags)
+		}
+	}
+	// What the commands wrote is on the disk before the VM stops.
+	if flushed := calls(t, tart, "flushed"); len(flushed) != 1 {
+		t.Errorf("flushed %d times", len(flushed))
 	}
 
 	// The VM has the runner's size, reaches nothing without the network and
@@ -206,13 +222,15 @@ func TestAMacOSJobsVMGoesWithTheJob(t *testing.T) {
 	t.Parallel()
 	const forever = "exec >&- 2>&-; while [ -d \"$HOME\" ]; do sleep 0.05; done"
 	tart := standInTart(t, true)
-	w := newRunnerWorld(t, macJob("fails", "", "exit 7")+macJob("slow", "timeout_secs = 2", forever)+macJob("gone", "", "rm \"$HOME.io\"; exit 1")+macJob("stopped", "", forever), 3, nil)
+	w := newRunnerWorld(t, macJob("fails", "", "exit 7", "echo went on")+macJob("slow", "timeout_secs = 2", forever)+macJob("gone", "", "rm \"$HOME.io\"; exit 1")+macJob("stopped", "", forever), 3, nil)
 	both := runner.WithNative(executortest.NewFake(), tart)
 	for range 3 {
 		w.once(both)
 	}
 	if c := w.check("fails"); c.S("conclusion") != "failure" || !strings.Contains(c.S("details"), "7") {
 		t.Errorf("fails: %v", c)
+	} else if log := w.log(c.S("attempt_id")); !strings.Contains(log, "$ exit 7") || strings.Contains(log, "went on") {
+		t.Errorf("a command ran after the one that failed: %s", log)
 	}
 	if c := w.check("slow"); c.S("conclusion") != "timed_out" {
 		t.Errorf("slow: %v", c)

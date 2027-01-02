@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -150,6 +151,12 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 		!strings.HasPrefix(env["GUILDBOTICS_HOST_URL"], "http://") || env["GUILDBOTICS_HOST_TOKEN"] == "" {
 		t.Errorf("env %v", env)
 	}
+	// A read-only command's builds stay on the microVM's own disk.
+	for _, name := range []string{"GOCACHE", "GOPATH"} {
+		if place, told := env[name]; told {
+			t.Errorf("a read-only command builds in %s=%s", name, place)
+		}
+	}
 	// Every command the member may run is at its path in the microVM.
 	commands, _ := resolved["commands"].(map[string]any)
 	for name, path := range commands {
@@ -172,6 +179,92 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 	}
 	if types := traceTypes(t, f, traceID); !slices.Equal(types, []string{"command.started", "command.resources", "command.output", "command.finished"}) {
 		t.Errorf("trace %v", types)
+	}
+}
+
+// A command that inspects the workspace is given, to read only, the run's copy
+// of the configuration, the members' identities and the diagnostics, and is
+// told where they are.
+func TestAnInspectingCommandIsToldWhereToLook(t *testing.T) {
+	t.Parallel()
+	var given environment.Entry
+	f, _ := runFixture(t, func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		given = entry
+		return wire.CommandReplyJson{}, nil
+	})
+	replaceFixtureFile(t, configPath(f, "commands/look.md"), "---\nbrain: none\nread_only: true\ninspects: [diagnostics, config]\n---\nLook.\n")
+	// The device's debug settings reach the command as Python names them.
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "debug.env"), "LOG_LEVEL=TRACE\nAGNO_DEBUG=true\n")
+	if response := f.Call(t, "POST", runPath, map[string]any{"command": "look"}); response.Status != http.StatusOK {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	workspace := must(base.NormalizePath(f.Workspace(), ""))
+	identities := must(base.NormalizePath(filepath.Join(f.Root, "identity", ".guildbotics", "config", "team", "members"), ""))
+	configuration, diagnostics := filepath.Join(workspace, ".guildbotics", "config"), filepath.Join(workspace, ".guildbotics", "local", "run")
+	facts, request := must(envtest.Facts(given)), must(envtest.Request(given))
+	want := wire.CommandFactsJsonInspected{"templates": environment.CodeRoot + "/templates"}
+	for name, path := range map[string]string{"config": configuration, "identities": identities, "diagnostics": diagnostics} {
+		at := must(environment.GuestPath(path))
+		want[name] = at
+		i := slices.IndexFunc(given.Boot.Mounts, func(m vm.Mount) bool { return m.Guest == at })
+		if i < 0 {
+			t.Errorf("%s is not mounted at %s", name, at)
+			continue
+		}
+		if mount := given.Boot.Mounts[i]; !mount.Readonly || facts.Mounts[at] || (mount.Host == path) == (name == "config") {
+			t.Errorf("%s is mounted as %+v, open %v", name, mount, facts.Mounts[at])
+		}
+	}
+	if !maps.Equal(facts.Inspected, want) {
+		t.Errorf("inspected %v, want %v", facts.Inspected, want)
+	}
+	if at := must(environment.GuestPath(filepath.Join(configuration, "commands", "look.md"))); request.Path != at {
+		t.Errorf("the command is at %s, not %s", request.Path, at)
+	}
+	if env := given.Process.Env; env["LOG_LEVEL"] != "DEBUG" || env["AGNO_DEBUG"] != "true" {
+		t.Errorf("LOG_LEVEL %s, AGNO_DEBUG %s", env["LOG_LEVEL"], env["AGNO_DEBUG"])
+	}
+}
+
+// A writable command's builds keep their results for the member's later
+// commands, on a disk no other member's or workspace's commands have.
+func TestEachMembersWritableCommandsKeepABuildCacheOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	var given environment.Entry
+	guest := func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		given = entry
+		return wire.CommandReplyJson{}, nil
+	}
+	f, _ := runFixture(t, guest)
+	elsewhere, _ := runFixture(t, guest)
+	addAgent(t, f, helper, "Helper", true)
+	cache := func(f *servertest.Fixture, person string) string {
+		t.Helper()
+		replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
+		if response := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": person}); response.Status != http.StatusOK {
+			t.Fatalf("%d %s", response.Status, response.Body)
+		}
+		env := given.Process.Env
+		i := slices.IndexFunc(given.Boot.Mounts, func(m vm.Mount) bool { return m.Guest == env["GOCACHE"] })
+		if i < 0 || !strings.HasPrefix(env["GOPATH"], env["GOCACHE"]+"/") {
+			t.Fatalf("no build cache at %q, GOPATH %q: %+v", env["GOCACHE"], env["GOPATH"], given.Boot.Mounts)
+		}
+		mount := given.Boot.Mounts[i]
+		if mount.Folder == "" || mount.Host != "" || mount.Readonly {
+			t.Errorf("the build cache %+v", mount)
+		}
+		// GuildBotics attaches it for the builds; work does not happen there.
+		if open, told := must(envtest.Facts(given)).Mounts[mount.Guest]; !told || open {
+			t.Errorf("the build cache is told %v, open %v", told, open)
+		}
+		return mount.Folder
+	}
+	first := cache(f, member)
+	if again, other := cache(f, member), cache(f, helper); again != first || other == first {
+		t.Errorf("the members build in %s, then %s, and %s", first, again, other)
+	}
+	if other := cache(elsewhere, member); other == first {
+		t.Errorf("the member builds in %s in both workspaces", other)
 	}
 }
 

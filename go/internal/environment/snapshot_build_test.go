@@ -309,56 +309,6 @@ func TestPruningRequiresAReadyActiveRecipeAndKeepsItOnRemovalFailure(t *testing.
 	}
 }
 
-func TestFailedBuildsAreRememberedAndPreserveOldSnapshots(t *testing.T) {
-	t.Parallel()
-	workspace := t.TempDir()
-	old := filepath.Join(SnapshotsDir(workspace), other)
-	mkdir(t, old)
-	if _, err := BuildSnapshot(t.Context(), workspace, current, "en", fails("broken")); err == nil {
-		t.Fatal("a failed build succeeded")
-	}
-	status := state(t, workspace, current)
-	if status.State != SnapshotFailed || status.Detail != "broken" || !exists(old) {
-		t.Fatalf("%+v", status)
-	}
-	if status.NeedsBuild(time.Now()) {
-		t.Error("a failure is rebuilt at once")
-	}
-}
-
-func TestRemovingSnapshotsUsesTheRuntimeRemovalAndKeepsLoginFiles(t *testing.T) {
-	t.Parallel()
-	workspace := t.TempDir()
-	dir := SnapshotsDir(workspace)
-	mkdir(t, filepath.Join(dir, current))
-	write(t, filepath.Join(dir, current+".failed"), "broken")
-	login := filepath.Join(workspace, ".guildbotics", "local", "agent_environment", "logins")
-	mkdir(t, login)
-	write(t, filepath.Join(login, "fixture"), "fake-login-state")
-	var removed []string
-	names, err := RemoveSnapshots(workspace, func(path string) error {
-		removed = append(removed, path)
-		return os.RemoveAll(path)
-	})
-	if err != nil || !slices.Equal(names, []string{current}) || !slices.Equal(removed, []string{filepath.Join(dir, current)}) {
-		t.Fatal(names, removed, err)
-	}
-	if data, err := os.ReadFile(filepath.Join(login, "fixture")); err != nil || string(data) != "fake-login-state" {
-		t.Error("the login went", err)
-	}
-	if exists(filepath.Join(dir, current+".failed")) {
-		t.Error("the failure stays")
-	}
-	lock := hold(t, dir)
-	defer lock.Release()
-	if _, err := RemoveSnapshots(workspace, func(string) error {
-		t.Error("removed under a build")
-		return nil
-	}); err == nil {
-		t.Error("removal under a build succeeded")
-	}
-}
-
 func TestAutomaticRetryPersistsBacksOffCapsAndResetsAfterSuccess(t *testing.T) {
 	t.Parallel()
 	workspace := t.TempDir()

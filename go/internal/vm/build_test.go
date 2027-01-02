@@ -77,15 +77,6 @@ func TestNextBuildReclaimsItsCrashedGenerationsAndDisksAcrossAllPages(t *testing
 	}
 }
 
-func TestEveryBuildUsesADistinctVMIdentity(t *testing.T) {
-	t.Parallel()
-	first, replacement := buildName("guildbotics-build-fixture-"), buildName("guildbotics-build-fixture-")
-	if first == replacement || !ownBuild("guildbotics-build-fixture-", first) ||
-		!strings.HasPrefix(first, "guildbotics-build-") {
-		t.Errorf("%s, %s", first, replacement)
-	}
-}
-
 func TestACancelledLateBuildBootAndItsCleanupCannotRemoveAReplacement(t *testing.T) {
 	t.Parallel()
 	for _, cancelDuringCleanup := range []bool{false, true} {

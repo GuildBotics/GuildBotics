@@ -37,27 +37,37 @@ func TestGatewayAuthenticatesBeforeLookingUpThePinnedUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { g.Close() })
-	previous := g.Lend("previous")
-	current := g.Lend("current")
-	for _, check := range []struct {
-		method, path, token string
-		want                int
-	}{
-		{"POST", "/allowed", previous.StandIn, 401},
-		{"POST", "/allowed", "invalid", 401},
-		{"GET", "/allowed", current.StandIn, 403},
-		{"POST", "//allowed", current.StandIn, 403},
-		{"POST", "/x/../allowed", current.StandIn, 403},
-		{"POST", "/allowed/extra", current.StandIn, 403},
-	} {
-		answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, check.method, check.path, check.token, nil))
+	g.Lend("previous")
+	g.Lend("current")
+	status := func(method, path, token string) int {
+		t.Helper()
+		answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, method, path, token, nil))
 		if err != nil {
 			t.Fatal(err)
 		}
 		answer.Body.Close()
-		if answer.StatusCode != check.want {
-			t.Errorf("%s %s returned %d, want %d", check.method, check.path, answer.StatusCode, check.want)
+		return answer.StatusCode
+	}
+	if got := status("POST", "/allowed", "previous"); got != 401 {
+		t.Errorf("the replaced token returned %d", got)
+	}
+	for _, check := range []struct {
+		method, path, token string
+		want                int
+	}{
+		{"POST", "/allowed", "invalid", 401},
+		{"GET", "/allowed", "current", 403},
+		{"POST", "//allowed", "current", 403},
+		{"POST", "/x/../allowed", "current", 403},
+		{"POST", "/allowed/extra", "current", 403},
+	} {
+		if got := status(check.method, check.path, check.token); got != check.want {
+			t.Errorf("%s %s returned %d, want %d", check.method, check.path, got, check.want)
 		}
+	}
+	g.Revoke()
+	if got := status("POST", "/allowed", "current"); got != 401 {
+		t.Errorf("the revoked token returned %d", got)
 	}
 	if lookedUp.Load() != 0 {
 		t.Fatalf("looked up a credential %d times", lookedUp.Load())
@@ -128,40 +138,6 @@ func TestTLSGatewayRetriesTheSameRequestAndMasksTheStream(t *testing.T) {
 	if len(calls) != 2 || <-calls != "" || <-calls != "first-token" {
 		t.Fatal("credential lookup did not receive the rejected token exactly once")
 	}
-}
-
-func TestGatewayRevocationStopsAnUpstreamStreamBeforeItsNextChunk(t *testing.T) {
-	t.Parallel()
-	cancelled := make(chan struct{})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "chunk")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
-		close(cancelled)
-	}))
-	t.Cleanup(upstream.Close)
-	g, err := OpenGateway(Policy{Origin: upstream.URL, Routes: []Route{{"GET", "/stream"}}},
-		func(context.Context, string) (string, error) { return "token-from-host", nil },
-		nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { g.Close() })
-	lease := g.Lend("stand-in")
-	answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, "GET", "/stream", lease.StandIn, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer answer.Body.Close()
-	first := make([]byte, 5)
-	if _, err := io.ReadFull(answer.Body, first); err != nil || string(first) != "chunk" {
-		t.Fatalf("first chunk: %q %v", first, err)
-	}
-	lease.Release()
-	if rest, err := io.ReadAll(answer.Body); err != nil || len(rest) != 0 {
-		t.Errorf("revoked stream: %q %v", rest, err)
-	}
-	<-cancelled
 }
 
 func TestGatewayStopsAfterTwoUnauthorizedAnswersAndNeverFollowsRedirects(t *testing.T) {
@@ -347,5 +323,38 @@ func TestEverySDKHeaderReachesOnlyItsPinnedUpstreamAndMasksEchoes(t *testing.T) 
 				t.Fatalf("gateway did not redact a provider response: %d %v", res.StatusCode, err)
 			}
 		})
+	}
+}
+
+// A relayed request carries the guest's User-Agent, or none: never Go's.
+func TestGatewayRelaysOnlyTheGuestsUserAgent(t *testing.T) {
+	t.Parallel()
+	received := make(chan http.Header, 1)
+	provider := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		received <- r.Header
+	}))
+	t.Cleanup(provider.Close)
+	g, err := OpenGateway(Policy{Origin: provider.URL, Routes: []Route{{"POST", "/allowed"}}},
+		func(context.Context, string) (string, error) { return "synthetic", nil }, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Close() })
+	g.Lend("guest")
+	for _, supplied := range []string{"", "guest-cli/1.0"} {
+		request := relayRequestForTest(t, g, "POST", "/allowed", "guest", nil)
+		request.Header.Set("User-Agent", supplied) // empty: Go sends none
+		answer, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		if answer.StatusCode != 200 {
+			t.Fatalf("supplied %q: %d", supplied, answer.StatusCode)
+		}
+		got := <-received
+		if agent := got.Get("User-Agent"); agent != supplied || got.Get("Accept-Encoding") != "identity" {
+			t.Errorf("supplied %q, relayed %v", supplied, got)
+		}
 	}
 }

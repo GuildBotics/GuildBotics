@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/vm"
+	"guildbotics/go/internal/vm/vmtest"
 )
 
 func TestEnvironmentImageCLIValidatesArchivesBeforePlacingTheRuntime(t *testing.T) {
@@ -155,57 +157,188 @@ func TestEnvironmentImageDeclareOfAnImageNotHeldShowsTheManagedCLIsLoadCommand(t
 	}
 }
 
-func TestEnvironmentStatusRetainsSnapshotRetryDeadline(t *testing.T) {
+// A crash leaves the exec logs of a microVM, which an earlier release wrote
+// logins into: the next command that opens the runtime removes them, and
+// leaves those of other microVMs of the same runtime home.
+func TestEnvironmentCommandRemovesTheExecLogsACrashedMicroVMLeft(t *testing.T) {
 	t.Parallel()
-	env := cliTestEnv(t).With("LANGUAGE", "en", "TZ", "UTC")
-	root := filepath.Join(env.Home, "workspace")
-	writeFixture(t, filepath.Join(root, workspaceProject), "name: Fixture\n", 0600)
-	pkg, err := filepath.Abs("../../../guildbotics")
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	root := filepath.Join(env.Home, "machine")
+	env = env.With("GUILDBOTICS_HOME", root)
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, workspaceProject), "name: Fixture\n", 0o600)
+	home := filepath.Join(root, "data", "msb")
+	for _, path := range vm.RuntimeFiles(home) {
+		writeFixture(t, path, "runtime", 0o755)
+	}
+	const every = "exec.log exec.log.1 runtime.log"
+	left := map[string]string{
+		"guildbotics-0123456789ab": "runtime.log",
+		"bv-job-att_01":            every, "guildbotics-shared-test-1": every, "guildbotics-0123456789abcd": every,
+	}
+	logs := func(name string) string { return filepath.Join(home, "sandboxes", name, "logs") }
+	for name := range left {
+		for log := range strings.FieldsSeq(every) {
+			writeFixture(t, filepath.Join(logs(name), log), "synthetic", 0o600)
+		}
+	}
+	cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", workspace, "image", "declare", "local/agent:1")
+	// Test binaries have no source tree, so the templates resolve from here.
+	templates, err := filepath.Abs(filepath.Join("..", "..", "..", "guildbotics"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range vm.RuntimeFiles(filepath.Join(env.Home, ".guildbotics", "data", "msb")) {
-		writeFixture(t, path, "runtime", 0755)
+	cmd.Dir = templates
+	out, err := cmd.CombinedOutput()
+	if err == nil || cmd.ProcessState.ExitCode() != 1 {
+		t.Fatalf("declared an image the device does not hold: %v %s", err, out)
 	}
-	writeFixture(t, filepath.Join(root, ".guildbotics", "config", "intelligences", "agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n", 0600)
-	status := func(format string) string {
-		cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", root, "status", "--format", format)
-		cmd.Dir = pkg
-		var stderr bytes.Buffer
-		cmd.Stderr = &stderr
-		out, err := cmd.Output()
+	for name, want := range left {
+		entries, err := os.ReadDir(logs(name))
 		if err != nil {
-			t.Fatalf("%v stdout=%q stderr=%q", err, out, stderr.String())
+			t.Fatal(err)
 		}
-		return string(out)
-	}
-	var result struct {
-		Snapshot struct {
-			Name    string `json:"name"`
-			RetryAt uint64 `json:"next_retry_at"`
-		} `json:"snapshot"`
-	}
-	read := func() {
-		out := status("json")
-		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Snapshot.Name == "" {
-			t.Fatalf("%v %s", err, out)
+		var names []string
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		if got := strings.Join(names, " "); got != want {
+			t.Errorf("%s keeps %s, want %s: %s", name, got, want, out)
 		}
 	}
-	read()
-	marker := filepath.Join(environment.SnapshotsDir(root), result.Snapshot.Name+".failed")
-	writeFixture(t, marker, "fixture", 0600)
-	at := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
-	if err := os.Chtimes(marker, at, at); err != nil {
+}
+
+// environmentCLI runs `environment` on workspace of a device whose runtime
+// files are placeholders, and is what it answers and its exit code.
+func environmentCLI(t *testing.T, env basetest.Env, workspace string) func(args ...string) (string, int) {
+	t.Helper()
+	for _, path := range vm.RuntimeFiles(filepath.Join(env.Vars["GUILDBOTICS_HOME"], "data", "msb")) {
+		writeFixture(t, path, "runtime", 0o755)
+	}
+	// Test binaries have no source tree, so the templates resolve from here.
+	templates, err := filepath.Abs(filepath.Join("..", "..", "..", "guildbotics"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	read()
-	if result.Snapshot.RetryAt != uint64(at.Add(10*time.Minute).UnixMilli()) {
-		t.Fatalf("%+v %s", result, status("json"))
+	return func(args ...string) (string, int) {
+		t.Helper()
+		cmd := basetest.Command(t, "guildbotics", env, append([]string{"environment", "--workspace", workspace}, args...)...)
+		var log bytes.Buffer
+		cmd.Dir, cmd.Stderr = templates, &log
+		out, _ := cmd.Output()
+		if code := cmd.ProcessState.ExitCode(); code != 0 {
+			t.Logf("%v: %d %s", args, code, log.Bytes())
+		}
+		return string(out), cmd.ProcessState.ExitCode()
+	}
+}
+
+// The person reads from the CLI when a failed build is tried again.
+func TestEnvironmentStatusTellsWhenAFailedBuildIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "ja", "TZ", "UTC")
+	env = env.With("GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"))
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, ".guildbotics/config/intelligences/agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n", 0o600)
+	recipe, err := environment.LoadRecipe(filepath.Join("..", "..", "..", "guildbotics", "templates"), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := filepath.Join(environment.SnapshotsDir(workspace), recipe.Name("")+".failed")
+	writeFixture(t, failed, "the download failed", 0o600)
+	ended := time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(failed, ended, ended); err != nil {
+		t.Fatal(err)
+	}
+	run := environmentCLI(t, env, workspace)
+	out, code := run("status", "--format", "json")
+	var status struct {
+		Setting  string `json:"setting"`
+		Snapshot struct {
+			State   string  `json:"state"`
+			Detail  string  `json:"detail"`
+			RetryAt float64 `json:"next_retry_at"`
+		} `json:"snapshot"`
+	}
+	if err := json.Unmarshal([]byte(out), &status); err != nil || code != 0 || status.Setting != "snapshot" || status.Snapshot.State != "failed" ||
+		status.Snapshot.Detail != "the download failed" || status.Snapshot.RetryAt != float64(ended.Add(10*time.Minute).UnixMilli()) {
+		t.Errorf("%d %v %s", code, err, out)
 	}
 	for language, caption := range map[string]string{"en": "Next automatic build: ", "ja": "次の自動作成: "} {
-		env = env.With("LANGUAGE", language)
-		if out := status("markdown"); !strings.Contains(out, caption+"2026-11-17T00:10:00+00:00") {
-			t.Fatal(out)
+		run := environmentCLI(t, env.With("LANGUAGE", language), workspace)
+		if out, code := run("status"); code != 0 || !strings.Contains(out, caption+"2026-11-12T00:10:00+00:00\n") {
+			t.Errorf("%s: %d %s", language, code, out)
 		}
+	}
+}
+
+// An image other than the declared one is used all the same: the person is
+// warned, beside the image too, and told how to load the declared one.
+func TestEnvironmentStatusWarnsOfAnImageOtherThanTheDeclaredOne(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	env = env.With("GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"))
+	workspace, archive := filepath.Join(env.Home, "workspace"), filepath.Join(env.Home, "image.tar")
+	writeFixture(t, filepath.Join(workspace, ".guildbotics/config/intelligences/agent_environment.yml"),
+		"dns: {nameservers: [1.1.1.1]}\nimage: {reference: 'local/agent:1', digests: {"+environment.DeviceArchitecture()+": 'sha256:"+strings.Repeat("a", 64)+"'}}\n", 0o600)
+	if _, err := vmtest.ImageArchive(archive, "local/agent:1", "first"); err != nil {
+		t.Fatal(err)
+	}
+	run := environmentCLI(t, env, workspace)
+	if out, code := run("image", "load", archive); code != 0 {
+		t.Fatalf("%d %s", code, out)
+	}
+	out, code := run("status", "--format", "json")
+	var status struct {
+		Setting string `json:"setting"`
+		Warning string `json:"warning"`
+		Image   struct {
+			Present bool   `json:"present"`
+			Problem string `json:"problem"`
+			Warning string `json:"warning"`
+		} `json:"image"`
+	}
+	if err := json.Unmarshal([]byte(out), &status); err != nil || code != 0 || status.Setting != "snapshot" || status.Image.Present || status.Image.Problem != "" ||
+		!strings.Contains(status.Warning, "environment image load") || status.Image.Warning != status.Warning {
+		t.Errorf("%d %v %s", code, err, out)
+	}
+}
+
+// The environments of a workspace are removed with the record of a failed
+// build, not while one is built, and the logins stay.
+func TestEnvironmentRemoveKeepsTheLoginsAndWaitsForNoBuild(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	env = env.With("GUILDBOTICS_HOME", filepath.Join(env.Home, "machine"))
+	workspace := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(workspace, workspaceProject), "name: Fixture\n", 0o600)
+	const name = "guildbotics-0123456789abcdef"
+	snapshots := environment.SnapshotsDir(workspace)
+	if err := vmtest.Snapshot(filepath.Join(snapshots, name), "sha256:"+strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	failed, login := filepath.Join(snapshots, name+".failed"), filepath.Join(workspace, ".guildbotics/local/agent_environment/logins/fixture")
+	writeFixture(t, failed, "broken", 0o600)
+	writeFixture(t, login, "synthetic login", 0o600)
+	left := func() []bool {
+		var there []bool
+		for _, path := range []string{filepath.Join(snapshots, name), failed, login} {
+			_, err := os.Stat(path)
+			there = append(there, err == nil)
+		}
+		return there
+	}
+	run := environmentCLI(t, env, workspace)
+	build, err := base.TryLock(filepath.Join(snapshots, vm.SnapshotBuildLock))
+	if err != nil || build == nil {
+		t.Fatal(err)
+	}
+	out, code := run("remove")
+	build.Release()
+	if code != 1 || !slices.Equal(left(), []bool{true, true, true}) {
+		t.Errorf("under a build: %d %s, left %v", code, out, left())
+	}
+	if out, code := run("remove"); code != 0 || !strings.Contains(out, "removed "+name) || !slices.Equal(left(), []bool{false, false, true}) {
+		t.Errorf("%d %s, left %v", code, out, left())
 	}
 }

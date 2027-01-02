@@ -306,12 +306,18 @@ func TestDiagnosticRunFilesWaitForCompletionAndNeverFollowLinks(t *testing.T) {
 	replaceFixtureFile(t, filepath.Join(lease.Path, "one", "report.txt"), "report")
 	secret := filepath.Join(f.Root, "outside")
 	replaceFixtureFile(t, secret, "outside")
-	linked := os.Symlink(secret, filepath.Join(lease.Path, "linked.txt")) == nil
-	path := "/diagnostics/traces/" + id
+	linked := os.Symlink(secret, filepath.Join(lease.Path, "linked.txt")) == nil &&
+		os.Symlink(filepath.Join("one", "report.txt"), filepath.Join(lease.Path, "alias.txt")) == nil &&
+		os.Symlink(f.Root, filepath.Join(lease.Path, "elsewhere")) == nil
+	path, ended := "/diagnostics/traces/"+id, time.Now().Add(-7*24*time.Hour-time.Minute)
 	if files := f.result(t, "GET", path+"/files", nil, 200); files["pending"] != true || len(diagnosticRows(t, files["files"])) != 0 {
 		t.Fatalf("pending files %v", files)
 	}
 	f.request(t, "GET", path+"/file?path=one/report.txt", nil, 404)
+	// The week starts when the run ends, however long it took.
+	if err := os.Chtimes(filepath.Join(filepath.Dir(lease.Path), "lease"), ended, ended); err != nil {
+		t.Fatal(err)
+	}
 	lease.Release()
 	held = false
 	if files := f.result(t, "GET", path+"/files", nil, 200); files["pending"] != false || !reflect.DeepEqual(files["files"], []any{"one/report.txt"}) {
@@ -325,8 +331,21 @@ func TestDiagnosticRunFilesWaitForCompletionAndNeverFollowLinks(t *testing.T) {
 		f.request(t, "GET", path+"/file?path="+url.QueryEscape(name), nil, 404)
 	}
 	if linked {
-		f.request(t, "GET", path+"/file?path=linked.txt", nil, 404)
+		for _, name := range []string{"linked.txt", "alias.txt", "elsewhere/outside"} {
+			f.request(t, "GET", path+"/file?path="+url.QueryEscape(name), nil, 404)
+		}
 	}
+	// Nor does what is no run's ID lead to a directory like a run's: this one
+	// is outside the runs' files on Windows. No route takes an escaped slash.
+	elsewhere := filepath.Join(f.Data(), "run", "files", `..\elsewhere`)
+	replaceFixtureFile(t, filepath.Join(elsewhere, "lease"), "")
+	replaceFixtureFile(t, filepath.Join(elsewhere, "work", "report.txt"), "outside")
+	f.request(t, "GET", `/diagnostics/traces/..%5Celsewhere/file?path=report.txt`, nil, 404)
+	// A run's files are kept for a week.
+	if err := os.Chtimes(filepath.Join(filepath.Dir(lease.Path), "lease"), ended, ended); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, "GET", path+"/file?path=one/report.txt", nil, 404)
 }
 
 func TestDiagnosticDebugFlagsAreDeviceLocalAndChangeWithWorkspace(t *testing.T) {

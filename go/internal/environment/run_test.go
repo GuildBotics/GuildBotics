@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
@@ -82,7 +83,8 @@ func TestAReadOnlyCommandRunsInItsOwnAreaWithOnlyWhatItIsGiven(t *testing.T) {
 		env := entry.Process.Env
 		if env["HOME"] != environment.GuestHome || env["LANGUAGE"] != "ja" || env["TZ"] != "Asia/Tokyo" ||
 			env["GUILDBOTICS_HOST_TOKEN"] != "stand-in" || env["GUILDBOTICS_HOST_URL"] != session.Window.URL ||
-			env["GUILDBOTICS_CONFIG_DIR"] != config {
+			env["GUILDBOTICS_CONFIG_DIR"] != config || env["GUILDBOTICS_WORKSPACE_ROOT"] != workspace ||
+			env["GUILDBOTICS_IDENTITY_ROOT"] != guest(host.IdentityRoot) {
 			t.Errorf("env %v", env)
 		}
 		if _, inherited := env["PATH"]; inherited {
@@ -103,7 +105,10 @@ func TestAReadOnlyCommandRunsInItsOwnAreaWithOnlyWhatItIsGiven(t *testing.T) {
 		}
 		identities := filepath.Join(host.IdentityRoot, ".guildbotics", "config", "team", "members")
 		want[guest(identities)] = vm.Mount{Guest: guest(identities), Host: identities, Readonly: true}
-		for _, mount := range entry.Boot.Mounts {
+		for i, mount := range entry.Boot.Mounts {
+			if slices.ContainsFunc(entry.Boot.Mounts[i:], func(later vm.Mount) bool { return strings.HasPrefix(mount.Guest, later.Guest+"/") }) {
+				t.Errorf("a later mount hides %s", mount.Guest)
+			}
 			if mount.Guest == "/run/guildbotics/resolved" {
 				resolvedHost, mount.Host = mount.Host, ""
 			}

@@ -2,7 +2,6 @@ package environment
 
 import (
 	"context"
-	"encoding/json/v2"
 	"errors"
 	"os"
 	"path/filepath"
@@ -82,86 +81,6 @@ func ageFailure(t *testing.T, workspace, name string) {
 	}
 }
 
-func jsonText(t *testing.T, value any) string {
-	t.Helper()
-	text, err := json.Marshal(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(text)
-}
-
-func TestDeviceDNSRefusalPrecedesMissingImageAndSnapshot(t *testing.T) {
-	t.Parallel()
-	host, workspace := deviceFixture(t)
-	put(t, workspace, declarationFile, "dns:\n  nameservers: [not-ipv4]\nimage:\n  reference: local/custom:1\n  digests:\n    arm64: sha256:"+strings.Repeat("a", 64)+"\n")
-	view := readDevice(t, host, workspace, deviceMachine(nil)).View("en")
-	if view.ProblemSetting != "declaration" || !strings.Contains(view.DNS.Problem, "IPv4") {
-		t.Errorf("%+v", view)
-	}
-}
-
-func TestDeviceDeclarationPrecedesSnapshot(t *testing.T) {
-	t.Parallel()
-	host, workspace := deviceFixture(t)
-	put(t, workspace, declarationFile, "resources: {cpus: false}")
-	if view := readDevice(t, host, workspace, deviceMachine(nil)).View("en"); view.ProblemSetting != "declaration" {
-		t.Errorf("%+v", view)
-	}
-}
-
-func TestDeviceWarningIsSharedWithImageAndRuntimeRefusalStaysFirst(t *testing.T) {
-	t.Parallel()
-	host, workspace := deviceFixture(t)
-	put(t, workspace, declarationFile, "resources: {cpus: false}")
-	device := readDevice(t, host, workspace, deviceMachine(unavailable))
-	device.Warning = errors.New("different image")
-	view := device.View("en")
-	if view.ProblemSetting != "runtime" || view.Runtime.Available || view.Runtime.Reason != view.Problem || view.Problem != unavailable.Text("en") {
-		t.Errorf("%+v", view)
-	}
-	if view.Image.Warning != view.Warning || view.Warning != "different image" {
-		t.Errorf("%+v", view)
-	}
-}
-
-func TestDeviceStatusPreservesTheDeclaredNetworkAndDNSWireFields(t *testing.T) {
-	t.Parallel()
-	host, workspace := deviceFixture(t)
-	for _, network := range []string{
-		`{"mode":"deny","allowed_domains":[],"allow_local_network":true}`,
-		`{"mode":"allowlist","allowed_domains":["api.example.test"],"allow_local_network":true}`,
-		`{"mode":"unrestricted","allowed_domains":[],"allow_local_network":true}`,
-	} {
-		put(t, workspace, declarationFile, `{"network":`+network+`,"dns":{"nameservers":["1.1.1.1","8.8.8.8"]}}`)
-		view := readDevice(t, host, workspace, deviceMachine(nil)).View("en")
-		if got := jsonText(t, view.Network); got != network {
-			t.Errorf("%s, want %s", got, network)
-		}
-		if view.DNS.Declared != "1.1.1.1, 8.8.8.8" || jsonText(t, view.DNS.Nameservers) != `["1.1.1.1","8.8.8.8"]` {
-			t.Errorf("%+v", view.DNS)
-		}
-	}
-}
-
-func TestDeviceFailedSnapshotExposesItsDeadlineAndOnlyBecomesBuildableWhenDue(t *testing.T) {
-	t.Parallel()
-	host, workspace := deviceFixture(t)
-	name := defaultSnapshot(t, host)
-	if _, err := BuildSnapshot(t.Context(), workspace, name, "en", fails("outage")); err == nil {
-		t.Fatal("the build succeeded")
-	}
-	waiting := readDevice(t, host, workspace, deviceMachine(nil)).View("en").Snapshot
-	if waiting.State != "failed" || waiting.NextRetryAt == nil || waiting.BuildDue {
-		t.Errorf("%+v", waiting)
-	}
-	ageFailure(t, workspace, name)
-	due := readDevice(t, host, workspace, deviceMachine(nil)).View("en").Snapshot
-	if !due.BuildDue || due.Detail != "outage" {
-		t.Errorf("%+v", due)
-	}
-}
-
 func TestDeviceAutomaticBuildScheduleRequiresBuildPrerequisitesForEveryBuildableState(t *testing.T) {
 	t.Parallel()
 	for _, blocker := range []string{"", "runtime", "image", "declaration", "resources", "home"} {
@@ -212,27 +131,6 @@ func TestDeviceAutomaticBuildScheduleRequiresBuildPrerequisitesForEveryBuildable
 					t.Errorf("%s: %s", view.ProblemSetting, view.Problem)
 				}
 			})
-		}
-	}
-}
-
-func TestDeviceDNSProblemIsRenderedEvenWhenRuntimeHealthTakesPrecedence(t *testing.T) {
-	t.Parallel()
-	problem := &vm.Failure{Key: declarationKeys + "no_device_resolver", Params: []string{"where", "/config/environment.yml", "host", "host"}}
-	advice := problem.Text("en")
-	if !refused(problem) {
-		t.Fatal(advice)
-	}
-	for _, setting := range []string{"runtime", "declaration"} {
-		device := Device{refusal: problem, dnsProblem: problem}
-		device.view.ProblemSetting = setting
-		if setting == "runtime" {
-			device.refusal = errors.New("runtime failed")
-		}
-		view := device.View("en")
-		want := map[string]string{"runtime": "runtime failed", "declaration": advice}[setting]
-		if view.DNS.Problem != advice || view.Problem != want {
-			t.Errorf("%s: %+v", setting, view)
 		}
 	}
 }

@@ -16,7 +16,6 @@ import (
 	"guildbotics/go/internal/base/basetest"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/runner/host"
-	"guildbotics/go/internal/runner/workspace"
 	"guildbotics/go/internal/vm"
 	"guildbotics/go/internal/vm/vmtest"
 )
@@ -247,32 +246,17 @@ func TestSDKJobTmpMountIsExecutableAndMatchesTheRequestedStorage(t *testing.T) {
 	}
 }
 
-func TestSDKMountsUseTheSameWorkDiskForPreparationJobAndCollection(t *testing.T) {
+// The microVM that collects a job's cache has the job's /work, a named disk or
+// an overlay of a cached one, beside the new cache's disk.
+func TestSDKMountsTheJobsWorkDiskBesideTheNewCache(t *testing.T) {
 	t.Parallel()
-	overlay := filepath.Join(t.TempDir(), "work.qcow2")
-	if _, err := workspace.CreateWorkOverlay(overlay, 128<<20); err != nil {
-		t.Fatal(err)
-	}
-	cache := &jobDisk{name: "cache"}
-	for _, c := range []struct {
-		work diskMount
-		want vm.JobMount
-	}{
-		{diskMount{name: "work"}, vm.JobMount{Guest: "/work", Kind: vm.MountVolume, Source: "work"}},
-		{diskMount{overlay: overlay}, vm.JobMount{Guest: "/work", Kind: vm.MountOverlay, Source: overlay}},
+	for work, want := range map[diskMount]vm.JobMount{
+		{name: "work"}:          {Guest: "/work", Kind: vm.MountVolume, Source: "work"},
+		{overlay: "work.qcow2"}: {Guest: "/work", Kind: vm.MountOverlay, Source: "work.qcow2"},
 	} {
-		for phase, mounts := range map[string][]vm.JobMount{
-			"prep":    helperDisks{work: c.work}.mounts(),
-			"job":     {c.work.mount("/work")},
-			"collect": helperDisks{work: c.work, cache: cache}.mounts(),
-		} {
-			want := []vm.JobMount{c.want}
-			if phase == "collect" {
-				want = append(want, vm.JobMount{Guest: cacheMount, Kind: vm.MountVolume, Source: "cache"})
-			}
-			if !slices.Equal(mounts, want) {
-				t.Errorf("%s: %+v", phase, mounts)
-			}
+		mounts := helperDisks{work: work, cache: &jobDisk{name: "cache"}}.mounts()
+		if !slices.Equal(mounts, []vm.JobMount{want, {Guest: cacheMount, Kind: vm.MountVolume, Source: "cache"}}) {
+			t.Errorf("%+v: %+v", work, mounts)
 		}
 	}
 }

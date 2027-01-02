@@ -3,9 +3,7 @@ package host
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"crypto/subtle"
-	"encoding/hex"
 	"net/http"
 	"slices"
 	"strings"
@@ -153,10 +151,10 @@ func (p Policy) Headers(supplied http.Header, token string) http.Header {
 	return headers
 }
 
-// Leases lend a command's guest the stand-in token its gateway admits. A
+// leases lend a command's guest the stand-in token its gateway admits. A
 // new lease ends the one before it, so a late request of an earlier turn
 // never gets this turn's token or answer.
-type Leases struct {
+type leases struct {
 	mu         sync.Mutex
 	generation uint64
 	current    uint64 // the generation lent; 0 when none
@@ -165,39 +163,19 @@ type Leases struct {
 	cancel     context.CancelFunc
 }
 
-// Lease is one lending of a stand-in token.
-type Lease struct {
-	Generation uint64
-	StandIn    string
-	owner      *Leases
-}
-
-// Lend lends a new random stand-in token.
-func (l *Leases) Lend() *Lease {
-	token := make([]byte, 16)
-	_, _ = rand.Read(token)
-	return l.LendToken(hex.EncodeToString(token))
-}
-
-// LendToken lends standIn.
-func (l *Leases) LendToken(standIn string) *Lease {
+// lend lends standIn.
+func (l *leases) lend(standIn string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.revoke()
+	l.end()
 	l.context, l.cancel = context.WithCancel(context.Background())
 	l.generation++
 	l.current, l.standIn = l.generation, standIn
-	return &Lease{Generation: l.generation, StandIn: standIn, owner: l}
 }
 
-// Authorize is the generation presented is lent in; false when it is not
-// the token lent now.
-func (l *Leases) Authorize(presented string) (uint64, bool) {
-	generation, ctx := l.request(presented)
-	return generation, ctx != nil
-}
-
-func (l *Leases) request(presented string) (uint64, context.Context) {
+// request is the generation presented is lent in and the context that ends
+// with it; a nil context when it is not the token lent now.
+func (l *leases) request(presented string) (uint64, context.Context) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.current == 0 || !equalTokens(l.standIn, presented) {
@@ -206,38 +184,19 @@ func (l *Leases) request(presented string) (uint64, context.Context) {
 	return l.current, l.context
 }
 
-// Revoke ends the lease lent now.
-func (l *Leases) Revoke() {
+// revoke ends the lease lent now.
+func (l *leases) revoke() {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.revoke()
+	l.end()
 }
 
-func (l *Leases) revoke() {
+func (l *leases) end() {
 	if l.cancel != nil {
 		l.cancel()
 		l.context, l.cancel = nil, nil
 	}
 	l.current, l.standIn = 0, ""
-}
-
-// Accepts reports whether presented is still lent in generation.
-func (l *Leases) Accepts(generation uint64, presented string) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.current != 0 && l.current == generation && equalTokens(l.standIn, presented)
-}
-
-// Active reports whether the lease is still the one lent.
-func (l *Lease) Active() bool { return l.owner.Accepts(l.Generation, l.StandIn) }
-
-// Release ends the lease, unless a later one replaced it.
-func (l *Lease) Release() {
-	l.owner.mu.Lock()
-	defer l.owner.mu.Unlock()
-	if l.owner.current == l.Generation {
-		l.owner.revoke()
-	}
 }
 
 func equalTokens(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
