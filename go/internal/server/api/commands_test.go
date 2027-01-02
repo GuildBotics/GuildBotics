@@ -221,18 +221,20 @@ func TestAnInspectingCommandIsToldWhereToLook(t *testing.T) {
 }
 
 // A writable command's builds keep their results for the member's later
-// commands, on a disk no other member's commands have.
+// commands, on a disk no other member's or workspace's commands have.
 func TestEachMembersWritableCommandsKeepABuildCacheOfTheirOwn(t *testing.T) {
 	t.Parallel()
 	var given environment.Entry
-	f, _ := runFixture(t, func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+	guest := func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
 		given = entry
 		return wire.CommandReplyJson{}, nil
-	})
+	}
+	f, _ := runFixture(t, guest)
+	elsewhere, _ := runFixture(t, guest)
 	addAgent(t, f, helper, "Helper", true)
-	replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
-	cache := func(person string) string {
+	cache := func(f *servertest.Fixture, person string) string {
 		t.Helper()
+		replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
 		if response := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": person}); response.Status != http.StatusOK {
 			t.Fatalf("%d %s", response.Status, response.Body)
 		}
@@ -251,9 +253,12 @@ func TestEachMembersWritableCommandsKeepABuildCacheOfTheirOwn(t *testing.T) {
 		}
 		return mount.Folder
 	}
-	first := cache(member)
-	if again, other := cache(member), cache(helper); again != first || other == first {
+	first := cache(f, member)
+	if again, other := cache(f, member), cache(f, helper); again != first || other == first {
 		t.Errorf("the members build in %s, then %s, and %s", first, again, other)
+	}
+	if other := cache(elsewhere, member); other == first {
+		t.Errorf("the member builds in %s in both workspaces", other)
 	}
 }
 

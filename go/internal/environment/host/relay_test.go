@@ -37,8 +37,8 @@ func TestGatewayAuthenticatesBeforeLookingUpThePinnedUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { g.Close() })
-	previous := g.Lend("previous")
-	current := g.Lend("current")
+	g.Lend("previous")
+	g.Lend("current")
 	status := func(method, path, token string) int {
 		t.Helper()
 		answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, method, path, token, nil))
@@ -48,24 +48,26 @@ func TestGatewayAuthenticatesBeforeLookingUpThePinnedUpstream(t *testing.T) {
 		answer.Body.Close()
 		return answer.StatusCode
 	}
-	if got := status("POST", "/allowed", previous.StandIn); got != 401 {
+	if got := status("POST", "/allowed", "previous"); got != 401 {
 		t.Errorf("the replaced token returned %d", got)
 	}
-	// The end of the replaced lease leaves the current one.
-	previous.Release()
 	for _, check := range []struct {
 		method, path, token string
 		want                int
 	}{
 		{"POST", "/allowed", "invalid", 401},
-		{"GET", "/allowed", current.StandIn, 403},
-		{"POST", "//allowed", current.StandIn, 403},
-		{"POST", "/x/../allowed", current.StandIn, 403},
-		{"POST", "/allowed/extra", current.StandIn, 403},
+		{"GET", "/allowed", "current", 403},
+		{"POST", "//allowed", "current", 403},
+		{"POST", "/x/../allowed", "current", 403},
+		{"POST", "/allowed/extra", "current", 403},
 	} {
 		if got := status(check.method, check.path, check.token); got != check.want {
 			t.Errorf("%s %s returned %d, want %d", check.method, check.path, got, check.want)
 		}
+	}
+	g.Revoke()
+	if got := status("POST", "/allowed", "current"); got != 401 {
+		t.Errorf("the revoked token returned %d", got)
 	}
 	if lookedUp.Load() != 0 {
 		t.Fatalf("looked up a credential %d times", lookedUp.Load())
@@ -136,40 +138,6 @@ func TestTLSGatewayRetriesTheSameRequestAndMasksTheStream(t *testing.T) {
 	if len(calls) != 2 || <-calls != "" || <-calls != "first-token" {
 		t.Fatal("credential lookup did not receive the rejected token exactly once")
 	}
-}
-
-func TestGatewayRevocationStopsAnUpstreamStreamBeforeItsNextChunk(t *testing.T) {
-	t.Parallel()
-	cancelled := make(chan struct{})
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprint(w, "chunk")
-		_ = http.NewResponseController(w).Flush()
-		<-r.Context().Done()
-		close(cancelled)
-	}))
-	t.Cleanup(upstream.Close)
-	g, err := OpenGateway(Policy{Origin: upstream.URL, Routes: []Route{{"GET", "/stream"}}},
-		func(context.Context, string) (string, error) { return "token-from-host", nil },
-		nil, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { g.Close() })
-	lease := g.Lend("stand-in")
-	answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, "GET", "/stream", lease.StandIn, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer answer.Body.Close()
-	first := make([]byte, 5)
-	if _, err := io.ReadFull(answer.Body, first); err != nil || string(first) != "chunk" {
-		t.Fatalf("first chunk: %q %v", first, err)
-	}
-	lease.Release()
-	if rest, err := io.ReadAll(answer.Body); err != nil || len(rest) != 0 {
-		t.Errorf("revoked stream: %q %v", rest, err)
-	}
-	<-cancelled
 }
 
 func TestGatewayStopsAfterTwoUnauthorizedAnswersAndNeverFollowsRedirects(t *testing.T) {

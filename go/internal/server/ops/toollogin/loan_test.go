@@ -210,18 +210,7 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	}
 	reject := func() int {
 		t.Helper()
-		doc, err := os.ReadFile(filepath.Join(first.root, "stand-in.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		standIn, err := credentialDocument(doc)
-		if err != nil {
-			t.Fatal(err)
-		}
-		req, _ := http.NewRequestWithContext(t.Context(), "GET", fmt.Sprintf("http://127.0.0.1:%d/v1/models", first.Port()), nil)
-		auth, _ := standIn["access_token"].(string)
-		req.Header.Set("Authorization", "Bearer "+auth)
-		reply, err := http.DefaultClient.Do(req)
+		reply, err := http.DefaultClient.Do(grokRequest(t, t.Context(), first))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -242,6 +231,70 @@ func testRejectedFreshLogin(t *testing.T, order string) {
 	if status := reject(); status != 401 || rotations.Load() != 2 {
 		t.Fatalf("independent turn: status=%d rotations=%d", status, rotations.Load())
 	}
+}
+
+// grokRequest is a request of the turn that loan lends Grok's login.
+func grokRequest(t *testing.T, ctx context.Context, loan *Loan) *http.Request {
+	t.Helper()
+	doc, err := os.ReadFile(filepath.Join(loan.root, "stand-in.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	standIn, err := credentialDocument(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", fmt.Sprintf("http://127.0.0.1:%d/v1/models", loan.Port()), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, _ := standIn["access_token"].(string)
+	req.Header.Set("Authorization", "Bearer "+auth)
+	return req
+}
+
+// The end of a turn cuts off the answer the provider is still giving.
+func TestTheEndOfATurnStopsTheAnswerUnderWay(t *testing.T) {
+	t.Parallel()
+	tool, _ := Find("grok")
+	service := syntheticService(t, t.TempDir())
+	if err := service.seal(tool, syntheticFiles(tool, time.Now()), nil); err != nil {
+		t.Fatal(err)
+	}
+	cancelled := make(chan struct{})
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, "chunk")
+		_ = http.NewResponseController(w).Flush()
+		<-r.Context().Done()
+		close(cancelled)
+	}))
+	t.Cleanup(provider.Close)
+	tool.Provision.Broker.Upstream = provider.URL
+	loan, err := service.OpenLoan("workspace", tool, "en", environment.HubMachine, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(loan.Close)
+	if _, _, err := loan.Begin(t.Context(), "workspace", "en", false); err != nil {
+		t.Fatal(err)
+	}
+	// An answer that outlives its turn fails here, not at the test's own limit.
+	limited, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	answer, err := http.DefaultClient.Do(grokRequest(t, limited, loan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer answer.Body.Close()
+	first := make([]byte, 5)
+	if _, err := io.ReadFull(answer.Body, first); err != nil || string(first) != "chunk" {
+		t.Fatalf("first chunk: %q %v", first, err)
+	}
+	loan.End()
+	if rest, err := io.ReadAll(answer.Body); err != nil || len(rest) != 0 {
+		t.Errorf("the ended turn's answer: %q %v", rest, err)
+	}
+	<-cancelled
 }
 
 // A turn that begins while the login is being deleted takes no lock, and gets no

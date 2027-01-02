@@ -29,7 +29,7 @@ import (
 
 // tartScript stands in for tart: a VM is a directory, which is also the home
 // directory of its user, and a command in it runs on this machine with the
-// transfer directory at its place. It records its calls.
+// transfer directory at its place. It records its calls, and a command's flushes.
 const tartScript = `#!/bin/sh
 echo "tart $*" >>"$TART_HOME/calls"
 vms=$TART_HOME/vms
@@ -55,7 +55,7 @@ exec)
         shift
         set -- "$@" "$(printf '%s' "$a" | sed "s|/Volumes/My Shared Files/io|$io|g")"
     done
-    exec env HOME="$vms/$name" PATH=/usr/bin:/bin "$@"
+    exec env HOME="$vms/$name" PATH="$TART_HOME/bin:/usr/bin:/bin" "$@"
     ;;
 esac
 `
@@ -81,6 +81,7 @@ func standInTart(t *testing.T, privileged bool) *native.Tart {
 		tart.Softnet: "",
 		tart.Caffeinate: "#!/bin/sh\necho \"caffeinate $*\" >>" +
 			"'" + filepath.Join(tart.TartHome(), "calls") + "'\n",
+		filepath.Join(tart.TartHome(), "bin", "sync"):                           "#!/bin/sh\necho flushed >>'" + filepath.Join(tart.TartHome(), "calls") + "'\n",
 		filepath.Join(dir, "images.json"):                                       `{"docker.io/library/alpine:latest": "sha256:` + macDigest + `"}`,
 		filepath.Join(tart.TartHome(), "vms", "image-"+macDigest, "from-image"): "",
 	} {
@@ -174,6 +175,16 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 	if report, err := fs.ReadFile(files, "out/report.txt"); err != nil || string(report) != "made\n" {
 		t.Errorf("artifact %q %v", report, err)
 	}
+	for _, file := range files.File {
+		// Bit 11 says that the name is UTF-8.
+		if file.Mode() != 0o644 || file.Flags&(1<<11) == 0 {
+			t.Errorf("%s has the mode %v and the flags %#x", file.Name, file.Mode(), file.Flags)
+		}
+	}
+	// What the commands wrote is on the disk before the VM stops.
+	if flushed := calls(t, tart, "flushed"); len(flushed) != 1 {
+		t.Errorf("flushed %d times", len(flushed))
+	}
 
 	// The VM has the runner's size, reaches nothing without the network and
 	// only public addresses with it, and keeps the Mac awake.
@@ -211,13 +222,15 @@ func TestAMacOSJobsVMGoesWithTheJob(t *testing.T) {
 	t.Parallel()
 	const forever = "exec >&- 2>&-; while [ -d \"$HOME\" ]; do sleep 0.05; done"
 	tart := standInTart(t, true)
-	w := newRunnerWorld(t, macJob("fails", "", "exit 7")+macJob("slow", "timeout_secs = 2", forever)+macJob("gone", "", "rm \"$HOME.io\"; exit 1")+macJob("stopped", "", forever), 3, nil)
+	w := newRunnerWorld(t, macJob("fails", "", "exit 7", "echo went on")+macJob("slow", "timeout_secs = 2", forever)+macJob("gone", "", "rm \"$HOME.io\"; exit 1")+macJob("stopped", "", forever), 3, nil)
 	both := runner.WithNative(executortest.NewFake(), tart)
 	for range 3 {
 		w.once(both)
 	}
 	if c := w.check("fails"); c.S("conclusion") != "failure" || !strings.Contains(c.S("details"), "7") {
 		t.Errorf("fails: %v", c)
+	} else if log := w.log(c.S("attempt_id")); !strings.Contains(log, "$ exit 7") || strings.Contains(log, "went on") {
+		t.Errorf("a command ran after the one that failed: %s", log)
 	}
 	if c := w.check("slow"); c.S("conclusion") != "timed_out" {
 		t.Errorf("slow: %v", c)

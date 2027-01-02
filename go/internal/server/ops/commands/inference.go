@@ -200,7 +200,9 @@ func (s *Started) commandSession(ctx context.Context, c environment.Command, res
 			}
 			gateways = append(gateways, gateway)
 			session.Ports = append(session.Ports, gateway.Port)
-			resolved.InferenceKeys[provider] = gateway.Lend(rand.Text()).StandIn
+			standIn := rand.Text()
+			gateway.Lend(standIn)
+			resolved.InferenceKeys[provider] = standIn
 			resolved.InferenceUrls[provider] = gateway.URL() + suffix
 		}
 	}
