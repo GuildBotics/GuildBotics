@@ -1977,6 +1977,7 @@ func (a *App) ticketPulls(c *caller, repoPath, key string, page *pageReq) (Page[
 type CardView struct {
 	*TicketView
 	AwaitingStart bool          `json:"awaiting_start"`
+	Seen          bool          `json:"seen"`
 	Comments      []CommentView `json:"comments"`
 	PullRequests  []LinkedPull  `json:"pull_requests"`
 }
@@ -2105,7 +2106,7 @@ func cardView(r *store.Reader, baseURL string, repo *Repo, t *Ticket, comments b
 	if err != nil {
 		return nil, err
 	}
-	card := &CardView{TicketView: ticket, Comments: []CommentView{}}
+	card := &CardView{TicketView: ticket, Seen: t.Seen, Comments: []CommentView{}}
 	if t.State == "open" && (t.Lane == "new" || t.Lane == "ready") &&
 		(t.Interactive || ticket.InteractiveAncestor != nil) && len(ticket.Blocks) > 0 &&
 		!slices.ContainsFunc(ticket.BlockedBy, func(b TicketRef) bool { return b.State == "open" }) {
@@ -2188,6 +2189,56 @@ func (a *App) cards(c *caller, workspace string, q CardQuery, page *pageReq) (Pa
 			return cardView(r, a.BaseURL, repo, &t, comments)
 		})
 	})
+}
+
+// SeenTickets are the tickets of a board the owner has seen, each named
+// `<repository path>#<number>`.
+type SeenTickets struct {
+	Tickets []string `json:"tickets"`
+}
+
+// markSeen records that the owner has seen tickets. It is no edit of them:
+// their revisions, times and `ticket` events stay. A ticket that left the
+// board meanwhile is skipped.
+func (a *App) markSeen(c *caller, workspace string, input SeenTickets) error {
+	if err := c.requireOwner(); err != nil {
+		return err
+	}
+	board, err := a.visibleWorkspace(c, workspace)
+	if err != nil {
+		return err
+	}
+	changed, err := write(a.Store, func(w *store.Writer) (bool, error) {
+		r := &w.Reader
+		changed := false
+		for _, ref := range input.Tickets {
+			path, key, _ := strings.Cut(ref, "#")
+			repo, err := repoByPath(r, path)
+			var t *Ticket
+			if err == nil {
+				repo, t, err = ticketByKey(r, repo, key)
+			}
+			if err != nil {
+				if appError(err).Status == http.StatusNotFound {
+					continue
+				}
+				return false, err
+			}
+			if t.Seen || repo.Archived || repo.Workspace != board.ID {
+				continue
+			}
+			t.Seen = true
+			if err := w.Put(store.Tickets, itemKey(t.Repo, t.Number), t); err != nil {
+				return false, err
+			}
+			changed = true
+		}
+		return changed, nil
+	})
+	if err == nil && changed {
+		a.Events.PublishAs("board", board.Name, "", &c.member.Kind)
+	}
+	return err
 }
 
 // ClosedItem is a ticket or pull request closed on a board.

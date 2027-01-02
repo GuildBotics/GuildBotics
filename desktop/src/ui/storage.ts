@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useState } from "react";
+import { useCallback, useState } from "react";
 
 export function readStored(key: string): string | null {
   try {
@@ -26,26 +26,13 @@ export function takeStored(key: string): string | null {
   }
 }
 
-const holders = new Set<(key: string, value: string) => void>();
-
-/**
- * A value kept in this browser under `key`, and the setter that keeps it (stable while `key` is).
- * Every use of the key on this page has the same value.
- */
+/** A value kept in this browser under `key`, and the setter that keeps it (stable while `key` is). */
 export function useStored(key: string): [string | null, (value: string) => void] {
   const [value, setValue] = useState(() => readStored(key));
-  // Before any passive effect, which may already keep a value.
-  useLayoutEffect(() => {
-    const hold = (kept: string, next: string) => {
-      if (kept === key) setValue(next);
-    };
-    holders.add(hold);
-    return () => void holders.delete(hold);
-  }, [key]);
   const keep = useCallback(
     (next: string) => {
       writeStored(key, next);
-      for (const hold of holders) hold(key, next);
+      setValue(next);
     },
     [key],
   );

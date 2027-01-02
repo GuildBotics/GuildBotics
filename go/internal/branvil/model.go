@@ -228,6 +228,8 @@ type Ticket struct {
 	// an agent at hand: set by whoever edits the ticket, and only kept and
 	// shown here.
 	Interactive bool `json:"interactive"`
+	// Seen is whether the owner has seen the ticket in a list of the GUI.
+	Seen bool `json:"seen,omitzero"`
 	// UpstreamIssue is the issue it stands for on its repository's upstream.
 	UpstreamIssue *string `json:"upstream_issue"`
 	// Lane and Rank place it on the workspace's board.

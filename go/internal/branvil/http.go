@@ -447,6 +447,13 @@ func (a *App) routes() []Route {
 			}
 			return a.cards(r.caller, r.path("workspace"), q, page)
 		})},
+		{"PUT", "/workspaces/{workspace}/board/seen", owner, none(func(r *request) error {
+			input, err := decode[SeenTickets](r)
+			if err != nil {
+				return err
+			}
+			return a.markSeen(r.caller, r.path("workspace"), input)
+		})},
 		{"GET", "/workspaces/{workspace}/owner-pulls", owner, ok(func(r *request) (Page[OwnerPulls], error) {
 			return a.ownerPulls(r.ctx(), r.caller, r.path("workspace"))
 		})},
