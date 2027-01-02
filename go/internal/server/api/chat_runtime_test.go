@@ -103,18 +103,28 @@ type chatTurn struct {
 	Invocation struct {
 		RunID   string `json:"run_id"`
 		Payload struct {
-			Prompt struct {
-				EventIDs []string `json:"event_ids"`
-				Messages []struct {
-					Author  string `json:"author"`
-					Content string `json:"content"`
-				} `json:"unprocessed_messages"`
+			// MessageID is the message a reaction of the run goes to.
+			MessageID     string `json:"message_id"`
+			ContextCursor string `json:"context_cursor"`
+			Effort        string `json:"effort"`
+			Prompt        struct {
+				EventIDs []string       `json:"event_ids"`
+				Messages []toldMessage  `json:"unprocessed_messages"`
+				Context  []toldMessage  `json:"thread_context"`
+				Previous map[string]any `json:"previous_thread_context"`
 			} `json:"prompt"`
 		} `json:"payload"`
 		Work struct {
-			Chat wire.ChatSubject `json:"chat"`
+			Identity string           `json:"identity"`
+			Chat     wire.ChatSubject `json:"chat"`
 		} `json:"work"`
 	} `json:"invocation"`
+}
+
+// toldMessage is a message as a chat run's guest is told it.
+type toldMessage struct {
+	Author  string `json:"author"`
+	Content string `json:"content"`
 }
 
 func turnOf(e environment.Entry) (chatTurn, error) {
@@ -350,6 +360,56 @@ func TestAChatRunIsToldPeopleByNameAndNeverTheAccountsOfTheTeam(t *testing.T) {
 	}
 }
 
+// A member answers, in the thread it started too, what its participation lets
+// it: what addresses it in any case, a later message of its own thread unless
+// it is muted, and whatever addresses nobody else when it is social. The rest
+// is settled without a run.
+func TestEachMemberAnswersWhatItsParticipationLetsIt(t *testing.T) {
+	t.Parallel()
+	turns := make(chan chatTurn, 20)
+	release := make(chan struct{})
+	close(release)
+	f, _ := runFixture(t, sharedChatGuest(turns, release))
+	configureChat(t, f, "local")
+	for person, chat := range map[string]string{"friend": "channel_id: C2, participation: social", "quiet": "channel_id: C1, participation: muted"} {
+		addAgent(t, f, person, person, true)
+		replaceFixtureFile(t, configPath(f, "team/members/"+person+"/member.yml"),
+			"is_active: true\nmessage_channels:\n- name: general\n  chat: {"+chat+"}\n")
+	}
+	by := func(author, line string) string { return strings.Replace(line, "local-owner", "local-"+author, 1) }
+	channel := chatChannel(f)
+	replaceFixtureFile(t, channel, by(member, chatMessage("M1", "M1", "report"))+by("quiet", chatMessage("M2", "M1", "thanks"))+
+		chatMessage("M3", "M1", "what changed?")+
+		by("quiet", chatMessage("N1", "N1", "note"))+chatMessage("N2", "N1", "what is it?")+
+		chatMessage("O1", "O1", "@local-quiet can you look?"))
+	replaceFixtureFile(t, filepath.Join(filepath.Dir(channel), "C2.jsonl"),
+		chatMessage("P1", "P1", "lunch?")+chatMessage("Q1", "Q1", "@local-quiet can you look?"))
+	f.RunService(t)
+	store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
+	first := []string{"C1:M1", "C1:M2", "C1:M3", "C1:N1", "C1:N2", "C1:O1"}
+	for person, ids := range map[string][]string{member: first, "quiet": first, "friend": {"C2:P1", "C2:Q1"}} {
+		eventually(t, "input of "+person+" was left", func() bool {
+			cursor, _, err := store.ReadQueue("local", person, ids[0][:2])
+			if err != nil {
+				t.Fatal(err)
+			}
+			processed, _ := cursor["processed_event_ids"].([]any)
+			return !slices.ContainsFunc(ids, func(id string) bool { return !slices.Contains(processed, any(id)) })
+		})
+	}
+	stopScheduler(t, f, false)
+	close(turns)
+	var answered []string
+	for turn := range turns {
+		subject := turn.Invocation.Work.Chat
+		answered = append(answered, strings.TrimPrefix(subject.SelfUserID, "local-")+" "+subject.ThreadID)
+	}
+	slices.Sort(answered)
+	if want := []string{member + " M1", "friend P1", "quiet O1"}; !slices.Equal(answered, want) {
+		t.Fatalf("answered %v, want %v", answered, want)
+	}
+}
+
 // A message that does not address the member is settled without a run,
 // while the member answers the one that does.
 func TestAMessageNotAddressedToTheMemberGetsNoRun(t *testing.T) {
@@ -371,6 +431,15 @@ func TestAMessageNotAddressedToTheMemberGetsNoRun(t *testing.T) {
 	})
 }
 
+// rateLimited is the reply of a run whose AI CLI tool is limited until reset.
+func rateLimited(reset string) wire.CommandReplyJson {
+	details := wire.CommandReplyJsonFailureCliAgentResult{
+		"error_category": jsontext.Value(`"rate_limited"`),
+		"error_details":  jsontext.Value(`{"retry_after_at":"` + reset + `","retry_after_text":"in a while"}`),
+	}
+	return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "CliAgentExecutionError", Message: "limited", CliAgentResult: &details}}
+}
+
 // A chat run that ends rate limited tells its thread at once, and its
 // input waits until the limit resets.
 func TestARateLimitedChatRunTellsTheThreadAndWaitsForTheReset(t *testing.T) {
@@ -386,11 +455,7 @@ func TestARateLimitedChatRunTellsTheThreadAndWaitsForTheReset(t *testing.T) {
 			if code, _, err := hostCall(ctx, e, "resolve", map[string]any{"key": key, "policy": "auto", "model": ""}); err != nil || code != 200 {
 				return wire.CommandReplyJson{}, fmt.Errorf("resolve: %d %v", code, err)
 			}
-			details := wire.CommandReplyJsonFailureCliAgentResult{
-				"error_category": jsontext.Value(`"rate_limited"`),
-				"error_details":  jsontext.Value(`{"retry_after_at":"` + reset + `","retry_after_text":"in a while"}`),
-			}
-			return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "CliAgentExecutionError", Message: "limited", CliAgentResult: &details}}, nil
+			return rateLimited(reset), nil
 		})
 		configureChat(t, f, "local")
 		channel := chatChannel(f)
@@ -432,8 +497,65 @@ func chatTrace(t *testing.T, f *servertest.Fixture, queued map[string]any, want 
 	}
 }
 
+// A failed run is tried again at once when someone of the team writes in its
+// thread, once; nobody else hastens it, nor anyone a run that waits for its
+// limit to reset.
+func TestALaterMessageOfTheTeamHastensAFailedRunOnce(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, author string
+		reset        time.Duration
+		waits        []time.Duration
+	}{
+		{"the team", "local-owner", 0, []time.Duration{0, 2 * time.Minute}},
+		{"an outsider", "visitor", 0, []time.Duration{time.Minute, 2 * time.Minute}},
+		{"a rate limit", "local-owner", 3 * time.Minute, []time.Duration{3 * time.Minute}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				var mu sync.Mutex
+				var at []time.Time
+				var turns []chatTurn
+				f, _ := runFixture(t, func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+					turn, err := turnOf(e)
+					mu.Lock()
+					at, turns = append(at, time.Now()), append(turns, turn)
+					mu.Unlock()
+					if err != nil || c.reset == 0 {
+						return wire.CommandReplyJson{}, errors.Join(err, errors.New("fixture failure"))
+					}
+					return rateLimited(base.FormatRFC3339(time.Now().Add(c.reset).UTC())), nil
+				})
+				configureChat(t, f, "local")
+				channel := chatChannel(f)
+				replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+				f.RunService(t)
+				eventually(t, "no retry was scheduled", func() bool {
+					queue, _ := chatQueue(t, f)
+					return len(queue) == 1 && queue[0]["next_attempt_at"] != nil
+				})
+				appendChat(t, channel, strings.Replace(chatMessage("M2", "M1", "please"), "local-owner", c.author, 1))
+				time.Sleep(4 * time.Minute)
+				stopScheduler(t, f, false)
+				var waits []time.Duration
+				for i := 1; i < len(at); i++ {
+					waits = append(waits, at[i].Sub(at[i-1]).Round(time.Minute/2))
+				}
+				if !slices.Equal(waits, c.waits) {
+					t.Fatalf("waited %v, want %v", waits, c.waits)
+				}
+				if retry := turns[1].Invocation; retry.RunID != turns[0].Invocation.RunID || !slices.Contains(retry.Payload.Prompt.EventIDs, "C1:M2") {
+					t.Fatalf("retry %+v", retry)
+				}
+			})
+		})
+	}
+}
+
 // A failed chat run is tried again later without a word in the thread,
-// until its last attempt fails: then the thread hears it was given up.
+// until its last attempt fails: then the thread hears it was given up, and
+// what was written after the message that started it gets its own turn.
 func TestAFailedChatRunIsRetriedQuietlyUntilItsLastAttempt(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -442,17 +564,17 @@ func TestAFailedChatRunIsRetriedQuietlyUntilItsLastAttempt(t *testing.T) {
 		})
 		configureChat(t, f, "local")
 		channel := chatChannel(f)
-		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" can you look?")+chatMessage("M2", "M1", "and this"))
 		f.RunService(t)
 		eventually(t, "no retry was scheduled", func() bool {
 			queue, _ := chatQueue(t, f)
-			return len(queue) == 1 && queue[0]["next_attempt_at"] != nil
+			return len(queue) == 2 && queue[0]["next_attempt_at"] != nil
 		})
 		queue, path := chatQueue(t, f)
 		retry := queue[0]
 		due, err := time.Parse(time.RFC3339Nano, fmt.Sprint(retry["next_attempt_at"]))
 		if err != nil || retry["last_error_category"] != "failed" || retry["attempt_count"] != float64(1) || !due.After(time.Now()) ||
-			len(chatLines(t, channel)) != 1 {
+			len(chatLines(t, channel)) != 2 {
 			t.Fatalf("retry %v: %v", retry, err)
 		}
 		chatTrace(t, f, retry, "retry_scheduled")
@@ -464,19 +586,24 @@ func TestAFailedChatRunIsRetriedQuietlyUntilItsLastAttempt(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		eventually(t, "the thread was not told", func() bool { return len(chatLines(t, channel)) == 2 })
-		notice := chatLines(t, channel)[1]
+		eventually(t, "the thread was not told", func() bool { return len(chatLines(t, channel)) == 3 })
+		notice := chatLines(t, channel)[2]
 		if status, _ := notice["status"].(map[string]any); notice["thread_id"] != "M1" || status["reason"] != "failed" {
 			t.Fatalf("notice %v", notice)
 		}
-		eventually(t, "the input was kept", func() bool { queue, _ := chatQueue(t, f); return len(queue) == 0 })
+		eventually(t, "the later message got no turn of its own", func() bool {
+			queue, _ := chatQueue(t, f)
+			return len(queue) == 1 && queue[0]["event_id"] == "C1:M2" && queue[0]["attempt_count"] == float64(1) && queue[0]["run_id"] != retry["run_id"]
+		})
 		stopScheduler(t, f, false)
 		chatTrace(t, f, retry, "abandoned")
 	})
 }
 
 // A reply posted in the member's thread while the service is stopped
-// reaches the member when the service starts again.
+// reaches the member when the service starts again, as the same work: with what
+// was said before, the thread's recorded focus and effort, and the message to
+// react to, the latest one not the member's own.
 func TestAReplyPostedWhileStoppedReachesTheMemberWhenItStartsAgain(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -488,12 +615,102 @@ func TestAReplyPostedWhileStoppedReachesTheMemberWhenItStartsAgain(t *testing.T)
 		f.RunService(t)
 		eventually(t, "the member did not reply", func() bool { return len(replies(t, channel, "On it.")) == 1 })
 		stopScheduler(t, f, false)
-		appendChat(t, channel, chatMessage("M3", "M1", "@local-"+member+" one more thing?"))
+		replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/state/chat_state/local", member, "threads/C1/M1.json"),
+			`{"thread_topic":"release","latest_focus":"review","effort":"high"}`)
+		appendChat(t, channel, chatMessage("M3", "M1", "one more thing?")+
+			strings.Replace(chatMessage("M4", "M1", "already finished"), "local-owner", "local-"+member, 1))
 		if started := f.Call(t, "POST", schedulerURL+"/start", map[string]any{}); started.Status != 200 {
 			t.Fatalf("restart %d %s", started.Status, started.Body)
 		}
 		eventually(t, "the member did not answer the later reply", func() bool { return len(replies(t, channel, "On it.")) == 2 })
 		stopScheduler(t, f, false)
+		first, later := asked.given()[0].Invocation, asked.given()[1].Invocation
+		given := later.Payload
+		if later.Work.Identity != first.Work.Identity || given.MessageID != "M3" || !strings.HasSuffix(given.ContextCursor, "M4") || given.Effort != "high" ||
+			!reflect.DeepEqual(given.Prompt.Previous, map[string]any{"thread_topic": "release", "latest_focus": "review"}) ||
+			!slices.Equal(given.Prompt.Context, []toldMessage{{"owner", "@" + member + " can you look?"}, {member, "On it."}}) ||
+			!slices.Equal(given.Prompt.Messages, []toldMessage{{"owner", "one more thing?"}, {member, "already finished"}}) {
+			t.Fatalf("first %+v, later %+v", first, later)
+		}
+	})
+}
+
+// A service that starts catches up on the last hour, or on what was written
+// since its reception was reset, however long the thread is. A thread it
+// followed that is gone holds up no other.
+func TestTheServiceCatchesUpOnItsWindowAndGivesUpAThreadThatIsGone(t *testing.T) {
+	t.Parallel()
+	for _, reset := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reset=%t", reset), func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				asked := &answering{text: "On it."}
+				f, _ := runFixture(t, asked.guest)
+				configureChat(t, f, "local")
+				channel := chatChannel(f)
+				var older strings.Builder
+				older.WriteString(chatMessage("M1", "M1", "report"))
+				for i := range 100 {
+					older.WriteString(chatMessage(fmt.Sprintf("older-%d", i), "M1", "@local-"+member+" older"))
+				}
+				older.WriteString(chatMessage("N1", "N1", "older"))
+				replaceFixtureFile(t, channel, older.String())
+				if reset {
+					time.Sleep(time.Minute)
+					if response := f.Call(t, "POST", api.Prefix+"/chat/receive-state/reset", nil); response.Status != 200 {
+						t.Fatalf("reset %d %s", response.Status, response.Body)
+					}
+				} else {
+					time.Sleep(2 * time.Hour)
+				}
+				time.Sleep(time.Minute)
+				appendChat(t, channel, chatMessage("M2", "M1", "@local-"+member+" can you look?")+chatMessage("M3", "M1", "and this"))
+				gone := filepath.Join(f.Workspace(), ".guildbotics/state/chat_state/local", member, "threads/C1/gone.json")
+				replaceFixtureFile(t, gone, "{}")
+				time.Sleep(time.Minute)
+				f.RunService(t)
+				eventually(t, "the member did not answer", func() bool { return len(replies(t, channel, "On it.")) > 0 })
+				eventually(t, "input was left", func() bool { queue, _ := chatQueue(t, f); return len(queue) == 0 })
+				if events := f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)["events"].(map[string]any); events["events_error_count"] != float64(0) {
+					t.Errorf("reception %v", events)
+				}
+				stopScheduler(t, f, false)
+				if turns := asked.given(); len(turns) != 1 || !slices.Equal(turns[0].Invocation.Payload.Prompt.EventIDs, []string{"C1:M2", "C1:M3"}) {
+					t.Errorf("turns %+v", turns)
+				}
+				received := configValue(t, filepath.Join(f.Workspace(), ".guildbotics/state/chat_state/local", member, "channels/C1.json"))["processed_event_ids"]
+				if !reflect.DeepEqual(received, []any{"C1:M2", "C1:M3"}) {
+					t.Errorf("received %v", received)
+				}
+				if state := configValue(t, gone); state["backfill_disabled_reason"] != "thread_not_found" {
+					t.Errorf("the thread that is gone: %v", state)
+				}
+			})
+		})
+	}
+}
+
+// A queue that cannot be read is no empty one: its member's input waits, and
+// the file stays for a person to look at.
+func TestAnUnreadableChatQueueIsKeptAndStartsNoRun(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		asked := &answering{text: "On it."}
+		f, _ := runFixture(t, asked.guest)
+		configureChat(t, f, "local")
+		channel := chatChannel(f)
+		replaceFixtureFile(t, channel, chatMessage("M1", "M1", "@local-"+member+" can you look?"))
+		_, queue := chatQueue(t, f)
+		replaceFixtureFile(t, queue, "null")
+		f.RunService(t)
+		eventually(t, "the unreadable queue was not reported", func() bool {
+			events := f.Call(t, "GET", schedulerURL+"/status", nil).JSON(t)["events"].(map[string]any)
+			return events["events_error_count"] != float64(0)
+		})
+		stopScheduler(t, f, false)
+		if kept := string(fileBytes(t, queue)); kept != "null" || len(asked.given()) != 0 {
+			t.Fatalf("queue %s, turns %v", kept, asked.given())
+		}
 	})
 }
 

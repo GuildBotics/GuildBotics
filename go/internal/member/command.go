@@ -15,7 +15,6 @@ import (
 )
 
 type option struct {
-	Path                              string
 	Spelling                          string
 	Help                              string
 	Required, Multiple, Flag, Integer bool

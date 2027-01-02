@@ -27,6 +27,8 @@ func TestForwardRequestBoundary(t *testing.T) {
 		{"POST", "/keys", "1", "", key + " extra", 400},
 		{"POST", "/apply", "1", "", key + " shell", 400},
 		{"POST", "/apply", "1", "", key + " join bad;name", 403},
+		{"POST", "/apply", "1", "", key + " join ", 403},
+		{"POST", "/apply", "1", "", key + " join " + strings.Repeat("a", 129), 403},
 		{"POST", "/apply", "1", "", key + " join " + strings.Repeat("a", 150), 400},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

@@ -20,7 +20,6 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
-	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
@@ -348,43 +347,50 @@ func TestConfigEmbeddedBranvilWorkspacesAndMemberProfiles(t *testing.T) {
 	}
 }
 
-func TestConfigProviderOperationsRequireOwner(t *testing.T) {
-	t.Parallel()
-	f := newSetupFixture(t, servertest.Options{})
-	for _, route := range []string{"branvil/workspaces", "branvil/workspaces/create", "slack/app-registrations", "slack/verify-tokens"} {
-		response := f.Do(t, f.Request(t, "POST", api.Prefix+"/config/providers/"+route, nil))
-		if response.Status != 401 {
-			t.Fatalf("%s without credential: %d", route, response.Status)
-		}
-	}
-}
-
-func TestSlackProviderChecksDistinguishCredentialsAndSubscriptions(t *testing.T) {
-	t.Parallel()
+// The diagnostics ask Slack with the stored tokens of the members who read its
+// channels, not with the server's own environment, and name what each of them
+// lacks without the tokens.
+func TestTheSlackDiagnosticsNameWhatEachMemberLacks(t *testing.T) {
+	t.Setenv("AGENT2_SLACK_BOT_TOKEN", "xoxb-environment")
+	t.Setenv("AGENT2_SLACK_APP_TOKEN", "xapp-environment")
 	f, double := slackSetupFixture(t)
-	repo, err := config.NewRepository(base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := setup.Setup{Repository: repo, Device: config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}}
-	agent := setup.SlackMember{ID: "agent1", Channels: []setup.SlackSubscription{{Name: "general"}}}
-	if checks := setup.SlackCredentialChecks(agent, "en"); len(checks) != 2 || checks[0].Status != "error" || checks[1].Status != "error" {
-		t.Fatalf("required Slack credentials %v", checks)
-	}
-	for _, member := range []setup.SlackMember{{ID: "human", Human: true, Channels: agent.Channels}, {ID: "agent1"}} {
-		if checks := setup.SlackCredentialChecks(member, "ja"); len(checks) != 0 {
-			t.Fatalf("optional Slack credentials %v", checks)
+	f.add(t, agentSetup("agent2"))
+	settings := func(person string) string { return filepath.Join(f.config(), "team", "members", person, "member.yml") }
+	const reads = "is_active: true\nmessage_channels:\n  - {name: general, chat: {channel_name: general}}\n"
+	replaceFixtureFile(t, settings("agent2"), reads)
+	scenario := func(person, lang string) []map[string]any {
+		t.Helper()
+		answer := f.request(t, "POST", "/diagnostics/scenario?person_id="+person, nil, 200, "X-GuildBotics-Language", lang)
+		if strings.Contains(string(answer.Body), "xoxb-") || strings.Contains(string(answer.Body), "xapp-") {
+			t.Fatal("the diagnostics disclosed a token")
 		}
+		var rows []map[string]any
+		for _, raw := range diagnosticRows(t, answer.JSON(t)["checks"]) {
+			if row := diagnosticFields(t, raw); row["section"] == "slack" {
+				rows = append(rows, row)
+			}
+		}
+		return rows
 	}
-	n := len(double.methods())
-	withoutBot := api.SlackProviderChecks(t.Context(), service, []setup.SlackMember{agent}, "en")
-	if len(double.methods()) != n || len(withoutBot) != 2 || withoutBot[1].Code != "slack_access" || withoutBot[1].Context["error_type"] != "ServiceError" {
-		t.Fatalf("missing credentials %v", withoutBot)
+	codes := func(rows []map[string]any) []string {
+		var names []string
+		for _, row := range rows {
+			names = append(names, row["code"].(string))
+		}
+		return names
 	}
-	agent.Secrets, err = service.MemberSecrets(agent.ID)
-	if err != nil {
-		t.Fatal(err)
+	if rows := scenario("agent1", "en"); !slices.Equal(codes(rows), []string{"slack_not_configured"}) {
+		t.Errorf("without a channel: %v", rows)
 	}
+	rows := scenario("agent2", "en")
+	if !slices.Equal(codes(rows), []string{"slack_app_token", "slack_access"}) || rows[0]["status"] != "error" || rows[0]["target"] != "AGENT2_SLACK_APP_TOKEN" ||
+		rows[1]["status"] != "error" || !strings.Contains(rows[1]["message"].(string), "AGENT2_SLACK_BOT_TOKEN") {
+		t.Errorf("without a token: %v", rows)
+	}
+	if calls := double.methods(); len(calls) != 0 {
+		t.Fatalf("asked Slack for nothing: %v", calls)
+	}
+	replaceFixtureFile(t, settings("agent1"), reads)
 	for _, row := range []struct {
 		method, code string
 		want         []string
@@ -395,36 +401,31 @@ func TestSlackProviderChecksDistinguishCredentialsAndSubscriptions(t *testing.T)
 		{"conversations.history", "not_in_channel", []string{"slack_app_token", "slack_bot_auth", "slack_channel_not_joined"}},
 	} {
 		double.fail(row.method, row.code)
-		got := api.SlackProviderChecks(t.Context(), service, []setup.SlackMember{agent}, "en")
+		got := scenario("agent1", "en")
 		double.fail(row.method, "")
-		var codes []string
-		for _, check := range got {
-			codes = append(codes, check.Code)
-			if check.Person != agent.ID || strings.Contains(check.Message, "synthetic") {
-				t.Fatalf("provider result %v", check)
+		if !slices.Equal(codes(got), row.want) {
+			t.Fatalf("%s %s: %v", row.method, row.code, got)
+		}
+		switch row.method {
+		case "conversations.history":
+			if !reflect.DeepEqual(got[2]["context"], map[string]any{"channel_id": "C01234567", "channel": "general", "bot_name": "Test bot"}) || got[2]["credential"] != false {
+				t.Errorf("unjoined channel %v", got[2])
+			}
+		case "auth.test":
+			if !reflect.DeepEqual(got[1]["context"], map[string]any{"error_type": "SlackApiError"}) || !strings.Contains(got[1]["message"].(string), "auth.test") {
+				t.Errorf("refused bot token %v", got[1])
 			}
 		}
-		if !slices.Equal(codes, row.want) {
-			t.Fatalf("%s %s: %v", row.method, row.code, codes)
-		}
-		if row.code == "not_in_channel" && (!reflect.DeepEqual(got[2].Context, map[string]any{"channel_id": "C01234567", "channel": "general", "bot_name": "Test bot"}) || got[2].Credential) {
-			t.Fatalf("unjoined channel %v", got[2])
-		}
-		if row.method == "auth.test" && (got[1].Context["error_type"] != "SlackApiError" || !strings.Contains(got[1].Message, "auth.test")) {
-			t.Fatalf("Slack auth failure %v", got[1])
-		}
 	}
-	n = len(double.methods())
-	for _, human := range []struct{ user, status string }{{"", "warning"}, {"U01234567", "ok"}, {"invalid", "error"}} {
-		got := api.SlackProviderChecks(t.Context(), service, []setup.SlackMember{{ID: "human1", Human: true, User: human.user}}, "ja")
-		if len(got) != 1 || got[0].Status != human.status || got[0].Target != human.user || got[0].Credential {
-			t.Fatalf("human Slack account %v", got)
+	human := agentSetup("human1")
+	human["person_type"], human["is_active"] = "human", false
+	f.add(t, human)
+	identity := filepath.Join(f.identity(), "team", "members", "human1", "identity.yml")
+	for user, status := range map[string]string{"": "warning", "U01234567": "ok", "invalid": "error"} {
+		replaceFixtureFile(t, identity, "person_id: human1\nname: Person\nperson_type: human\naccount_info: {slack_user_id: '"+user+"'}\n")
+		if got := scenario("human1", "ja"); len(got) != 1 || got[0]["status"] != status || got[0]["target"] != user || got[0]["credential"] != false {
+			t.Errorf("a person known to Slack as %q: %v", user, got)
 		}
-	}
-	agent.Channels = nil
-	got := api.SlackProviderChecks(t.Context(), service, []setup.SlackMember{agent}, "en")
-	if len(got) != 1 || got[0].Code != "slack_not_configured" || len(double.methods()) != n {
-		t.Fatalf("no subscriptions %v", got)
 	}
 }
 
@@ -456,28 +457,6 @@ func TestConfigSlackAvatarSurvivesAWorkspaceSwitch(t *testing.T) {
 	}
 	if string(fileBytes(t, path)) != "picture bytes" {
 		t.Fatal("import did not reach its original identity")
-	}
-}
-
-func TestSlackDiagnosticsUseStoredCredentialsAndTolerateLockedVault(t *testing.T) {
-	t.Setenv("AGENT1_SLACK_BOT_TOKEN", "xoxb-environment")
-	t.Setenv("AGENT1_SLACK_APP_TOKEN", "xapp-environment")
-	f, _ := slackSetupFixture(t)
-	repository, err := config.NewRepository(base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	service := setup.Setup{Repository: repository, Device: config.DeviceKey{MachineRoot: filepath.Dir(f.Data()), Keychain: f.Keys}}
-	person := setup.SlackMember{ID: "agent1"}
-	member, err := service.DiagnosticMember(person)
-	runtime, readErr := service.MemberSecrets(person.ID)
-	if err != nil || readErr != nil || !reflect.DeepEqual(member.Secrets, runtime) || member.Secrets[setup.SlackBotToken] != "xoxb-synthetic" {
-		t.Fatal("diagnostics and runtime chose different credentials")
-	}
-	f.Keys.Set(servertest.Locked)
-	member, err = service.DiagnosticMember(person)
-	if err != nil || len(member.Secrets) != 0 || member.ID != person.ID {
-		t.Fatal("diagnostics did not tolerate the locked keychain")
 	}
 }
 

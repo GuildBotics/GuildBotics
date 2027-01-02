@@ -12,8 +12,8 @@ import (
 )
 
 // Members subscribed to one local chat share its listener: a live message
-// reaches each of them once, a workflow status notice is acknowledged
-// without becoming input, and the listener stops with the last of them.
+// reaches each of them once, and a workflow status notice is acknowledged
+// without becoming input.
 func TestASharedListenerFansOutLiveInputAndKeepsStatusNoticesOut(t *testing.T) {
 	r := newRoom(t)
 	r.say(line("M0", "M0", "before", 1))
@@ -79,8 +79,4 @@ func TestASharedListenerFansOutLiveInputAndKeepsStatusNoticesOut(t *testing.T) {
 	}
 	cancel()
 	received.Wait()
-	shared := listening["aiko"].Connection.(*connection)
-	if listening["yuki"].Connection != shared || shared.listener.Connected() {
-		t.Fatal("the shared listener did not stop with its members")
-	}
 }

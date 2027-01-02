@@ -142,7 +142,7 @@ func (a *API) diagnosticScenario(w http.ResponseWriter, r *http.Request) {
 			if err != nil {
 				checks = append(checks, failedDiagnostic(lang, "config", "config_load", "", err.Error(), nil))
 			} else {
-				checks = append(checks, SlackProviderChecks(r.Context(), service, rows, lang)...)
+				checks = append(checks, slackProviderChecks(r.Context(), service, rows, lang)...)
 			}
 		}
 	}
@@ -318,14 +318,7 @@ func cliDiagnosticOutcome(lang, person, stdout, stderr string, code int64) setup
 	if code == 0 && strings.TrimSpace(stdout) != "" {
 		return diagnosticCheck(lang, "cli_agent", "cli_agent_brain", "ok", person, nil)
 	}
-	shorten := func(value string) string {
-		text := []rune(strings.TrimSpace(value))
-		if len(text) > 1000 {
-			return string(text[:1000]) + "..."
-		}
-		return string(text)
-	}
-	stdout, stderr = shorten(stdout), shorten(stderr)
+	stdout, stderr = strings.TrimSpace(stdout), strings.TrimSpace(stderr)
 	key := "cli_agent_exit"
 	ctx := map[string]any{"stdout": stdout, "stderr": stderr, "returncode": code}
 	if code == 0 {

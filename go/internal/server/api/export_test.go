@@ -7,23 +7,16 @@ import (
 	"guildbotics/go/internal/server/ops/toollogin"
 )
 
-// Routes are the API's registered routes and whether a stopping server
-// refuses each.
-func (a *API) Routes() (routes []loopbackauth.Route, stopping []bool) {
+// Routes are the API's registered routes.
+func (a *API) Routes() (routes []loopbackauth.Route) {
 	for _, r := range a.routes() {
-		routes, stopping = append(routes, r.Route), append(stopping, r.stopping)
+		routes = append(routes, r.Route)
 	}
-	return routes, stopping
+	return routes
 }
 
 // MainPaths are the screens' paths.
 var MainPaths = mainPaths
-
-// SameOriginPath is whether a path names this server.
-var SameOriginPath = sameOriginPath
-
-// NamesBelow is whether an asset's path is only names below the assets.
-var NamesBelow = namesBelow
 
 // Receipts are the runs clients asked for under IDs of their own.
 func (a *API) Receipts() *commands.Receipts { return &a.receipts }
@@ -38,9 +31,6 @@ func (a *API) OccupyManual(trace string) (release func()) {
 
 // Watch tells watch of every event a run announces from now on, in order.
 func (a *API) Watch(watch func(map[string]any)) { a.watch.Store(&watch) }
-
-// Refuse answers an error.
-var Refuse = refuse
 
 // DiagnosticRecords supplies the selected workspace's diagnostic recorder to tests.
 func (a *API) DiagnosticRecords() observability.Diagnostics {

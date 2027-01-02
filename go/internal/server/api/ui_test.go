@@ -2,13 +2,13 @@ package api_test
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
-	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 )
 
@@ -65,32 +65,23 @@ func TestOnlyThePagesAndTheirAssetsAreServed(t *testing.T) {
 		}
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true, UI: dir})
-	for _, path := range []string{
+	paths := []string{
 		"/quick.html",
 		"/unregistered",
 		"/assets/../index.html",
 		"/assets/%2E%2E/index.html",
 		"/assets/linked.js",
 		"/assets/missing.js",
-	} {
-		if response := f.Do(t, f.Request(t, "GET", path, nil)); response.Status != http.StatusNotFound || len(response.Body) != 0 {
-			t.Errorf("%s: %d %q", path, response.Status, response.Body)
+	}
+	// Elsewhere the routing cleans every path that is not names below the assets.
+	if runtime.GOOS == "windows" {
+		for _, path := range []string{`\\host\share\secret.js`, `C:\secret.js`, `C:secret.js`, `..\index.html`} {
+			paths = append(paths, "/assets/"+url.PathEscape(path))
 		}
 	}
-}
-
-func TestAnAssetIsNamedByNamesBelowTheAssets(t *testing.T) {
-	t.Parallel()
-	if !api.NamesBelow("app.js") || !api.NamesBelow("a/b.js") {
-		t.Error("names below")
-	}
-	others := []string{"/etc/passwd", "../index.html", "a/../../x", "./a"}
-	if runtime.GOOS == "windows" {
-		others = append(others, `\\host\share\x`, `C:\x`, `C:x`)
-	}
-	for _, other := range others {
-		if api.NamesBelow(other) {
-			t.Errorf("%q", other)
+	for _, path := range paths {
+		if response := f.Do(t, f.Request(t, "GET", path, nil)); response.Status != http.StatusNotFound || len(response.Body) != 0 {
+			t.Errorf("%s: %d %q", path, response.Status, response.Body)
 		}
 	}
 }

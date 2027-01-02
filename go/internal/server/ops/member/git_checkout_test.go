@@ -48,12 +48,14 @@ func TestGitLaunchesForPrepareReuseAndPushDoNotScaleWithRefs(t *testing.T) {
 	var measured [][3]int
 	for _, count := range []int{1, 1000} {
 		e := newGitEntry(t)
-		head := gitIn(t, e.bare, "rev-parse", "refs/heads/main")
-		var refs strings.Builder
+		// Each branch has a commit of its own, so the clone is asked for as many.
+		var branches strings.Builder
 		for n := range count {
-			refs.WriteString("create refs/heads/alias/" + strconv.Itoa(n) + " " + head + "\n")
+			name := strconv.Itoa(n)
+			branches.WriteString("commit refs/heads/other/" + name + "\ncommitter Fixture <fixture@example.invalid> 1700000000 +0000\ndata " +
+				strconv.Itoa(len(name)) + "\n" + name + "\nfrom refs/heads/main^0\n\n")
 		}
-		gitInput(t, e.bare, []byte(refs.String()), "update-ref", "--stdin")
+		gitInput(t, e.bare, []byte(branches.String()), "fast-import", "--quiet")
 		first := e.prepare("one", "ticket/1")
 		fresh := gitCount(e.vm.launches())
 		reused := e.prepare("two", "ticket/2")

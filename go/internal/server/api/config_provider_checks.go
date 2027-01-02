@@ -12,9 +12,9 @@ import (
 	"guildbotics/go/internal/setup"
 )
 
-// SlackProviderChecks probes the provider for workspace diagnostics. A
+// slackProviderChecks probes the provider for workspace diagnostics. A
 // broken project is reported before any network request can be made.
-func SlackProviderChecks(ctx context.Context, service setup.Setup, members []setup.SlackMember, lang string) []setup.ProviderCheck {
+func slackProviderChecks(ctx context.Context, service setup.Setup, members []setup.SlackMember, lang string) []setup.ProviderCheck {
 	address, err := service.SlackAddress()
 	if err != nil {
 		row := setup.ProviderCheck{Section: "slack", Code: "project_config_invalid", Status: "error", Message: err.Error(), Context: map[string]any{}}

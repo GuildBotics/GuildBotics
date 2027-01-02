@@ -60,9 +60,9 @@ func link(kind, label, url, timestamp string) map[string]any {
 	return map[string]any{"kind": kind, "label": label, "url": url, "timestamp": timestamp}
 }
 
-// Dedupe keeps one link of each URL (or kind and label, without one),
+// dedupe keeps one link of each URL (or kind and label, without one),
 // preferring a ticket, pull request or commit.
-func Dedupe(links []any) []any {
+func dedupe(links []any) []any {
 	result := []any{}
 	specific := func(v any) bool {
 		switch str(v, "kind") {
@@ -113,13 +113,9 @@ func attributeLinks(a any, stamp string) []any {
 	return []any{link(kind, label, url, stamp)}
 }
 
-// Links is the links of a fact record.
-func Links(record any) []any {
-	return LinksWith(record, nil)
-}
-
-// LinksWith includes an optional display link after the record's sources.
-func LinksWith(record any, displayLink func(any) any) []any {
+// linksWith is the links of a fact record, with an optional display link after
+// the record's sources.
+func linksWith(record any, displayLink func(any) any) []any {
 	a := get(record, "attributes")
 	if IsReadOnlyAction(a) {
 		return []any{}
@@ -170,7 +166,7 @@ func LinksWith(record any, displayLink func(any) any) []any {
 		}
 		result = append(result, link("commit", label, url, stamp))
 	}
-	return Dedupe(result)
+	return dedupe(result)
 }
 
 // Sentence is a localized sentence of a key and its parameters.
@@ -256,13 +252,13 @@ func sessionsOf(members, lifecycles, records []any, detail func(string) bool, se
 		}
 		sessionLinks := attributeLinks(FirstSeenAttributes(worked), "")
 		for _, r := range worked {
-			sessionLinks = append(sessionLinks, LinksWith(r, displayLink)...)
+			sessionLinks = append(sessionLinks, linksWith(r, displayLink)...)
 		}
 		targets, _ := asArray(get(lifecycle, "targets"))
 		for _, target := range targets {
 			sessionLinks = append(sessionLinks, attributeLinks(target, "")...)
 		}
-		sessionLinks = Dedupe(sessionLinks)
+		sessionLinks = dedupe(sessionLinks)
 		var status TraceStatus
 		status.Observe(str(lifecycle, "status"))
 		for _, r := range facts {
