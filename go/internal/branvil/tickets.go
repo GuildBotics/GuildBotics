@@ -373,6 +373,7 @@ func named(t *Ticket) []ItemID {
 
 // writeTicket writes t over old (nil: a new ticket). An open ticket with
 // relations is never new: t and the tickets it newly names become ready.
+// The write is refused when one of those is in an archived repository.
 func writeTicket(w *store.Writer, old, t *Ticket) error {
 	r := &w.Reader
 	if t.State == "open" && t.Lane == "new" {
@@ -406,6 +407,9 @@ func writeTicket(w *store.Writer, old, t *Ticket) error {
 		}
 		if other.State != "open" || other.Lane != "new" {
 			continue
+		}
+		if _, err := writableByID(r, other.Repo); err != nil {
+			return err
 		}
 		next := cloneTicket(other)
 		next.Revision++
@@ -1256,35 +1260,8 @@ func (a *App) moveTicket(c *caller, repoPath, key string, input TicketMove) (*Ti
 		}
 		t.Revision++
 		t.UpdatedAt = now()
-		if _, err := w.Del(store.Tickets, itemKey(old.Repo, old.Number)); err != nil {
-			return nil, err
-		}
-		if err := reindex(w, ticketIndex(old), nil); err != nil {
-			return nil, err
-		}
-		if err := writeTicket(w, nil, t); err != nil {
-			return nil, err
-		}
-		if err := w.Put(store.TicketMoves, itemKey(old.Repo, old.Number), newID); err != nil {
-			return nil, err
-		}
-		oldTarget, target := ticketTarget(old), ticketTarget(t)
-		comments, err := commentsOf(r, oldTarget)
-		if err != nil {
-			return nil, err
-		}
-		for i := range comments {
-			c := &comments[i]
-			if err := deleteComment(w, c, oldTarget.commentKey(c.Seq)); err != nil {
-				return nil, err
-			}
-			key := target.commentKey(c.Seq)
-			if err := putIndexed(w, store.Comments, key, nil, c, commentIndex(c, key)); err != nil {
-				return nil, err
-			}
-		}
 		// The tickets that name it as their parent or blocker name it anew.
-		// Their own content stays, and so do their revisions.
+		// Their own content stays, and so do their revisions and lanes.
 		for _, kind := range []string{"parent", "blocked_by"} {
 			ids, err := referrers(r, oldID, kind)
 			if err != nil {
@@ -1304,9 +1281,33 @@ func (a *App) moveTicket(c *caller, repoPath, key string, input TicketMove) (*Ti
 						renamed.BlockedBy[i] = newID
 					}
 				}
-				if err := writeTicket(w, other, renamed); err != nil {
+				if err := putIndexed(w, store.Tickets, itemKey(id.Repo, id.Number), ticketIndex(other), renamed, ticketIndex(renamed)); err != nil {
 					return nil, err
 				}
+			}
+		}
+		if _, err := w.Del(store.Tickets, itemKey(old.Repo, old.Number)); err != nil {
+			return nil, err
+		}
+		if err := writeTicket(w, old, t); err != nil {
+			return nil, err
+		}
+		if err := w.Put(store.TicketMoves, itemKey(old.Repo, old.Number), newID); err != nil {
+			return nil, err
+		}
+		oldTarget, target := ticketTarget(old), ticketTarget(t)
+		comments, err := commentsOf(r, oldTarget)
+		if err != nil {
+			return nil, err
+		}
+		for i := range comments {
+			c := &comments[i]
+			if err := deleteComment(w, c, oldTarget.commentKey(c.Seq)); err != nil {
+				return nil, err
+			}
+			key := target.commentKey(c.Seq)
+			if err := putIndexed(w, store.Comments, key, nil, c, commentIndex(c, key)); err != nil {
+				return nil, err
 			}
 		}
 		var pullPaths [][2]string
@@ -1333,10 +1334,6 @@ func (a *App) moveTicket(c *caller, repoPath, key string, input TicketMove) (*Ti
 				return nil, err
 			}
 			pullPaths = append(pullPaths, [2]string{in.Path, strconv.FormatUint(p.Number, 10)})
-		}
-		// Writing the tickets that name it can have made it ready.
-		if t, err = ticketByID(r, newID); err != nil {
-			return nil, err
 		}
 		// Its descendants show it as their interactive ancestor, by its URL.
 		ids, err := descendants(r, newID)

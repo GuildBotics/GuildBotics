@@ -61,7 +61,7 @@ Follow this when your work turns up another problem, an open question, or a chec
 6. Your work cannot finish without it: file it as Ready, add it to your ticket as a prerequisite, comment why, and stop for the prerequisite. If it checks your own unmerged work, it uses that work's branch and is not blocked by your ticket.
 7. Otherwise: file it as New and carry on.
 
-New is `--lane new` without `--assignee`. With a parent or prerequisite, such a ticket becomes Ready without an assignee, and so does a New ticket you name as its parent or prerequisite. Without an assignee, nobody starts a ticket until someone takes it up. Ready is `--lane ready --assignee <yourself>`. Neither needs approval. Any other placement needs `--human-approved`.
+New is `--lane new` without `--assignee`. With a parent or prerequisite, such a ticket becomes Ready without an assignee. A New ticket you name as its parent or prerequisite also becomes Ready. It keeps its assignee, so patrol may pick it up. Without an assignee, nobody starts a ticket until someone takes it up. Ready is `--lane ready --assignee <yourself>`. Neither needs approval. Any other placement needs `--human-approved`.
 
 It needs the owner only when one of these holds. Decide everything else yourself.
 

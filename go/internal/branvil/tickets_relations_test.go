@@ -675,6 +675,40 @@ func TestAnOpenTicketWithRelationsIsNeverNew(t *testing.T) {
 	}
 }
 
+func TestARelationDoesNotChangeANewTicketOfAnArchivedRepository(t *testing.T) {
+	t.Parallel()
+	w := branviltest.NewWorld(t, nil)
+	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/old", "labels": []string{}})
+	old := "/repos/" + branviltest.Encode("acme/old")
+	named := w.Want(201, "POST", old+"/tickets", w.Mira, map[string]any{"title": "Archived"})
+	from := w.Ticket("From")
+	w.Want(200, "PATCH", old, w.Owner, map[string]any{"revision": w.OK(old, w.Owner).At("revision").V, "archived": true})
+
+	url := named.S("url")
+	for _, c := range []struct {
+		method, path string
+		body         map[string]any
+	}{
+		{"POST", ticketsPath(w), map[string]any{"title": "Child", "parent": url}},
+		{"POST", ticketsPath(w), map[string]any{"title": "Waiting", "blocked_by": []string{url}}},
+		{"PATCH", pathOf(w, from), map[string]any{"parent": url}},
+		{"PATCH", pathOf(w, from), map[string]any{"add_blocked_by": []string{url}}},
+	} {
+		if v := w.Want(409, c.method, c.path, w.Mira, c.body); v.S("error", "code") != "repo_archived" {
+			t.Errorf("%s %v: %v", c.method, c.body, v)
+		}
+	}
+	// Neither side changes, and no ticket is made.
+	for path, before := range map[string]branviltest.J{old + "/tickets/" + named.S("key"): named, pathOf(w, from): from} {
+		if after := w.OK(path, w.Mira); !reflect.DeepEqual(after.V, before.V) {
+			t.Errorf("%s changed: %v, not %v", path, after, before)
+		}
+	}
+	if got := keysOf(w.OK(ticketsPath(w), w.Mira).At("items")); !reflect.DeepEqual(got, []string{from.S("key")}) {
+		t.Errorf("the tickets: %v", got)
+	}
+}
+
 func TestCardsAwaitingAnInteractiveStart(t *testing.T) {
 	t.Parallel()
 	w := branviltest.NewWorld(t, nil)
