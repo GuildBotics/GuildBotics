@@ -3,6 +3,9 @@
 package client
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,6 +50,31 @@ func TestTheTokenIsEncryptedThroughStdinOrTheReasonIsReported(t *testing.T) {
 		}
 	}
 	if _, err := encrypt(t.Context(), at(filepath.Join(temp, "missing")), []byte("probe"), "en", env); err == nil || !strings.Contains(err.Error(), "systemd 256") {
+		t.Fatal(err)
+	}
+}
+
+func TestEnrollmentRefusesAnUnsupportedRunner(t *testing.T) {
+	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/-/guildbotics/api/machines/exchange" {
+			t.Error(r.URL.Path)
+		}
+		io.WriteString(w, `{"token":"gbt_0123456789abcdef_fixture","roles":["owner","runner"],"runner":"bvt_fixture"}`)
+	}))
+	defer hub.Close()
+	_, port, _ := strings.Cut(hub.URL, "127.0.0.1:")
+	m, _ := enrollmentMachine(t, port)
+	m.runnerTarget = &runnerTarget{}
+	lookup := m.LookPath
+	m.LookPath = func(name string) (string, error) {
+		if name != "git" {
+			t.Fatalf("unexpected program for unsupported runner: %s", name)
+		}
+		return lookup(name)
+	}
+	m.Open = func(string) { t.Fatal("opened a session after failed enrollment") }
+	err := Enroll(t.Context(), m, strings.NewReader(strings.Repeat("x", 43)))
+	if err == nil || err.Error() != base.T("en", "cli.server.runner_join_unsupported") {
 		t.Fatal(err)
 	}
 }

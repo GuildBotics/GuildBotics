@@ -73,7 +73,8 @@ func runnerClient(server, language, token string) *OwnerClient {
 
 func prepareWith(ctx context.Context, env Environment, executable string, stderr io.Writer,
 	client func(data, language string) (*OwnerClient, error)) (string, error) {
-	if strings.HasSuffix(base.BuildVersion(), ".dev") {
+	ownVersion := base.BuildVersion()
+	if strings.HasSuffix(ownVersion, ".dev") {
 		return "", nil
 	}
 	language := language(ctx, env.Lookup)
@@ -90,7 +91,7 @@ func prepareWith(ctx context.Context, env Environment, executable string, stderr
 	if err != nil {
 		return "", err
 	}
-	return prepareAt(ctx, owner, executable, base.BuildVersion(), updateTarget(runtime.GOOS+"/"+runtime.GOARCH), env, stderr)
+	return prepareAt(ctx, owner, executable, ownVersion, updateTarget(runtime.GOOS+"/"+runtime.GOARCH), env, stderr)
 }
 
 // updateTarget is the client build this process is, or "unsupported".
@@ -115,9 +116,6 @@ func (a *serverAdvice) Error() string { return a.message }
 // owner's Hub runs, unless it runs ownVersion. env is the environment
 // executable is asked its version with.
 func prepareAt(ctx context.Context, owner *OwnerClient, executable, ownVersion, target string, env Environment, stderr io.Writer) (string, error) {
-	if strings.HasSuffix(ownVersion, ".dev") {
-		return "", nil
-	}
 	language := owner.language
 	var health map[string]any
 	if err := owner.health(ctx, &health); err != nil {

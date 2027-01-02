@@ -8,37 +8,9 @@ import (
 	"testing"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/runner"
 )
-
-func TestCredentialsAreRequiredOnlyForServingAndExplicitValuesWin(t *testing.T) {
-	unneeded := func() (string, bool, error) { t.Fatal("unneeded keychain read"); return "", false, nil }
-	for _, o := range []runner.Options{
-		{Token: "fixture"},
-		{Command: runner.Command{Kind: runner.Doctor}},
-		{Command: runner.Command{Kind: runner.Pull, Image: "test:latest"}},
-	} {
-		if err := resolveToken(&o, "ja", unneeded); err != nil {
-			t.Fatalf("%v: %v", o.Command, err)
-		}
-	}
-	o := runner.Options{}
-	if err := resolveToken(&o, "ja", func() (string, bool, error) { return "fixture", true, nil }); err != nil || o.NeedsToken() {
-		t.Fatalf("%v %+v", err, o)
-	}
-	for _, language := range []string{"en", "ja"} {
-		o := runner.Options{}
-		err := resolveToken(&o, language, func() (string, bool, error) { return "", false, nil })
-		expected := base.T(language, "cli.server.runner_join_required")
-		if err == nil || err.Error() != expected || !strings.Contains(expected, "join") || strings.Contains(expected, "cli.server.") {
-			t.Fatalf("%s: %v", language, err)
-		}
-	}
-	o = runner.Options{}
-	if err := resolveToken(&o, "en", func() (string, bool, error) { return "", false, errors.New("credential unavailable") }); err == nil || err.Error() != "credential unavailable" {
-		t.Fatal(err)
-	}
-}
 
 func TestTheUpdateGoesToTheServerTheRunnerClaimsFrom(t *testing.T) {
 	for args, want := range map[string]string{"": "http://127.0.0.1:7878", "http://127.0.0.1:9000/": "http://127.0.0.1:9000"} {
@@ -49,27 +21,6 @@ func TestTheUpdateGoesToTheServerTheRunnerClaimsFrom(t *testing.T) {
 	for _, refused := range []string{"http://127.0.0.1:9000/path", "ftp://127.0.0.1", "http://u:p@host"} {
 		if _, err := runnerServer(refused, 7878); err == nil {
 			t.Error(refused)
-		}
-	}
-}
-
-func TestUnsupportedJoinExplainsThePlatformWithoutOpeningConsent(t *testing.T) {
-	m := Machine{
-		runnerTarget: &runnerTarget{},
-		Env:          Environment{Lookup: func(name string) (string, bool) { return "en", name == "LANGUAGE" }},
-		Open:         func(string) { t.Fatal("unsupported platform must not connect") },
-		LookPath: func(string) (string, error) {
-			t.Fatal("unsupported platform must not start a program")
-			return "", nil
-		},
-	}
-	if err := join(t.Context(), m, nil, ""); err == nil || !strings.Contains(err.Error(), "Windows x86_64") {
-		t.Fatal(err)
-	}
-	for _, language := range []string{"en", "ja"} {
-		message := base.T(language, "cli.server.runner_join_unsupported")
-		if !strings.Contains(message, "Windows x86_64") || !strings.Contains(message, "--token") || strings.Contains(message, "cli.server.") {
-			t.Errorf("%s: %q", language, message)
 		}
 	}
 }
@@ -143,5 +94,36 @@ func TestTheLinuxServiceReadsSystemdCredentialsAndNeverTheKeychain(t *testing.T)
 	}
 	if token, found, err := stored(false, credentials, func() (string, bool, error) { return "bvt_keychain", true, nil }); err != nil || !found || token != "bvt_keychain" {
 		t.Fatal(token, found, err)
+	}
+}
+
+func TestRunnerKeychainFailuresStopServing(t *testing.T) {
+	for _, tc := range []struct {
+		readErr error
+		want    string
+	}{
+		{nil, base.T("ja", "cli.server.runner_join_required")},
+		{keychain.ErrLocked, keychain.ErrLocked.Error()},
+	} {
+		m := keychainMachine(t, tc.readErr)
+		code, err := ServeRunner(t.Context(), runner.Options{Config: filepath.Join(m.Env.Cwd, "missing")}, m)
+		if code != 1 || err == nil || err.Error() != tc.want {
+			t.Fatalf("%d: %v", code, err)
+		}
+	}
+}
+
+func TestRunnerDoesNotReadUnneededCredentials(t *testing.T) {
+	m := keychainMachine(t, nil)
+	m.Keychain = func(string, string) keychain.Item { t.Fatal("unneeded credential"); return nil }
+	for _, o := range []runner.Options{
+		{Token: "fixture"},
+		{Command: runner.Command{Kind: runner.Doctor}},
+		{Command: runner.Command{Kind: runner.Pull, Image: "test:latest"}},
+	} {
+		o.Config = filepath.Join(m.Env.Cwd, "missing")
+		if code, err := ServeRunner(t.Context(), o, m); code != 1 || !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("%v: %d, %v", o.Command, code, err)
+		}
 	}
 }
