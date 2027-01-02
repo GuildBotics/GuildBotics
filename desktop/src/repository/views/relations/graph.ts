@@ -5,7 +5,8 @@ import { hasFilter, matchesFilter, type CardFilter } from "../board/ordering";
 
 // Cards are identified by their ticketRef and arrive in board order (lane order, then rank).
 // The figure puts the lanes that matter most first and keeps the board's order
-// within a lane: inside a column, among children, and in the new tickets panel.
+// within a lane: inside a column and among children. The new tickets panel instead puts
+// the tickets created or commented on last first, so a problem reported again comes up.
 const PRIORITY: readonly Lane[] = ["in_progress", "ready", "new", "done"];
 
 export interface GraphNode {
@@ -33,6 +34,7 @@ export interface GraphEdge {
 }
 
 export interface Graph {
+  /** The new tickets panel: the last created or commented on first, board order among equals. */
   fresh: Card[];
   level: Level;
   edges: GraphEdge[];
@@ -51,6 +53,9 @@ export const lanesFor = (ticket: Ticket, lanes: readonly Lane[]): Lane[] =>
   lanes.filter((lane) => lane !== "new" || ticket.lane === "new" || !hasRelations(ticket));
 
 export const isFresh = (c: Card) => c.state === "open" && c.lane === "new" && !hasRelations(c);
+
+/** When a ticket was created or last commented on; other changes, such as labels, do not count. */
+const reportedAt = (c: Card) => Date.parse(c.comment_summary?.last_at ?? c.created_at);
 
 /** The tickets a ticket is directly related to: its parent, its children, what it waits for, and what waits for it. */
 export const directRelations = (c: Card): TicketRef[] =>
@@ -177,7 +182,7 @@ export function buildGraph(
   };
   for (const c of shown) columnOf(ticketRef(c));
 
-  const fresh = shown.filter(isFresh);
+  const fresh = shown.filter(isFresh).sort((a, b) => reportedAt(b) - reportedAt(a));
   const levelOf = (members: Card[]): Level => {
     const level: Level = [];
     for (const card of members) {

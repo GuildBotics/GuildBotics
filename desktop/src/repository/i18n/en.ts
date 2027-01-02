@@ -810,6 +810,7 @@ export const en = {
   "relations.unseen": "Unseen",
   "relations.unseenCount": "{{count}} unseen",
   "relations.newCount": "New {{count}}",
+  "relations.comments": "Comments: {{count}} · Last",
   "relations.closeFresh": "Close new tickets",
   "relations.noFresh": "No new tickets.",
   "relations.topReady": "Move to top of Ready",
