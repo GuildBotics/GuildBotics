@@ -1092,6 +1092,48 @@ describe("pages", () => {
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/pulls/3");
   });
 
+  it("summarizes reviewers on a closed PR and follows the server's outdated flag", async () => {
+    const pr = pull({
+      state: "closed",
+      review_states: [
+        { member: "pat", requested: false, verdict: "approve", outdated: false },
+        { member: "lee", requested: false, verdict: "request_changes", outdated: false },
+        { member: "sam", requested: true, verdict: null, outdated: false },
+        { member: "kim", requested: true, verdict: "approve", outdated: true },
+        { member: "tay", requested: false, verdict: "comment", outdated: true },
+      ],
+    });
+    const updated = { ...pr, head_sha: "d".repeat(40), title: "New revision" };
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": page([repo("acme/demo")]),
+      "GET /api/v1/repos/acme/demo/pulls": [
+        page([]),
+        page([pr]),
+        page([updated]),
+        page([{ ...updated, review_states: [{ ...pr.review_states[0]!, outdated: true }] }]),
+      ],
+    });
+    const { client } = renderApp("/workspaces/acme/repos/demo");
+    await screen.findByText("No open pull requests.");
+    await choose(userEvent.setup(), "State", "State: Closed");
+    const row = within(await screen.findByRole("row", { name: "acme/demo !3 Fix login" }));
+    expect(row.getByRole("img", { name: "pat · Approved" })).toHaveAttribute("tabindex", "0");
+    expect(row.getByRole("img", { name: "lee · Changes requested" })).toBeVisible();
+    expect(row.getByRole("img", { name: "sam · Requested" })).toBeVisible();
+    expect(
+      row.getByRole("img", { name: "kim · Requested again, tay · Commented (older revision)" }),
+    ).toHaveTextContent("+2");
+    expect(row.queryByRole("button")).not.toBeInTheDocument();
+    expect(row.queryByRole("link")).not.toBeInTheDocument();
+    act(() => applyChange({ kind: "upstream", path: "acme/demo" }, client));
+    await row.findByText("New revision");
+    expect(row.getByRole("img", { name: "pat · Approved" })).toBeVisible();
+    act(() => applyChange({ kind: "pull", path: "acme/demo", id: "3" }, client));
+    expect(await row.findByRole("img", { name: "pat · Approved (older revision)" })).toBeVisible();
+    expect(fake.calls("GET", "/api/v1/repos/acme/demo/pulls/3/activity")).toHaveLength(0);
+  });
+
   it("warns only when CI cannot run or an upstream cannot be followed, and a dismissed warning stays away", async () => {
     fakeApi({
       ...SHELL,

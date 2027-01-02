@@ -264,7 +264,24 @@ describe("relations", () => {
     expect(writes()).toEqual([["PATCH", "4", { parent: url("1") }]]);
   });
 
-  it("offers no drop on the dragged card itself or its current parent", async () => {
+  it("moves a child to the same parent number in a different repository", async () => {
+    const path = "/api/v1/repos/acme/demo/tickets/2";
+    const web = card("1", "ready", { repository: "acme/web" });
+    const fake = fakeApi(
+      routes({ open: [...CARDS, web] }, { [`PATCH ${path}`]: json(200, CARDS[2]) }),
+    );
+    await shown();
+    await openParent(userEvent.setup());
+    fireEvent.dragStart(draggable("2"), { dataTransfer: dataTransfer() });
+    fireEvent.drop(screen.getByRole("article", { name: "acme/web#1 Title of 1" }));
+    await waitFor(() =>
+      expect(fake.calls("PATCH", path).map((r) => r.body)).toEqual([
+        { parent: `${window.location.origin}/workspaces/acme/repos/web/tickets/1` },
+      ]),
+    );
+  });
+
+  it("leaves the parent unchanged on self, the current parent or empty space without a parent", async () => {
     const user = userEvent.setup();
     const fake = fakeApi(routes());
     await shown();
@@ -275,8 +292,10 @@ describe("relations", () => {
     fireEvent.drop(anchor("1"));
     fireEvent.dragStart(draggable("2"), { dataTransfer: dataTransfer() });
     fireEvent.drop(article("2"));
-    // A write would be sent after a tick (TanStack runs onMutate first).
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    fireEvent.dragStart(draggable("5"), { dataTransfer: dataTransfer() });
+    await act(async () => {
+      fireEvent.drop(document.querySelector(".relations-canvas") as HTMLElement);
+    });
     expect(fake.requests.some((r) => r.method === "PATCH")).toBe(false);
   });
 
@@ -568,6 +587,22 @@ describe("relations", () => {
     );
     fireEvent.pointerUp(anchor("1"));
     await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(fake.requests.some((r) => r.method === "PATCH")).toBe(false);
+  });
+
+  it("does not add the same dependency twice", async () => {
+    const fake = fakeApi(routes());
+    await shown();
+    await openParent(userEvent.setup());
+    fireEvent.pointerDown(
+      within(article("4")).getByTitle("Drag to another card: it waits for acme/demo#4"),
+      { button: 0 },
+    );
+    fireEvent.pointerMove(article("2"));
+    expect(screen.queryByText("acme/demo#2 waits for acme/demo#4")).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.pointerUp(article("2"));
+    });
     expect(fake.requests.some((r) => r.method === "PATCH")).toBe(false);
   });
 
@@ -872,13 +907,17 @@ describe("relations", () => {
 
   it("clears the dots once the new tickets were seen on another screen", async () => {
     const open = [...CARDS, card("6", "new")];
-    fakeApi(routes({ open }));
+    const fake = fakeApi(routes({ open }));
     const { client } = renderApp("/workspaces/acme/task-flow");
     const button = await screen.findByRole("button", { name: "New 1" });
     expect(button).toHaveAccessibleDescription("1 unseen");
     const entry = screen.getByRole("link", { name: /^Ticket management ?1 unseen$/ });
     open[open.length - 1] = card("6", "new", { seen: true });
-    act(() => applyChange({ kind: "board", path: "acme", id: "" }, client));
+    const reads = () => fake.calls("GET", "/api/v1/workspaces/acme/board/cards").length;
+    const initial = reads();
+    act(() => applyChange({ kind: "board", path: "beta" }, client));
+    expect(reads()).toBe(initial);
+    act(() => applyChange({ kind: "board", path: "ACME" }, client));
     await waitFor(() => expect(button).toHaveAccessibleDescription(""));
     expect(entry).toHaveAccessibleName("Ticket management");
   });

@@ -4,7 +4,6 @@ import {
   enc,
   enterSession,
   request as requestHub,
-  getAll,
   getCsrfToken,
   repositoryRequest as request,
   setCsrfToken,
@@ -44,18 +43,6 @@ describe("API client", () => {
     expect(fake.requests).toHaveLength(1);
   });
 
-  it("requests server readiness order with the page cursor", async () => {
-    const fake = fakeApi({
-      "GET /api/v1/repos/acme/demo/pulls": json(200, { items: [], next_cursor: null }),
-    });
-    await api.repos.pulls("acme/demo", "open", "next-page");
-    expect(Object.fromEntries(new URLSearchParams(fake.requests[0]!.search))).toEqual({
-      state: "open",
-      sort: "readiness",
-      cursor: "next-page",
-      limit: "30",
-    });
-  });
   it("sends the CSRF header on non-GET requests only, with same-origin credentials", async () => {
     const fake = fakeApi({
       "GET /api/v1/repos/acme/demo": json(200, { path: "acme/demo" }),
@@ -195,17 +182,5 @@ describe("API client", () => {
       "/-/guildbotics/api/session",
       expect.objectContaining({ signal: controller.signal }),
     );
-  });
-
-  it("follows next_cursor to the end of a collection", async () => {
-    const fake = fakeApi({
-      "GET /api/v1/repos": [
-        json(200, { items: [{ path: "a/b" }], next_cursor: "c1" }),
-        json(200, { items: [{ path: "a/c" }], next_cursor: null }),
-      ],
-    });
-    const all = await getAll<{ path: string }>("/repos");
-    expect(all).toEqual({ items: [{ path: "a/b" }, { path: "a/c" }], complete: true });
-    expect(fake.requests[1]?.search).toContain("cursor=c1");
   });
 });

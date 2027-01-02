@@ -5,7 +5,6 @@ import type { Card, PostMergeStatus } from "../api/types";
 import { applyChange } from "../query/events";
 import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 import { choose, pickFromMenu } from "../test/mantine";
-import { ciUrlsOf } from "../views/board/CardView";
 import { card } from "./fixtures";
 
 const WORKSPACE = { name: "acme", lanes: ["new", "ready", "in_progress", "done"] };
@@ -99,24 +98,43 @@ it.each([true, false])("shows repair badge only on repair cards (%s)", async (re
 });
 
 describe("task flow cards", () => {
-  it("loads open PR checks before spending the remaining budget on merged PRs", () => {
-    const pull = (number: number, merged: boolean) => ({
-      url: `${window.location.origin}/workspaces/acme/repos/demo/pulls/${number}`,
-      label: `!${number}`,
+  it("spends the 30 check requests on open PRs first, counting shared links once", async () => {
+    const pulls = Array.from({ length: 32 }, (_, i) => ({
+      url: `${window.location.origin}/workspaces/acme/repos/demo/pulls/${i + 1}`,
+      label: `!${i + 1}`,
       title: "Change",
-      state: merged ? ("closed" as const) : ("open" as const),
-      merged,
       updated_at: "",
-    });
-    const merged = Array.from({ length: 31 }, (_, index) => pull(index + 1, true));
-    const open = pull(32, false);
-    const closed = { ...pull(33, false), state: "closed" as const };
-    const urls = ciUrlsOf([
-      card("1", "done", { pull_requests: [closed, ...merged] }),
-      card("2", "in_progress", { pull_requests: [open] }),
-      card("3", "ready", { pull_requests: [open] }),
-    ]);
-    expect([...urls]).toEqual([open.url, ...merged.slice(0, 29).map((p) => p.url)]);
+      state: "closed" as const,
+      merged: true,
+    }));
+    const open = { ...pulls[0]!, state: "open" as const, merged: false };
+    const closed = { ...pulls[1]!, merged: false };
+    const fake = fakeApi(
+      flowRoutes({
+        "GET /api/v1/workspaces/acme/board/cards": json(200, {
+          items: [
+            card("1", "ready", { pull_requests: [closed, ...pulls.slice(2)] }),
+            card("2", "in_progress", { pull_requests: [open] }),
+            card("3", "ready", { pull_requests: [open] }),
+          ],
+          next_cursor: null,
+        }),
+        ...Object.fromEntries(
+          pulls.map((_, i) => [
+            `GET /api/v1/repos/acme/demo/pulls/${i + 1}/checks`,
+            json(200, CHECKS),
+          ]),
+        ),
+      }),
+    );
+    renderApp("/workspaces/acme/task-flow");
+    expect(await screen.findAllByRole("link", { name: /!1 Open.*CI: failing/ })).toHaveLength(2);
+    const paths = fake.requests.filter((r) => r.path.endsWith("/checks")).map((r) => r.path);
+    expect(paths.sort()).toEqual(
+      [1, ...Array.from({ length: 29 }, (_, i) => i + 3)]
+        .map((n) => `/api/v1/repos/acme/demo/pulls/${n}/checks`)
+        .sort(),
+    );
   });
 
   it("replaces cached head checks with live post-merge verification", async () => {

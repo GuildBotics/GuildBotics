@@ -6,6 +6,7 @@ import { dictionaries } from "../test/words";
 import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose, pickFromMenu } from "../test/mantine";
+import { applyChange } from "../query/events";
 import { ticketNamed } from "../views/ticket/Relations";
 import { card } from "./fixtures";
 
@@ -47,6 +48,44 @@ describe("ticket view", () => {
     await screen.findByText("Title of 1");
     expect(screen.queryByText("修復") !== null).toBe(repair);
   });
+  it("refreshes ticket details and linked PRs only on relevant changes", async () => {
+    const fake = fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: [
+          json(200, card("1", "ready")),
+          json(200, card("1", "ready", { title: "New title" })),
+        ],
+        [`GET ${TICKET}/pulls`]: [
+          EMPTY,
+          EMPTY,
+          json(200, {
+            items: [
+              {
+                url: `${window.location.origin}/workspaces/acme/repos/web/pulls/3`,
+                label: "!3",
+                title: "Fix login",
+                state: "open",
+                merged: false,
+              },
+            ],
+            next_cursor: null,
+          }),
+        ],
+      }),
+    );
+    const { client } = renderApp("/workspaces/acme/repos/demo/tickets/1");
+    await screen.findByText("Title of 1");
+    act(() => applyChange({ kind: "ticket", path: "acme/demo", id: "2" }, client));
+    act(() => applyChange({ kind: "repo", path: "acme/demo" }, client));
+    expect(fake.calls("GET", TICKET)).toHaveLength(1);
+    act(() => applyChange({ kind: "ticket", path: "ACME/Demo", id: "1" }, client));
+    await screen.findByText("New title");
+    expect(fake.calls("GET", `${TICKET}/comments`)).toHaveLength(2);
+    act(() => applyChange({ kind: "pull", path: "acme/web", id: "3" }, client));
+    expect(await screen.findByText("acme/web !3 Fix login")).toBeVisible();
+    expect(fake.calls("GET", TICKET)).toHaveLength(2);
+  });
+
   it("shows the system avatar for the author of a repair ticket", async () => {
     fakeApi(
       ticketRoutes({

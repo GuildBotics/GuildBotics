@@ -1,6 +1,4 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useHubStatus } from "../../HubStatus";
-import { act, fireEvent, renderHook, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, within } from "@testing-library/react";
 import { it, expect, vi } from "vitest";
 import { fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
 
@@ -52,43 +50,40 @@ it.each([true, false])(
   },
 );
 
-it("polls Hub status faster during maintenance", async () => {
+it("switches to two-second polling while the maintenance banner is shown", async () => {
   vi.useFakeTimers();
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  let operation: unknown = null;
-  const calls = fakeApi({
-    "GET /-/guildbotics/api/hub-status": () => json(200, { operation }),
+  const path = "/-/guildbotics/api/hub-status";
+  const idle = json(200, { operation: null });
+  const fake = fakeApi({
+    "GET /api/v1/session": json(200, SESSION),
+    "GET /api/v1/workspaces": json(200, { items: [], next_cursor: null }),
+    "GET /api/v1/members": json(200, { items: [], next_cursor: null }),
+    [`GET ${path}`]: [
+      idle,
+      json(200, {
+        operation: {
+          kind: "update",
+          phase: "draining",
+          since: "one",
+          waiting: { runs: 3, ci_jobs: 2 },
+        },
+      }),
+      idle,
+    ],
   });
-  try {
-    renderHook(() => useHubStatus(), {
-      wrapper: ({ children }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      ),
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1);
-    });
-    expect(calls.requests).toHaveLength(1);
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(29999);
-    });
-    expect(calls.requests).toHaveLength(2);
-    operation = { kind: "update", phase: "preparing" };
-    await act(async () => {
-      client.setQueryData(["hub-status"], { operation });
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(calls.requests).toHaveLength(3);
-    operation = null;
-    await act(async () => {
-      client.setQueryData(["hub-status"], { operation });
-      await vi.advanceTimersByTimeAsync(2000);
-    });
-    expect(calls.requests).toHaveLength(3);
-  } finally {
-    client.clear();
-    vi.useRealTimers();
-  }
+  renderApp("/");
+  const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const reads = () => fake.calls("GET", path).length;
+  await advance(29000);
+  expect(reads()).toBe(1);
+  await advance(1500);
+  expect(reads()).toBe(2);
+  expect(screen.getByText(/3 running tasks and 2 CI jobs/)).toBeVisible();
+  await advance(2000);
+  expect(reads()).toBe(3);
+  expect(screen.queryByText(/3 running tasks/)).not.toBeInTheDocument();
+  await advance(2000);
+  expect(reads()).toBe(3);
 });
 
 it("reports a release check without showing the installed build as a failed update", async () => {

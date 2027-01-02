@@ -4,11 +4,18 @@ import { renderMarkdown } from "./markdown";
 describe("shared Markdown rendering", () => {
   it("preserves GFM and Mermaid source while excluding executable HTML", () => {
     const html = renderMarkdown(
-      "# Heading\n\n**bold**\n\n```mermaid\ngraph TD; A-->B\n```\n\n<script>alert(1)</script>\n\n[x](javascript:alert(1))",
+      "# Heading\n\n**bold** and `inline`\n\n```mermaid\ngraph TD; A[<b>a</b>]-->B\n```\n\n```ts\nconst x = 1;\n```\n\n<script>alert(1)</script>\n\n[x](javascript:alert(1))",
     );
     expect(html).toContain("<h1>Heading</h1>");
     expect(html).toContain("<strong>bold</strong>");
-    expect(html).toContain('data-mermaid=""');
+    const body = document.createElement("div");
+    body.innerHTML = html;
+    expect(body.querySelector("p code")).toHaveTextContent("inline");
+    expect(body.querySelector("pre[data-mermaid] code")).toHaveTextContent(
+      "graph TD; A[<b>a</b>]-->B",
+    );
+    expect(body.querySelector("pre:not([data-mermaid]) code")).toHaveTextContent("const x = 1;");
+    expect(body.querySelector("b")).toBeNull();
     expect(html).not.toMatch(/<script|javascript:/);
   });
 

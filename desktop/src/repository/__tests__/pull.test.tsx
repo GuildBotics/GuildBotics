@@ -30,7 +30,7 @@ it("keeps the server's queue order and reloads it when another PR changes priori
     runner: null,
   });
   let checks = [queued("z-first"), queued("a-second")];
-  fakeApi(pullRoutes({ [`GET ${P}/checks`]: () => json(200, { ...CHECKS, checks }) }));
+  const fake = fakeApi(pullRoutes({ [`GET ${P}/checks`]: () => json(200, { ...CHECKS, checks }) }));
   const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
   const region = await screen.findByRole("region", { name: "Checks" });
   const names = () =>
@@ -41,6 +41,81 @@ it("keeps the server's queue order and reloads it when another PR changes priori
   checks = [queued("a-second"), queued("z-first")];
   act(() => applyChange({ kind: "pull", path: "acme/other", id: "12" }, client));
   await waitFor(() => expect(names()).toEqual(["a-second", "z-first"]));
+  act(() => applyChange({ kind: "pull", path: "acme/demo", id: "4" }, client));
+  act(() => applyChange({ kind: "ticket", path: "acme/web", id: "99" }, client));
+  expect(fake.calls("GET", P)).toHaveLength(1);
+});
+
+it("refreshes both the PR and checks when a notification has no path", async () => {
+  const fake = fakeApi(
+    pullRoutes({ [`GET ${P}`]: [json(200, pull()), json(200, pull({ title: "Changed" }))] }),
+  );
+  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  await screen.findByRole("heading", { name: "!3 Fix login" });
+  act(() => applyChange({ kind: "upstream" }, client));
+  await screen.findByRole("heading", { name: "!3 Changed" });
+  expect(fake.calls("GET", `${P}/checks`)).toHaveLength(2);
+});
+
+it("rechecks landing after a change to an ancestor of a linked ticket in another repository", async () => {
+  const tickets = [{ url: card("1", "ready", { repository: "acme/web" }).url, closes: true }];
+  const blocked = landing({
+    next: "conditions",
+    blockers: [{ code: "unanswered", message: "", jobs: [], files: [] }],
+  });
+  fakeApi(
+    pullRoutes({
+      [`GET ${P}`]: [
+        json(200, pull({ tickets, landing: blocked })),
+        json(200, pull({ tickets, landing: landing({ next: "owner_merge" }) })),
+      ],
+    }),
+  );
+  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  expect(await screen.findByRole("button", { name: "Merge" })).toBeDisabled();
+  act(() => applyChange({ kind: "ticket", path: "acme/web", id: "99" }, client));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Merge" })).toBeEnabled());
+});
+
+it("refreshes a PR after a push without reloading the unchanged diff", async () => {
+  const fake = fakeApi(
+    pullRoutes({
+      [`GET ${P}`]: [json(200, pull()), json(200, pull({ base_sha: NEW_HEAD, title: "Rebased" }))],
+    }),
+  );
+  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  await waitFor(() => expect(fake.calls("GET", `${P}/files`)).toHaveLength(1));
+  act(() => applyChange({ kind: "repo", path: "acme/demo" }, client));
+  await screen.findByRole("heading", { name: "!3 Rebased" });
+  expect(fake.calls("GET", `${P}/files`)).toHaveLength(1);
+});
+
+it("leaves a failed PR read alone when a check changes", async () => {
+  const fake = fakeApi(pullRoutes({ [`GET ${P}`]: apiError(404, "not_found", "PR not found.") }));
+  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  await screen.findByText(/PR not found/);
+  await act(async () => applyChange({ kind: "check", path: "acme/demo", id: HEAD }, client));
+  expect(fake.calls("GET", P)).toHaveLength(1);
+});
+
+it("reads landing again when a check finishes before the PR first loads", async () => {
+  let answer!: (value: ReturnType<typeof json>) => void;
+  const fake = fakeApi(
+    pullRoutes({
+      [`GET ${P}`]: [
+        () =>
+          new Promise<ReturnType<typeof json>>((resolve) => {
+            answer = resolve;
+          }),
+        json(200, pull({ title: "After checks" })),
+      ],
+    }),
+  );
+  const { client } = renderApp("/workspaces/acme/repos/demo/pulls/3");
+  await waitFor(() => expect(fake.calls("GET", P)).toHaveLength(1));
+  act(() => applyChange({ kind: "check", path: "acme/demo", id: HEAD }, client));
+  await act(async () => answer(json(200, pull())));
+  expect(await screen.findByRole("heading", { name: "!3 After checks" })).toBeVisible();
 });
 
 describe.each(["en", "ja"] as const)("base branch guidance (%s)", (language) => {
@@ -2716,17 +2791,16 @@ describe("pull request review", () => {
     });
     const first = [attempt(1, "completed", "failure")];
     let answer!: (value: ReturnType<typeof json>) => void;
-    let calls = 0;
-    fakeApi(
+    const job = "/api/v1/repos/acme/demo/jobs/att_1";
+    const fake = fakeApi(
       pullRoutes({
-        "GET /api/v1/repos/acme/demo/jobs/att_1/attempts": () => {
-          calls += 1;
-          return calls === 1
-            ? new Promise<ReturnType<typeof json>>((resolve) => {
-                answer = resolve;
-              })
-            : json(200, [...first, attempt(2, "queued", null)]);
-        },
+        [`GET ${job}/attempts`]: [
+          () =>
+            new Promise<ReturnType<typeof json>>((resolve) => {
+              answer = resolve;
+            }),
+          json(200, [...first, attempt(2, "queued", null)]),
+        ],
       }),
     );
     const user = userEvent.setup();
@@ -2748,7 +2822,8 @@ describe("pull request review", () => {
     expect(within(drawer).getByText("Attempt 1 of 2")).toBeInTheDocument();
     // No further reads follow, one per change.
     await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
-    expect(calls).toBe(2);
+    expect(fake.calls("GET", `${job}/attempts`)).toHaveLength(2);
+    expect(fake.calls("GET", `${job}/log`)).toHaveLength(1);
   });
 
   it("shows a job's details when its attempts cannot be read", async () => {
