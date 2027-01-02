@@ -735,8 +735,10 @@ func TestRunnerKeepsTheLatestCacheOfEachJobWithinTheLimit(t *testing.T) {
 		path := landPath(w.World, number)
 		w.Want(http.StatusOK, "POST", path+"/merge", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
 	}
-	if !w.once(e) || !w.once(e) {
-		t.Fatal("a job did not run")
+	for range 2 {
+		if !w.once(e) {
+			t.Fatal("a job did not run")
+		}
 	}
 	merge(1)
 	settled(2, 2)

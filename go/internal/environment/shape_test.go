@@ -102,13 +102,6 @@ func commandFacts(t *testing.T, made *Shape) wire.CommandFactsJson {
 	return facts
 }
 
-func must[T any](value T, err error) T {
-	if err != nil {
-		panic(err)
-	}
-	return value
-}
-
 func TestWhatIsNotThereIsNotMounted(t *testing.T) {
 	t.Parallel()
 	m := newShapeMachine(t)
