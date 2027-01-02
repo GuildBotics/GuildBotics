@@ -6,7 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"guildbotics/go/internal/branvil"
 	bt "guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
 )
 
@@ -272,21 +274,56 @@ cache={paths=["target"]}
 	}
 }
 
-func TestNewHeadPrioritizesPreviousBranchFailureOverNewAndPassingJobs(t *testing.T) {
+func failMainJob(t *testing.T, runners []*bt.Runner, head string) {
+	t.Helper()
+	for i := range 4 {
+		r := runners[i%2]
+		finishOK(t, r, nextHead(t, r, head), "failure")
+	}
+}
+
+func TestNewHeadOrdersJobsByBranchHistoryAndDuration(t *testing.T) {
 	t.Parallel()
-	w := bt.NewWorld(t, nil)
-	r := bt.NewRunner(w, "worker")
-	w.PushChange("feature", ciPipelineFile, bt.Pipeline("pass", "fail"))
-	w.OpenPull("feature", []any{})
-	finishOK(t, r, claimed(t, r), "success")
-	finishOK(t, r, claimed(t, r), "failure")
-	head := w.PushChange("feature", ciPipelineFile, bt.Pipeline("pass", "new", "fail"))
-	for _, name := range []string{"fail", "new", "pass"} {
+	w := newCIWorld(t)
+	r := bt.NewRunner(w.World, "worker")
+	main := w.land("setup", nil, ciPipelineFile, bt.Pipeline("slow", "fail"))
+	finishOK(t, r, nextHead(t, r, main), "success")
+	failMainJob(t, []*bt.Runner{r, bt.NewRunner(w.World, "spare")}, main)
+	awaitVerification(w.World, main, "failed")
+
+	run := func(head, name, result string) {
+		t.Helper()
 		job := nextHead(t, r, head)
 		if got := job.S("job", "name"); got != name {
 			t.Fatalf("claimed %s, want %s", got, name)
 		}
-		finishOK(t, r, job, "success")
+		finishOK(t, r, job, result)
+	}
+	// A protected failure ties with a new job in pipeline order.
+	first := w.PushChange("feature", ciPipelineFile, bt.Pipeline("slow", "fast", "fail"))
+	w.OpenPull("feature", []any{})
+	run(first, "fast", "success")
+	run(first, "fail", "failure")
+	run(first, "slow", "success")
+
+	// Control the recorded durations independently of HTTP latency.
+	w.Stop()
+	bt.EditRecords(t, branvil.Layout(w.Data).DB(), store.CIAttempts, func(a map[string]any) {
+		if a["sha"] == first && a["conclusion"] == "success" {
+			a["started_at"] = "2026-01-01T00:00:00Z"
+			a["finished_at"] = "2026-01-01T00:00:01Z"
+			if a["job"].(map[string]any)["name"] == "slow" {
+				a["finished_at"] = "2026-01-01T00:00:10Z"
+			}
+		}
+	})
+	w.Restart()
+	r = bt.RunnerAt(t, w.URL, r.Token)
+	// Push both commits together so the immediate parent has no CI run.
+	w.Git("commit", "--allow-empty", "-qm", "unregistered change")
+	second := w.PushChange("feature", ciPipelineFile, bt.Pipeline("slow", "new", "fail", "fast"))
+	for _, name := range []string{"fail", "new", "fast", "slow"} {
+		run(second, name, "success")
 	}
 }
 
@@ -295,15 +332,8 @@ func TestMainRepairOvertakesHeldPullsAndReturnsWhenMergeFails(t *testing.T) {
 	w := newCIWorld(t)
 	runners := []*bt.Runner{bt.NewRunner(w.World, "first"), bt.NewRunner(w.World, "second")}
 	bad := w.land("broken", nil, ciPipelineFile, bt.Pipeline("test"))
-	failMain := func(head string) {
-		t.Helper()
-		for i := range 4 {
-			r := runners[i%2]
-			finishOK(t, r, nextHead(t, r, head), "failure")
-		}
-		awaitVerification(w.World, head, "failed")
-	}
-	failMain(bad)
+	failMainJob(t, runners, bad)
+	awaitVerification(w.World, bad, "failed")
 	var ticket string
 	bt.Eventually(t, "repair created", func() bool {
 		key := w.OK(w.RepoPath()+"/verification", w.Owner).N("repair", "number")
@@ -323,25 +353,71 @@ func TestMainRepairOvertakesHeldPullsAndReturnsWhenMergeFails(t *testing.T) {
 		}
 		return head, n
 	}
-	normal, _ := open("normal", []any{}, false)
-	approved, _ := open("approved", []any{}, true)
+	normal, first := open("normal", []any{}, false)
+	approved, last := open("approved", []any{}, true)
 	fix, n := open("repair", []any{map[string]any{"url": w.OK(ticket, w.Owner).S("url"), "closes": false}}, true)
 	for _, head := range []string{fix, normal, approved} {
 		finishOK(t, runners[0], nextHead(t, runners[0], head), "success")
 	}
-	w.Want(200, "PUT", ticket+"/board", w.Owner, map[string]any{"lane": "new"})
-	// A squash has its own verification, even though the head passed.
-	merged := w.Want(200, "POST", w.PullPath(n)+"/merge", w.Owner, map[string]any{"method": "squash", "expected_head": fix, "expected_base": bad}).S("merge_sha")
-	failMain(merged)
-	bt.Eventually(t, "linked failure returns repair to ready", func() bool {
-		if w.OK(ticket, w.Owner).S("lane") != "ready" {
-			return false
+	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": w.OK(w.RepoPath(), w.Owner).N("revision"), "required_approvals": 0, "hold_while_failing": false})
+	// Each squash has its own verification, even though the head passed.
+	merge := func(pull uint64, head, base string) string {
+		t.Helper()
+		return w.Want(200, "POST", w.PullPath(pull)+"/merge", w.Owner, map[string]any{"method": "squash", "expected_head": head, "expected_base": base}).S("merge_sha")
+	}
+	checkRepair := func(lane string, count int) []bt.J {
+		t.Helper()
+		// Verification queues the repair before the ticket is updated.
+		bt.Eventually(t, "repair processed", func() bool {
+			var pending [][]byte
+			if err := w.Service.App.Store.Read(func(r *store.Reader) error {
+				var err error
+				pending, err = r.PrefixKeys(store.RepairPending, nil)
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			return len(pending) == 0
+		})
+		if got := w.OK(ticket, w.Owner).S("lane"); got != lane {
+			t.Errorf("repair lane %s, want %s", got, lane)
 		}
-		for _, c := range w.OK(ticket+"/comments", w.Owner).Items("items") {
-			if strings.Contains(c.S("body"), fmt.Sprintf("!%d (linked here)", n)) && strings.Contains(c.S("body"), merged[:7]) {
-				return true
+		var reports []bt.J
+		for _, comment := range w.OK(ticket+"/comments", w.Owner).Items("items") {
+			if comment.Null("meta", "repair_hint") {
+				reports = append(reports, comment)
 			}
 		}
-		return false
-	})
+		if len(reports) != count {
+			t.Fatalf("repair reports %d, want %d", len(reports), count)
+		}
+		return reports
+	}
+	other := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "Ordinary work", "lane": "ready"})
+	w.Want(200, "PUT", ticket+"/board", w.Owner, map[string]any{"lane": "new"})
+	before := merge(first, normal, bad)
+	awaitVerification(w.World, before, "running")
+	merged := merge(n, fix, before)
+	failMainJob(t, runners, before)
+	awaitVerification(w.World, merged, "running")
+	checkRepair("new", 0)
+
+	failMainJob(t, runners, merged)
+	awaitVerification(w.World, merged, "failed")
+	report := checkRepair("ready", 1)[0]
+	cards := w.OK("/workspaces/acme/board/cards?lane=ready", w.Owner)
+	if got := keysOf(cards.At("items")); len(got) != 2 || got[0] != w.OK(ticket, w.Owner).S("key") || got[1] != other.S("key") {
+		t.Fatalf("expected repair first, got %v", got)
+	}
+	body := report.S("body")
+	if !strings.Contains(body, fmt.Sprintf("!%d (linked here)", n)) || !strings.Contains(body, merged[:7]) {
+		t.Fatalf("missing linked failure: %s", body)
+	}
+	w.Want(200, "PUT", ticket+"/board", w.Owner, map[string]any{"lane": "new"})
+	after := merge(last, approved, merged)
+	failMainJob(t, runners, after)
+	awaitVerification(w.World, after, "failed")
+	if checkRepair("new", 1)[0].S("id") != report.S("id") {
+		t.Fatal("linked failure report replaced")
+	}
 }

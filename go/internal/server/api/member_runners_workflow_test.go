@@ -144,6 +144,7 @@ type standIn struct {
 	unprepared bool
 	// unavailable is a machine that can start no microVM for now.
 	unavailable bool
+	obsolete    bool
 	lowMemory   bool
 }
 
@@ -166,6 +167,9 @@ func (r standIn) claimWithDisk(disk *ci.Disk) map[string]any {
 		Machine:    &ci.Machine{LogicalCPUs: 8, TotalMemoryMiB: 16384, AvailableMemoryMiB: 16384},
 		MemberRuns: &ci.MemberInventory{Snapshots: snapshots, Claude: r.claude, Checkouts: []string{}, Preparation: &ci.PreparationState{State: ci.PreparationReady}}}
 	report.Machine.Disk = disk
+	if r.obsolete {
+		report.Version = "obsolete"
+	}
 	if r.lowMemory {
 		report.Machine.AvailableMemoryMiB = 1
 	}
@@ -1214,6 +1218,37 @@ func TestRemoteFailureKeepsMaskedBootLogs(t *testing.T) {
 	fact := must(observability.NewRecorder(nil).Diagnostics(f.Workspace()).Event(id, "command.failed"))
 	if payload, _ := fact["payload"].(map[string]any); payload["message"] != "boot failed for ***\nruntime.log:\nconfig-3.yml /tmp/a/file 13 prefix_***_suffix ***" {
 		t.Errorf("remote failure: %v", payload)
+	}
+}
+
+func TestIncompatibleRunnerWithMoreSlotsDoesNotBlockMemberWork(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	current := enrollStandIn(t, s, "fixture-runner")
+	old := enrollStandIn(t, s, "other-runner")
+	old.obsolete = true
+	limits := s.Service.App.CISettings().Limits()
+	limits.MaxMemberRuns++
+	if err := s.Service.App.CISettings().SetLimits("other-runner", limits); err != nil {
+		t.Fatal(err)
+	}
+	id := receiptID(f)
+	if res := f.Call(t, "POST", runPath, map[string]any{"command": "functions/get_os_ui_language", "person": member, "request_id": id}); res.Status != http.StatusOK {
+		t.Fatalf("manual command: %d", res.Status)
+	}
+	until(t, "queued member run", f.MemberRuns.Waiting)
+	if got := old.claim()["work"]; got != "idle" {
+		t.Fatalf("incompatible runner received %v, want idle", got)
+	}
+	work := current.claim()
+	if work["work"] != "member" {
+		t.Fatal("compatible runner could not take the waiting command")
+	}
+	relay, _, _ := current.connect(work["claim"].(map[string]any))
+	current.finish(relay)
+	if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+		t.Fatalf("receipt %v", answer)
 	}
 }
 
