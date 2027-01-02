@@ -718,7 +718,7 @@ func (w *Worker) offered(ctx context.Context, id string, relay *memberrun.Relay,
 // execute stages the run's files, boots the member's microVM on them and
 // serves the Hub's commands until the Hub has the result.
 func (w *Worker) execute(ctx context.Context, id string, plan memberrun.Plan, archive []byte, relay *memberrun.Relay, incoming <-chan []byte) error {
-	files, err := ReceiveMemberRunFiles(w.root, archive)
+	files, err := receiveMemberRunFiles(w.root, archive)
 	if err != nil {
 		return err
 	}
@@ -829,7 +829,7 @@ func (w *Worker) execute(ctx context.Context, id string, plan memberrun.Plan, ar
 		Processes: commands,
 		Settle: func(reply wire.CommandReplyJson, err error) (wire.CommandReplyJson, error) {
 			// The Hub has the reply, a failure included, once it acknowledged it.
-			if files.SendResult(generated, reply, err, &usage, language, relay, acknowledged) != nil {
+			if files.sendResult(generated, reply, err, &usage, language, relay, acknowledged) != nil {
 				return wire.CommandReplyJson{}, &vm.Failure{Key: "cli.server.member_runner_interrupted", Runtime: true}
 			}
 			return reply, nil
@@ -866,16 +866,16 @@ func (s *MemberStop) VM() vm.Stop {
 	return vm.Stop{Cancelled: s.cancelled.Done(), Interrupted: s.interrupted.Done()}
 }
 
-// MemberRunFiles are a member run's files on the runner: those the Hub
+// memberRunFiles are a member run's files on the runner: those the Hub
 // staged (Staged) and those returned with the result (Returned), under Dir,
 // which Close removes. Artifacts names the run's artifacts in Returned, empty
 // for a run without any.
-type MemberRunFiles struct {
+type memberRunFiles struct {
 	Dir, Staged, Returned, Artifacts string
 }
 
-// ReceiveMemberRunFiles unpacks the run's staged files under root/runs.
-func ReceiveMemberRunFiles(root string, archive []byte) (*MemberRunFiles, error) {
+// receiveMemberRunFiles unpacks the run's staged files under root/runs.
+func receiveMemberRunFiles(root string, archive []byte) (*memberRunFiles, error) {
 	runs := filepath.Join(root, "runs")
 	if err := os.MkdirAll(runs, 0o755); err != nil {
 		return nil, err
@@ -884,7 +884,7 @@ func ReceiveMemberRunFiles(root string, archive []byte) (*MemberRunFiles, error)
 	if err != nil {
 		return nil, err
 	}
-	f := &MemberRunFiles{Dir: dir, Staged: filepath.Join(dir, "inputs"), Returned: filepath.Join(dir, "return")}
+	f := &memberRunFiles{Dir: dir, Staged: filepath.Join(dir, "inputs"), Returned: filepath.Join(dir, "return")}
 	for _, sub := range []string{f.Staged, f.Returned} {
 		if err = os.Mkdir(sub, 0o755); err != nil {
 			break
@@ -901,13 +901,13 @@ func ReceiveMemberRunFiles(root string, archive []byte) (*MemberRunFiles, error)
 }
 
 // Close removes the run's files.
-func (f *MemberRunFiles) Close() { _ = os.RemoveAll(f.Dir) }
+func (f *memberRunFiles) Close() { _ = os.RemoveAll(f.Dir) }
 
-// SendResult copies each generated tool state (source, target) into the
+// sendResult copies each generated tool state (source, target) into the
 // returned files and sends the result, without the artifacts when the files
 // are over what the Hub takes, then waits for the command reader to report
 // whether the Hub acknowledged it.
-func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, usage *sampling.Usage, language string,
+func (f *memberRunFiles) sendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, usage *sampling.Usage, language string,
 	relay *memberrun.Relay, acknowledged <-chan bool) error {
 	for _, pair := range generated {
 		if err := memberrun.CopyStateFile(pair[0], pair[1]); err != nil {

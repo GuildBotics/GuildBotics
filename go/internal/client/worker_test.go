@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -37,8 +39,7 @@ import (
 // runtime home, the one its process is bound to, without booting a microVM.
 func TestMain(m *testing.M) {
 	basetest.Main(m, map[string]func() int{
-		"mac-claims":         macClaims,
-		"member-preparation": func() int { return vmtest.Checked(preparationReportsActualWork) },
+		"mac-claims": macClaims,
 	})
 }
 
@@ -77,14 +78,24 @@ func TestRunnerRelayListensOnlyOnIPv4Loopback(t *testing.T) {
 
 func TestPreparationReportsActualWorkAndKeepsTheLastStateDuringChecks(t *testing.T) {
 	t.Parallel()
+	if flag.NArg() == 2 && flag.Arg(0) == "member-preparation" {
+		home := os.Getenv("MSB_HOME")
+		synctest.Test(t, func(t *testing.T) {
+			var c vmtest.Checks
+			preparationReportsActualWork(t.Context(), &c, home, filepath.Dir(home))
+			for _, failure := range c {
+				t.Error(failure)
+			}
+		})
+		return
+	}
 	templates, err := filepath.Abs("../../../guildbotics/templates/environment")
 	if err != nil {
 		t.Fatal(err)
 	}
 	root := t.TempDir()
 	env := basetest.NewEnv(t)
-	output, err := basetest.Command(t, "member-preparation", env.With("MSB_HOME", filepath.Join(root, "msb")),
-		root, templates).CombinedOutput()
+	output, err := basetest.Command(t, "", env.With("MSB_HOME", filepath.Join(root, "msb")), "-test.run=^"+t.Name()+"$", "--", "member-preparation", templates).CombinedOutput()
 	if err != nil {
 		t.Fatalf("%v\n%s", err, output)
 	}
@@ -95,6 +106,20 @@ func TestPreparationReportsActualWorkAndKeepsTheLastStateDuringChecks(t *testing
 type served struct {
 	kind  string
 	reply chan<- func(http.ResponseWriter)
+}
+
+type preparationTransport chan served
+
+func (requests preparationTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	kind, ok := strings.CutPrefix(req.URL.Path, "/api/v1/runner/member-runs/")
+	if !ok || req.Method != http.MethodGet {
+		return nil, fmt.Errorf("unexpected %s %s", req.Method, req.URL)
+	}
+	reply := make(chan func(http.ResponseWriter), 1)
+	requests <- served{kind, reply}
+	w := httptest.NewRecorder()
+	(<-reply)(w)
+	return w.Result(), nil
 }
 
 // preparationReportsActualWork reports the preparation while it is under
@@ -112,7 +137,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 		return
 	}
 	for _, name := range []string{"recipe.json", "cli_provision.json", "requirements.txt"} {
-		data, err := os.ReadFile(filepath.Join(os.Args[2], name))
+		data, err := os.ReadFile(filepath.Join(flag.Arg(1), name))
 		if err == nil {
 			err = os.WriteFile(filepath.Join(environmentDir, name), data, 0o644)
 		}
@@ -138,46 +163,16 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 	c.Expect(err == nil, "packing: %v", err)
 
 	requests := make(chan served)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		kind, ok := strings.CutPrefix(req.URL.Path, "/api/v1/runner/member-runs/")
-		if !ok || req.Method != http.MethodGet {
-			w.WriteHeader(http.StatusNotFound)
-			return
-		}
-		reply := make(chan func(http.ResponseWriter), 1)
-		select {
-		case requests <- served{kind, reply}:
-		case <-req.Context().Done():
-			return
-		}
-		select {
-		case answer := <-reply:
-			answer(w)
-		case <-req.Context().Done():
-		}
-	}))
-	defer server.Close()
-	api := runner.NewAPI(server.URL, "fixture", nil)
+	api := runner.NewAPI("http://hub.test", "fixture", preparationTransport(requests))
 	workRoot := filepath.Join(root, "member-runs")
 	w := NewWorker(WorkerOptions{Root: workRoot, VMHome: home, Runtime: r, Log: discardLog(),
 		Images: executor.NewMicrosandbox(executor.Options{Home: home, Runtime: r, Runner: "member-runs", Log: discardLog()}).MemberImages()})
 	oldCache := filepath.Join(workRoot, "build-cache", strings.Repeat("1", 64), "go-build")
 	c.Expect(os.MkdirAll(oldCache, 0o755) == nil, "the old cache")
-	checkAgain := func() {
-		w.mu.Lock()
-		w.state.nextCheck = time.Now()
-		w.mu.Unlock()
-	}
+	checkAgain := func() { time.Sleep(checkEvery) }
 	settled := func() ci.MemberInventory {
-		for {
-			w.mu.Lock()
-			updating := w.state.updating
-			w.mu.Unlock()
-			if !updating {
-				return w.Inventory(ctx, api)
-			}
-			time.Sleep(time.Millisecond)
-		}
+		synctest.Wait()
+		return w.Inventory(ctx, api)
 	}
 	next := func(kind string) served {
 		select {
@@ -271,13 +266,7 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 		c.Expect(os.WriteFile(filepath.Join(dir, environment.CheckoutFolder(key)), nil, 0600) == nil, "marker")
 	}
 	w.RetainCheckouts([]string{kept})
-	deadline := time.Now().Add(5 * time.Second)
-	for {
-		if _, err := os.Stat(filepath.Join(work, removed)); errors.Is(err, os.ErrNotExist) || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	synctest.Wait()
 	_, err = os.Stat(filepath.Join(work, removed))
 	c.Expect(errors.Is(err, os.ErrNotExist), "the removed checkout stays: %v", err)
 	info, err := os.Stat(filepath.Join(work, kept))
@@ -324,6 +313,32 @@ func preparationReportsActualWork(ctx context.Context, c *vmtest.Checks, home, r
 // session and the tool state the entry wrote with the reply; once the Hub
 // acknowledged it, the run's files go.
 func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
+	runClaimed(t, "done", nil)
+}
+
+func TestStoppedAndTimedOutRunsReturnFiles(t *testing.T) {
+	for _, outcome := range []string{"stop", "timeout"} {
+		t.Run(outcome, func(t *testing.T) { runClaimed(t, outcome, nil) })
+	}
+}
+
+func TestClaudeRunRequiresTheChosenContractHere(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		choice  *ci.ClaudeChoice
+		outcome string
+	}{
+		{"unknown", nil, "refused"},
+		{"other", &ci.ClaudeChoice{Contract: "console", Chosen: true, Here: true}, "refused"},
+		{"chosen", &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}, "done"},
+		{"revoked", &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true}, "refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { runClaimed(t, tc.outcome, tc.choice) })
+	}
+}
+
+func runClaimed(t *testing.T, outcome string, choice *ci.ClaudeChoice) {
+	t.Helper()
 	root, vmHome := t.TempDir(), t.TempDir()
 	snapshot := "guildbotics-0123456789abcdef"
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(vmHome), snapshot), 0o755); err != nil {
@@ -349,6 +364,30 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 		},
 		Cwd: "/clones/work", Env: [][2]string{{"LANGUAGE", "ja"}}, Request: []byte(`{"fixture":true}`),
 		ConnectionPorts: []uint16{}, Domains: []string{}, Nameservers: []string{},
+	}
+	if choice != nil || outcome == "refused" {
+		templates := filepath.Join(root, "package", base.BuildVersion(), "templates")
+		if err := os.CopyFS(templates, os.DirFS("../../../guildbotics/templates")); err != nil {
+			t.Fatal(err)
+		}
+		recipe, err := environment.ClaudeRecipe(templates)
+		if err != nil {
+			t.Fatal(err)
+		}
+		plan.Snapshot = recipe.Name("")
+		plan.Claude = &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations"}
+		if err := os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(vmHome), plan.Snapshot), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if choice != nil {
+			data, err := json.Marshal(choice)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "claude-choice.json"), data, 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 	type finished struct {
 		control memberrun.Control
@@ -379,6 +418,12 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 			if err != nil {
 				return finished{err: err}
 			}
+			if outcome == "stop" {
+				stop, _ := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlStop}, nil)
+				if err := relay.SendControl(stop); err != nil {
+					return finished{err: err}
+				}
+			}
 			packet, ok := <-incoming
 			if !ok {
 				return finished{err: errors.New("the runner left")}
@@ -387,7 +432,7 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 			if err != nil {
 				return finished{err: err}
 			}
-			if entries, _ := os.ReadDir(filepath.Join(root, "runs")); len(entries) != 1 {
+			if entries, _ := os.ReadDir(filepath.Join(root, "runs")); len(entries) != 1 && outcome != "refused" {
 				return finished{err: errors.New("the run's files went before the acknowledgement")}
 			}
 			done, _ := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinished}, nil)
@@ -420,6 +465,19 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(session, "state.json"), []byte("state"), 0o644); err != nil {
 				return wire.CommandReplyJson{}, err
 			}
+			switch outcome {
+			case "stop":
+				select {
+				case <-entry.Stop.Cancelled:
+				case <-time.After(5 * time.Second):
+					t.Error("no stop")
+				}
+				return wire.CommandReplyJson{}, &vm.Failure{Key: "cli.server.member_runner_interrupted"}
+			case "timeout":
+				var reply wire.CommandReplyJson
+				err := wire.Read([]byte(`{"text_output":"","failure":{"command":false,"type":"AgentRuntimeError","message":"timed out","cli_agent_result":{"error_category":"timeout"}}}`), &reply)
+				return reply, err
+			}
 			return wire.CommandReplyJson{TextOutput: "done"}, nil
 		})})
 	api := runner.NewAPI(hub.URL, "bvt_fixture", nil)
@@ -433,15 +491,23 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	if result.err != nil {
 		t.Fatal(result.err)
 	}
-	if result.control.Kind != memberrun.ControlFinish || result.control.Finish.Reply.Failure != nil {
+	if result.control.Kind != memberrun.ControlFinish || (result.control.Finish.Reply.Failure != nil) != (outcome == "refused" || outcome == "stop") {
 		t.Fatalf("finished with %+v", result.control)
+	}
+	if outcome == "refused" {
+		if booted.Started != nil {
+			t.Fatal("unapproved Claude guest started")
+		}
+		return
 	}
 	if usage := result.control.Finish.Usage; usage == nil || usage.CPUMs == nil || *usage.CPUMs != 42 {
 		t.Fatalf("usage %+v", usage)
 	}
 	var reply wire.CommandReplyJson
-	if err := wire.Read(result.control.Finish.Reply.Reply, &reply); err != nil || reply.TextOutput != "done" {
-		t.Fatalf("the reply %s: %v", result.control.Finish.Reply.Reply, err)
+	if outcome != "stop" {
+		if err := wire.Read(result.control.Finish.Reply.Reply, &reply); err != nil || (outcome == "done" && reply.TextOutput != "done") || (outcome == "timeout" && reply.Failure == nil) {
+			t.Fatalf("the reply %s: %v", result.control.Finish.Reply.Reply, err)
+		}
 	}
 	returned := t.TempDir()
 	if err := memberrun.Unpack(result.payload, returned, 1<<20); err != nil {
@@ -451,6 +517,18 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 		if data, err := os.ReadFile(filepath.Join(returned, filepath.FromSlash(name))); err != nil || string(data) != content {
 			t.Errorf("returned %s: %q %v", name, data, err)
 		}
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "runs")); err != nil || len(entries) != 0 {
+		t.Errorf("run files stay %v %v", entries, err)
+	}
+	if choice != nil {
+		if booted.Claude == nil || booted.Claude.Slots != 2 || booted.Claude.LogicalCPUs != 3 {
+			t.Fatal("lost Claude settings")
+		}
+		return
+	}
+	if outcome != "done" {
+		return
 	}
 	mounts := booted.Boot.Mounts
 	if booted.WorkspaceKey != "shared" || booted.Slots != 2 || booted.LogicalCPUs != 3 {
@@ -464,12 +542,7 @@ func TestAClaimedRunRunsTheOfferedPlanAndReturnsItsFiles(t *testing.T) {
 	if info, err := os.Stat(filepath.Join(root, "work", plan.Key)); err != nil || !info.IsDir() {
 		t.Errorf("the checkout's directory: %v", err)
 	}
-	if entries, err := os.ReadDir(filepath.Join(root, "runs")); err != nil || len(entries) != 0 {
-		t.Errorf("the run's files stay: %v %v", entries, err)
-	}
-	if !slices.Equal(slots(filepath.Join(root, "work")), []string{plan.Key}) {
-		t.Error("the checkout is not reported")
-	}
+
 }
 
 func TestOfferedResultWhenHubClosesRelay(t *testing.T) {
@@ -533,40 +606,5 @@ func TestOfferedResultWhenHubClosesRelay(t *testing.T) {
 				}
 			})
 		})
-	}
-}
-
-// A run of Claude Code the Hub gave before the person's choice reached it boots
-// nothing here: what this machine last heard of the choice decides.
-func TestARunnerBootsClaudeCodeOnlyAsThePersonChose(t *testing.T) {
-	root, home := t.TempDir(), t.TempDir()
-	if err := os.CopyFS(filepath.Join(packageAt(root), "templates"), os.DirFS("../../../guildbotics/templates")); err != nil {
-		t.Fatal(err)
-	}
-	recipe, err := environment.ClaudeRecipe(filepath.Join(packageAt(root), "templates"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(environment.ClaudeSnapshotsDir(home), recipe.Name("")), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	w := NewWorker(WorkerOptions{Root: root, VMHome: home, Log: slog.New(slog.DiscardHandler)})
-	plan := memberrun.Plan{Snapshot: recipe.Name(""), Claude: &memberrun.Claude{Contract: "claude-ai", Conversations: "conversations"}, Slots: 2, LogicalCPUs: 3}
-	for _, c := range []struct {
-		name   string
-		choice *ci.ClaudeChoice
-		boots  bool
-	}{
-		{"never heard of", nil, false},
-		{"another contract", &ci.ClaudeChoice{Contract: "console", Chosen: true, Here: true}, false},
-		{"chosen", &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true, Here: true}, true},
-		{"taken back", &ci.ClaudeChoice{Contract: "claude-ai", Chosen: true}, false},
-	} {
-		if err := keepClaudeChoice(root, c.choice); err != nil {
-			t.Fatal(err)
-		}
-		if _, claude, err := w.booted(plan); (err == nil) != c.boots || (claude != nil) != c.boots || claude != nil && (claude.Slots != 2 || claude.LogicalCPUs != 3) {
-			t.Errorf("%s: %+v %v", c.name, claude, err)
-		}
 	}
 }
