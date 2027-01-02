@@ -13,6 +13,7 @@ import (
 	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -777,7 +778,7 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 		return wire.CommandReplyJson{}, commandFailure{err}
 	}
 	defer closeSession()
-	session.Inputs = s.inputs
+	session.Inputs, session.ArtifactsUnsaved = s.inputs, s.artifactsUnsaved
 	if s.resources != nil {
 		session.Resources = s.resources
 		s.resources.Runner = HubRunner
@@ -802,6 +803,21 @@ func (s *Started) run(ctx context.Context) (wire.CommandReplyJson, error) {
 	return environment.Run(ctx, guest, device, c, session, func(warning error) {
 		s.setting.Log.Warn(environment.Spoken(warning, s.language))
 	})
+}
+
+// artifactsUnsaved records on the run and in its trace that its artifacts
+// were not kept, which leaves the run's result as it is.
+func (s *Started) artifactsUnsaved(size environment.UnsavedArtifacts) {
+	c := s.command
+	payload := map[string]any{"bytes": size.Bytes, "entries": size.Entries, "max_bytes": size.MaxBytes, "max_entries": size.MaxEntries}
+	if err := s.setting.AppendEvidence(observability.OpenRunStore(c.Workspace), c.RunID, "artifacts_unsaved", payload); err != nil {
+		s.setting.Log.Warn("cannot record the unsaved artifacts", "error", err)
+	}
+	// Rounded up, so that a size over the limit never reads as the limit.
+	mib := func(bytes uint64) string { return strconv.FormatUint((bytes+1<<20-1)>>20, 10) }
+	s.trace.Person(c.PersonID).Command(s.label).Announced(nil).Event("command.artifacts_unsaved", map[string]any{
+		"message": base.T(s.language, "cli.server.member_artifacts_unsaved", "size", mib(size.Bytes), "max_size", mib(size.MaxBytes),
+			"entries", strconv.FormatUint(size.Entries, 10), "max_entries", strconv.FormatUint(size.MaxEntries, 10))})
 }
 
 // failedInEnvironment is a command's failure as the guest entry said: its

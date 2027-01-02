@@ -2,9 +2,18 @@ import { Anchor, Stack, Text } from "@mantine/core";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ErrorMessage } from "../repository/components/common";
-import { getRunFiles, runFileUrl } from "../api/client";
+import { getRunFiles, runFileUrl, type TraceRecord } from "../api/client";
+import { tracePresentationMessage } from "../tracePresentation";
 
-export function RunFiles({ traceId, finished }: { traceId: string; finished: boolean }) {
+export function RunFiles({
+  traceId,
+  finished,
+  records,
+}: {
+  traceId: string;
+  finished: boolean;
+  records: TraceRecord[];
+}) {
   const { t } = useTranslation();
   const files = useQuery({
     queryKey: ["run-files", traceId],
@@ -14,10 +23,20 @@ export function RunFiles({ traceId, finished }: { traceId: string; finished: boo
   });
   if (!finished) return null;
   if (files.error) return <ErrorMessage error={files.error} />;
-  if (!files.data || (!files.data.files.length && !files.data.oversized?.length)) return null;
+  // A resumed run keeps its trace: only its last attempt's notice holds.
+  const unsaved = records
+    .filter(({ type }) => type === "command.started" || type === "command.artifacts_unsaved")
+    .at(-1);
+  const notice =
+    unsaved?.type === "command.artifacts_unsaved"
+      ? tracePresentationMessage(t, unsaved.presentation)
+      : "";
+  if (!files.data || (!notice && !files.data.files.length && !files.data.oversized?.length))
+    return null;
   return (
     <Stack gap="xs">
       <Text size="sm">{t("commands.runFiles")}</Text>
+      {notice ? <Text size="sm">{notice}</Text> : null}
       {files.data.oversized?.map((path) => (
         <Text key={path} size="sm">
           {path}: {t("commands.runFileTooLarge")}

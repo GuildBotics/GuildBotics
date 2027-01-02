@@ -89,7 +89,9 @@ type Session struct {
 	// Settle takes the reply once the entry ends, before the microVM stops:
 	// the member window's accepted writes settle; nil answers it.
 	Settle Settle
-	Window Window
+	// ArtifactsUnsaved is told when the run's artifacts could not be kept.
+	ArtifactsUnsaved func(UnsavedArtifacts)
+	Window           Window
 	// Resolved is what the host resolved for the guest.
 	Resolved wire.ResolvedGuestJson
 	Mounts   []vm.Mount
@@ -108,6 +110,10 @@ type Window struct {
 	// Port is the window's port on the host, which the network reaches.
 	Port uint16
 }
+
+// UnsavedArtifacts is the size of a run's returned files, its artifacts and
+// sessions together, that kept its artifacts from being saved, and the limits.
+type UnsavedArtifacts struct{ Bytes, Entries, MaxBytes, MaxEntries uint64 }
 
 // Entry is the guest entry to run: the microVM it runs in, and the process.
 type Entry struct {
@@ -128,6 +134,8 @@ type Entry struct {
 	Processes *GuestProcesses
 	// Settle takes the reply before the microVM stops; nil answers it.
 	Settle Settle
+	// ArtifactsUnsaved is the session's; nil tells no one.
+	ArtifactsUnsaved func(UnsavedArtifacts)
 	// Lent is what the host session lends the microVM, which a guest on
 	// another machine reaches only through the host: its ports and the
 	// guest paths of its mounts. Shareable are the guest paths of the
@@ -242,10 +250,11 @@ func Run(ctx context.Context, guest Guest, host Host, c Command, s Session, warn
 		Processes: s.Processes,
 		// The microVM goes on running the member window's processes until
 		// the writes it accepted before the entry ended have settled.
-		Settle:     s.Settle,
-		LentPorts:  s.Ports,
-		LentMounts: lentMounts(s.Mounts),
-		Shareable:  l.ShareableReadonly,
+		Settle:           s.Settle,
+		ArtifactsUnsaved: s.ArtifactsUnsaved,
+		LentPorts:        s.Ports,
+		LentMounts:       lentMounts(s.Mounts),
+		Shareable:        l.ShareableReadonly,
 	})
 }
 

@@ -20,7 +20,6 @@ import (
 	"github.com/google/uuid"
 
 	"guildbotics/go/internal/base"
-	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/protocol/memberrun"
 	"guildbotics/go/internal/server/ops/commands"
@@ -29,8 +28,6 @@ import (
 )
 
 const (
-	// returnedLimit is the most a runner's returned files unpack to.
-	returnedLimit = 256 << 20
 	// stopGrace is how long a stopped runner has to return the result.
 	stopGrace = 60 * time.Second
 	// interruptGrace is how long an interrupted entry has to reply before
@@ -230,7 +227,7 @@ func (g *remote) bridge(ctx context.Context, e environment.Entry, jobs *environm
 	if err != nil {
 		return err
 	}
-	if err := g.acceptResult(packet, e.Usage, outputs, restored, relay); err != nil {
+	if err := g.acceptResult(packet, e, outputs, restored, relay); err != nil {
 		return err
 	}
 	return ctx.Err()
@@ -269,13 +266,13 @@ func (g *remote) offer(e environment.Entry, mounts []memberrun.Mount, staged str
 
 // acceptResult takes the runner's result while the lease holds: its files
 // go back to their places on the Hub, and the runner is told.
-func (g *remote) acceptResult(packet []byte, usage *sampling.Usage, outputs []output, restored *RestoredFiles, relay *memberrun.Relay) error {
+func (g *remote) acceptResult(packet []byte, e environment.Entry, outputs []output, restored *RestoredFiles, relay *memberrun.Relay) error {
 	result, archive, err := finishResult(g.lease, g.log, packet)
 	if err != nil {
 		return err
 	}
-	if usage != nil && result.Usage != nil {
-		*usage = *result.Usage
+	if e.Usage != nil && result.Usage != nil {
+		*e.Usage = *result.Usage
 	}
 	if len(archive) > 0 {
 		received, err := os.MkdirTemp(filepath.Join(g.staging.data, "run"), "member-returned-")
@@ -283,7 +280,7 @@ func (g *remote) acceptResult(packet []byte, usage *sampling.Usage, outputs []ou
 			return transferFailed(g.log, err)
 		}
 		defer os.RemoveAll(received)
-		if err := memberrun.Unpack(archive, received, returnedLimit); err != nil {
+		if err := memberrun.Unpack(archive, received, memberrun.ReturnedLimit); err != nil {
 			return transferFailed(g.log, err)
 		}
 		for _, out := range outputs {
@@ -294,6 +291,10 @@ func (g *remote) acceptResult(packet []byte, usage *sampling.Usage, outputs []ou
 				}
 			}
 		}
+	}
+	if size := result.ArtifactsUnsaved; size != nil && e.ArtifactsUnsaved != nil {
+		e.ArtifactsUnsaved(environment.UnsavedArtifacts{Bytes: size.Bytes, Entries: size.Entries,
+			MaxBytes: memberrun.ReturnedLimit, MaxEntries: memberrun.MaxArchiveEntries})
 	}
 	finished, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinished}, nil)
 	if err != nil {
@@ -389,7 +390,7 @@ func (c *captures) store(out *output, archive []byte) error {
 			return err
 		}
 		defer os.RemoveAll(received)
-		if err := memberrun.Unpack(archive, received, returnedLimit); err != nil {
+		if err := memberrun.Unpack(archive, received, memberrun.ReturnedLimit); err != nil {
 			return err
 		}
 		if !c.lease.Admitted(c.lease.Runner(), claim.Lease) {

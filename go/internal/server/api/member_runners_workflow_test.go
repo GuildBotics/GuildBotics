@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json/v2"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -25,10 +26,12 @@ import (
 	"guildbotics/go/internal/base/sampling"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/client"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/protocol/memberrun"
+	ciapi "guildbotics/go/internal/runner"
 	"guildbotics/go/internal/runner/ci"
 	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/commands"
@@ -568,6 +571,91 @@ func TestARunnersResultCannotWriteOutsideTheRunsFiles(t *testing.T) {
 		}
 	}
 	stopScheduler(t, f, true)
+}
+
+// A run's artifacts over what the Hub takes are left out, and the run says
+// so: it ends as it replied, its session returns for the next run, and the
+// artifacts within the limits are saved.
+func TestOnlyArtifactsOverTheLimitAreLeftOutOfARunnersResult(t *testing.T) {
+	t.Parallel()
+	f, s, _ := memberRunFixture(t, nil)
+	remoteRunners(t, s)
+	runner := enrollStandIn(t, s, "fixture-runner")
+	replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: agent\n---\nReport.\n")
+	home := t.TempDir()
+	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), runner.tools))
+	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(home), recipe.Name("")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, over := range []bool{false, true} {
+		session := fmt.Sprintf("rollout-over-%t.jsonl", over)
+		worker := client.NewWorker(client.WorkerOptions{Root: t.TempDir(), VMHome: home, Log: slog.New(slog.DiscardHandler),
+			Guest: envtest.Guest(func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				for _, m := range e.Boot.Mounts {
+					var err error
+					switch m.Guest {
+					case e.Process.Cwd:
+						report := filepath.Join(m.Host, "report.bin")
+						if err = os.WriteFile(report, []byte("report"), 0o644); err == nil && over {
+							// A sparse file: none of its size is written.
+							err = os.Truncate(report, 256<<20+1)
+						}
+					case environment.GuestHome + "/.codex/sessions":
+						err = os.WriteFile(filepath.Join(m.Host, session), []byte("conversation"), 0o644)
+					}
+					if err != nil {
+						return wire.CommandReplyJson{}, err
+					}
+				}
+				return wire.CommandReplyJson{TextOutput: "ok"}, nil
+			})})
+		id := receiptID(f)
+		if response := f.Call(t, "POST", runPath, map[string]any{"command": "report", "person": member, "request_id": id}); response.Status != http.StatusOK {
+			t.Fatalf("%d %s", response.Status, response.Body)
+		}
+		var claim ci.MemberClaim
+		if err := json.Unmarshal(must(json.Marshal(runner.claimMemberRun())), &claim); err != nil {
+			t.Fatal(err)
+		}
+		if err := worker.Run(t.Context(), ciapi.NewAPI(s.URL, runner.token, nil), claim); err != nil {
+			t.Fatal(err)
+		}
+		if answer := awaitReceipt(t, f, id); answer["status"] != float64(http.StatusOK) {
+			t.Fatalf("over=%t: receipt %v", over, answer)
+		}
+		run := finished(t, f, claim.ID)
+		if run.Status != observability.Succeeded {
+			t.Fatalf("over=%t: ended %s", over, run.Status)
+		}
+		if data, err := os.ReadFile(filepath.Join(f.Data(), "agent_environment", "codex", ".codex", "sessions", session)); err != nil || string(data) != "conversation" {
+			t.Errorf("over=%t: session %q %v", over, data, err)
+		}
+		var files []any
+		until(t, "the run's files are listed", func() bool {
+			listed := f.Call(t, "GET", api.Prefix+"/diagnostics/traces/"+claim.ID+"/files", nil).JSON(t)
+			files = listed["files"].([]any)
+			return listed["pending"] == false
+		})
+		trace := diagnosticTrace(t, f, claim.ID)
+		notice := slices.IndexFunc(trace, func(r map[string]any) bool { return r["type"] == "command.artifacts_unsaved" })
+		if !over {
+			if !reflect.DeepEqual(files, []any{"report.bin"}) || notice >= 0 || len(run.ProviderEvidence) != 0 {
+				t.Errorf("within the limits: %v %v %v", files, trace, run.ProviderEvidence)
+			}
+			continue
+		}
+		if len(files) != 0 || notice < 0 || len(run.ProviderEvidence) != 1 {
+			t.Fatalf("over the limits: %v %v %v", files, trace, run.ProviderEvidence)
+		}
+		shown := trace[notice]["presentation"].(map[string]any)
+		if message := fmt.Sprint(shown["message"]); shown["tone"] != "warning" || !strings.Contains(message, "257 MiB") || !strings.Contains(message, "256 MiB") {
+			t.Errorf("shown %v", shown)
+		}
+		evidence := run.ProviderEvidence[0].(map[string]any)
+		if size := evidence["payload"].(map[string]any); evidence["type"] != "artifacts_unsaved" || fmt.Sprint(size["max_bytes"]) != strconv.Itoa(256<<20) {
+			t.Errorf("recorded %v", evidence)
+		}
+	}
 }
 
 func (r standIn) finish(relay *memberrun.Relay) {
