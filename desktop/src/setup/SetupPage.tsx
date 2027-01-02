@@ -3195,7 +3195,13 @@ function MembersSection({
   });
   // Only a newly opened form takes the query's values. Background refreshes
   // compare revisions below and leave all unsaved fields in place.
-  if (mode === "edit" && memberRead === null && currentMember.data && !currentMember.isFetching) {
+  if (
+    mode === "edit" &&
+    memberRead === null &&
+    currentMember.isSuccess &&
+    currentMember.data &&
+    !currentMember.isFetching
+  ) {
     setMemberRead(readOf(currentMember.data));
     fillFormFromMember(currentMember.data);
   }
@@ -3227,6 +3233,7 @@ function MembersSection({
       setMode("edit");
     },
   });
+  const memberReadError = mode === "edit" && (memberConfigMutation.error ?? currentMember.error);
   const memberLoading = memberConfigMutation.isPending || (mode === "edit" && memberRead === null);
   const defaultPersonMutation = useMutation({
     mutationFn: (personId: string) => updateDefaultPerson(personId),
@@ -3455,8 +3462,9 @@ function MembersSection({
       // Empty provider messages still block saving while the panel explains a transient state.
       messages: Object.values(accountErrors[provider.name]),
     })),
-  ].filter((group) => group.messages.length > 0);
-  const canSubmit = configDir.trim().length > 0 && validationGroups.length === 0;
+  ].filter((group) => !memberLoading && group.messages.length > 0);
+  const canSubmit =
+    !memberReadError && configDir.trim().length > 0 && validationGroups.length === 0;
   const addChatChannel = () => {
     const channel = chatChannelInput.trim();
     if (!channel) {
@@ -3797,6 +3805,9 @@ function MembersSection({
           )}
           {advancedLoadFailed && <Refusal>{t("setup.intelligence.loadAdvancedError")}</Refusal>}
           {mode === "edit" && saveAlert}
+          {memberReadError && (
+            <ErrorMessage title={t("setup.members.loadError")} error={memberReadError} />
+          )}
           <div className="member-validation">
             {validationGroups.length > 0 && (
               <Alert
@@ -3819,15 +3830,8 @@ function MembersSection({
             )}
           </div>
         </Stack>
-        {!memberRead &&
-        formMode === "edit" &&
-        (memberConfigMutation.error || currentMember.error) ? (
-          <ErrorMessage
-            title={t("setup.members.loadError")}
-            error={memberConfigMutation.error ?? currentMember.error}
-          />
-        ) : formMode === "edit" && !memberRead ? (
-          <Loading />
+        {formMode === "edit" && !memberRead ? (
+          !memberReadError && <Loading />
         ) : (
           <>
             <Text size="xs" c="dimmed">

@@ -111,6 +111,7 @@ import {
   getTraceDetail,
   getTraces,
   getTranscriptSettings,
+  ApiRequestError,
   dismissSystemAlert,
   memberAvatarUrl,
   resetChatReceiveState,
@@ -658,7 +659,14 @@ function SystemAlertBand() {
                 {actions.includes("diagnostics") &&
                   diagnostics.variables === alert.id &&
                   diagnosticsResult}
-                {dismissFailed && <Refusal>{t("systemAlerts.actions.dismissFailed")}</Refusal>}
+                {dismissFailed && (
+                  <Refusal>
+                    {dismiss.error instanceof ApiRequestError &&
+                    dismiss.error.code === "alert_state_unreadable"
+                      ? dismiss.error.message
+                      : t("systemAlerts.actions.dismissFailed")}
+                  </Refusal>
+                )}
               </Stack>
             )}
           </AlertBand>
@@ -698,6 +706,9 @@ export function systemAlertCopy(
   providers: ProviderOption[] = [],
   displayName?: string,
 ) {
+  if (alert.code === "alert_state_unreadable" && alert.reason) {
+    return { title: alert.reason, detail: undefined };
+  }
   const title = t(`systemAlerts.codes.${alert.code}`, {
     person: displayName?.trim() || alert.person_id || t("systemAlerts.unknownMember"),
     command: alert.command || t("systemAlerts.unknownCommand"),
@@ -3148,7 +3159,10 @@ function TranscriptSettingsPanel() {
   const [retentionDraft, setRetentionDraft] = useState<number | string | null>(null);
   const detail = detailDraft ?? settings.data?.detail ?? "standard";
   const retentionDays = retentionDraft ?? settings.data?.retention_days ?? 30;
-  const dirty = detail !== settings.data?.detail || retentionDays !== settings.data?.retention_days;
+  const dirty =
+    Boolean(settings.data?.read_error) ||
+    detail !== settings.data?.detail ||
+    retentionDays !== settings.data?.retention_days;
   const mutation = useMutation({
     mutationFn: updateTranscriptSettings,
     onSuccess: (data) => {
@@ -3187,6 +3201,7 @@ function TranscriptSettingsPanel() {
       />
       {settings.isPending ? <Loading /> : null}
       {settings.error ? <ErrorMessage error={settings.error} /> : null}
+      {settings.data?.read_error && <ErrorMessage message={settings.data.read_error} />}
       {mutation.error ? <ErrorMessage error={mutation.error} /> : null}
       {mutation.isSuccess && !dirty ? <Notice>{t("diagnostics.saved")}</Notice> : null}
       {settings.data ? (

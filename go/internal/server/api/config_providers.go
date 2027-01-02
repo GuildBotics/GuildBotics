@@ -160,7 +160,7 @@ func (a *API) slackSetupError(w http.ResponseWriter, r *http.Request, err error)
 			strings.HasSuffix(filepath.ToSlash(file.Path), "/"+setup.ProjectFile) {
 			code = "project_config_invalid"
 		}
-		refuse(w, r, &commands.Refusal{Status: 400, Code: code, Reason: file.Error(), Context: map[string]any{"path": file.Path}})
+		refuse(w, r, &commands.Refusal{Status: 400, Code: code, Reason: base.RecordDecodeError(language(r), file.Path, file.Err).Error(), Context: map[string]any{"path": file.Path}})
 		return
 	}
 	a.setupError(w, r, err)

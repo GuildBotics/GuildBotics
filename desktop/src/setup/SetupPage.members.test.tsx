@@ -47,6 +47,21 @@ describe("MembersSection", () => {
     await i18n.changeLanguage("en");
   });
 
+  it("blocks saving a cached member when its settings become unreadable", async () => {
+    const user = userEvent.setup();
+    routes[paths.member] = json(200, memberConfigDetail());
+    renderSetupPage("/setup?section=members");
+    const edit = await screen.findByRole("button", { name: /^Edit / });
+    await user.click(edit);
+    await screen.findByLabelText("Display name");
+    await user.click(edit);
+    const message = "Cannot read team/members/alice/identity.yml (invalid YAML)";
+    routes[paths.member] = json(400, { code: "member_config_invalid", message });
+    await user.click(edit);
+    expect(await screen.findByText(message)).toBeVisible();
+    expect(screen.getByRole("button", { name: t("setup.members.saveButton") })).toBeDisabled();
+  });
+
   it("names missing Basic fields beside Save from another tab", async () => {
     const user = userEvent.setup();
     routes[paths.member] = json(200, memberConfigDetail({ person_name: "" }));

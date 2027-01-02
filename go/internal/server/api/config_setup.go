@@ -271,10 +271,12 @@ func (a *API) readMember(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	view, err := service.ReadMember(r.PathValue("name"))
-	if err == nil {
-		view["config_dir"] = configDir(root)
+	if err != nil {
+		a.slackSetupError(w, r, err)
+		return
 	}
-	a.setupReply(w, r, view, err)
+	view["config_dir"] = configDir(root)
+	reply(w, 200, view)
 }
 
 func (a *API) removeMember(w http.ResponseWriter, r *http.Request) {

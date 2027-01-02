@@ -3,6 +3,7 @@ package setup
 import (
 	"encoding/json/v2"
 	"errors"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"regexp"
@@ -96,7 +97,7 @@ func directoryName(id string) error {
 	return nil
 }
 
-func memberDirs(view config.View, file string) ([]string, error) {
+func memberDirs(view config.View) ([]string, error) {
 	entries, err := view.ReadDir(membersDir)
 	if err != nil {
 		return nil, err
@@ -104,20 +105,30 @@ func memberDirs(view config.View, file string) ([]string, error) {
 	found := []string{}
 	for _, entry := range entries {
 		if entry.IsDir() && config.ValidMemberDirectoryName(entry.Name()) {
-			snapshot, err := view.ReadConfig(memberPath(entry.Name(), file))
-			if err != nil {
-				return nil, err
-			}
-			if snapshot != nil {
-				found = append(found, entry.Name())
-			}
+			found = append(found, entry.Name())
 		}
 	}
 	return found, nil
 }
 
+// A broken file still identifies a listed member. Only the editor needs
+// the full contents. Directory and unsafe path failures still propagate.
+func listedMemberFile(view config.View, name string) (map[string]any, error) {
+	snapshot, err := view.ReadConfig(name)
+	if err != nil {
+		if _, invalid := errors.AsType[*config.FileError](err); invalid || errors.Is(err, fs.ErrPermission) {
+			return map[string]any{}, nil
+		}
+		return nil, err
+	}
+	if snapshot == nil {
+		return nil, nil
+	}
+	return lenientMapping(snapshot), nil
+}
+
 func lenientMapping(snapshot *config.Snapshot) map[string]any {
-	m, _ := strictMapping(snapshot)
+	m, _ := snapshot.StrictMapping()
 	if m == nil {
 		return map[string]any{}
 	}
@@ -126,7 +137,7 @@ func lenientMapping(snapshot *config.Snapshot) map[string]any {
 
 func (s Setup) ListIdentities() ([]map[string]any, error) {
 	identityView := s.Repository.IdentityView()
-	names, err := memberDirs(identityView, "identity")
+	names, err := memberDirs(identityView)
 	if err != nil {
 		return nil, err
 	}
@@ -135,15 +146,17 @@ func (s Setup) ListIdentities() ([]map[string]any, error) {
 		if !config.ValidPersonID(id) {
 			continue
 		}
-		identity, err := identityView.ReadConfig(memberPath(id, "identity"))
+		m, err := listedMemberFile(identityView, memberPath(id, "identity"))
 		if err != nil {
 			return nil, err
 		}
-		participation, err := s.Repository.ReadConfig(memberPath(id, "member"))
+		if m == nil {
+			continue
+		}
+		participation, err := listedMemberFile(s.Repository.View(), memberPath(id, "member"))
 		if err != nil {
 			return nil, err
 		}
-		m := lenientMapping(identity)
 		rows = append(rows, map[string]any{"person_id": id, "name": textAt(m, "name", ""), "person_type": textAt(m, "person_type", ""), "participating": participation != nil})
 	}
 	return rows, nil
@@ -151,23 +164,24 @@ func (s Setup) ListIdentities() ([]map[string]any, error) {
 
 func (s Setup) ListMembers() ([]map[string]any, error) {
 	view := s.Repository.View()
-	names, err := memberDirs(view, "member")
+	names, err := memberDirs(view)
 	if err != nil {
 		return nil, err
 	}
 	rows := []map[string]any{}
 	for _, id := range names {
-		identity, err := s.Repository.IdentityView().ReadConfig(memberPath(id, "identity"))
+		participation, err := listedMemberFile(view, memberPath(id, "member"))
 		if err != nil {
 			return nil, err
 		}
-		member, err := view.ReadConfig(memberPath(id, "member"))
+		if participation == nil {
+			continue
+		}
+		profile, err := listedMemberFile(s.Repository.IdentityView(), memberPath(id, "identity"))
 		if err != nil {
 			return nil, err
 		}
-		profile := lenientMapping(identity)
-		participation := lenientMapping(member)
-		rows = append(rows, map[string]any{"person_id": id, "name": textAt(profile, "name", ""), "person_type": textAt(profile, "person_type", ""), "is_active": participation["is_active"] == true, "identity": identity != nil})
+		rows = append(rows, map[string]any{"person_id": id, "name": textAt(profile, "name", ""), "person_type": textAt(profile, "person_type", ""), "is_active": participation["is_active"] == true, "identity": profile != nil})
 	}
 	return rows, nil
 }
@@ -177,19 +191,17 @@ func (s Setup) ReadMember(id string) (map[string]any, error) {
 		return nil, err
 	}
 	identityPath, participationPath := memberPath(id, "identity"), memberPath(id, "member")
-	identity, err := s.Repository.IdentityView().ReadConfig(identityPath)
+	identity, profile, err := s.Repository.IdentityView().CheckedMapping(identityPath)
 	if err != nil {
 		return nil, err
 	}
-	member, err := s.Repository.ReadConfig(participationPath)
+	member, participation, err := s.Repository.View().CheckedMapping(participationPath)
 	if err != nil {
 		return nil, err
 	}
 	if member == nil && identity == nil {
 		return nil, personNotFound()
 	}
-	profile := lenientMapping(identity)
-	participation := lenientMapping(member)
 	account := mappingValue(profile["account_info"])
 	credentials, err := s.MemberSecrets(id)
 	if err != nil {
@@ -323,11 +335,11 @@ func (s Setup) SaveMember(id string, f MemberForm, expected config.Revisions, cr
 		if err != nil {
 			return err
 		}
-		previous, err := identities.ReadConfig(identityPath)
+		_, previous, err := identities.CheckedMapping(identityPath)
 		if err != nil {
 			return err
 		}
-		member, err := view.ReadConfig(participationPath)
+		member, _, err := view.CheckedMapping(participationPath)
 		if err != nil {
 			return err
 		}
@@ -336,7 +348,7 @@ func (s Setup) SaveMember(id string, f MemberForm, expected config.Revisions, cr
 			return err
 		}
 		human := *f.Type == "human"
-		if human && (member == nil || textAt(lenientMapping(previous), "person_type", "") != "human") {
+		if human && (member == nil || textAt(previous, "person_type", "") != "human") {
 			others, err := config.Humans(s.Repository.IdentityRoot(), id)
 			if err != nil {
 				return err
@@ -345,7 +357,7 @@ func (s Setup) SaveMember(id string, f MemberForm, expected config.Revisions, cr
 				return &Refusal{Code: "person_human_registered", Key: "setup.person_human_registered", Params: []string{"members", strings.Join(others, ", ")}}
 			}
 		}
-		account := mappingValue(lenientMapping(previous)["account_info"])
+		account := mappingValue(previous["account_info"])
 		account["git_user"], account["git_email"] = f.Name, f.GitEmail
 		keys := map[string]string{}
 		if slack != nil {
@@ -668,11 +680,11 @@ func (s Setup) SlackMembers() ([]SlackMember, error) {
 
 // SlackMember reads the identity and enabled subscriptions of one member.
 func (s Setup) SlackMember(id string) (SlackMember, error) {
-	identity, err := s.checkedMemberFile(s.Repository.IdentityView(), memberPath(id, "identity"))
+	_, identity, err := s.Repository.IdentityView().CheckedMapping(memberPath(id, "identity"))
 	if err != nil {
 		return SlackMember{}, err
 	}
-	member, err := s.checkedMemberFile(s.Repository.View(), memberPath(id, "member"))
+	_, member, err := s.Repository.View().CheckedMapping(memberPath(id, "member"))
 	if err != nil {
 		return SlackMember{}, err
 	}
@@ -700,20 +712,4 @@ func (s Setup) SlackMember(id string) (SlackMember, error) {
 	}
 	return SlackMember{ID: id, Human: identity["person_type"] == "human",
 		User: textAt(mappingValue(identity["account_info"]), "slack_user_id", ""), Channels: channels}, nil
-}
-
-func (s Setup) checkedMemberFile(view config.View, name string) (map[string]any, error) {
-	path, err := view.Path(name)
-	if err != nil {
-		return nil, err
-	}
-	snapshot, err := view.ReadConfig(name)
-	if err == nil {
-		mapping, readErr := strictMapping(snapshot)
-		if readErr == nil {
-			return mapping, nil
-		}
-		err = readErr
-	}
-	return nil, &config.FileError{Path: path, Err: err}
 }

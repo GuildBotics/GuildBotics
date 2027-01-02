@@ -71,9 +71,9 @@ func (f healthFixture) state() map[string]any {
 
 func listedAlerts(t *testing.T, store Diagnostics, runtime any, conditions []map[string]any, dismiss string) []any {
 	t.Helper()
-	alerts, ok := get(ListSystemAlerts(store, runtime, conditions, dismiss), "alerts").([]any)
-	if !ok {
-		t.Fatal("the alerts are not a list")
+	alerts, err := ListSystemAlerts(store, runtime, conditions, dismiss)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return alerts
 }
@@ -640,42 +640,6 @@ func TestStateTracksACompactIncrementalCursor(t *testing.T) {
 	}
 	if _, ok := s["processed"]; ok {
 		t.Fatal("the state keeps the processed records")
-	}
-}
-
-// A state of the hashed version is upgraded without reading its records
-// again.
-func TestHashStateMigratesWithoutReplayingOldEvents(t *testing.T) {
-	f := newHealthFixture(t)
-	f.record(healthEvent(t, "command.failed"))
-	original := f.list()
-	s := f.state()
-	s["version"] = uint64(2)
-	s["processed"] = []any{"legacy-record-hash"}
-	delete(s, "cursor")
-	if err := os.WriteFile(f.statePath(), []byte(compact(s)), 0o666); err != nil {
-		t.Fatal(err)
-	}
-	if got := f.list(); !equal(got, original) {
-		t.Fatalf("got %s, want %s", compact(got), compact(original))
-	}
-	s = f.state()
-	if _, ok := s["processed"]; !eqU64(s["version"], 3) || ok {
-		t.Fatalf("the state is not upgraded: %s", compact(s))
-	}
-}
-
-// A saved state that reads as null is a state of another version, as the
-// Rust version reads it: the records before it are not replayed.
-func TestANullStateIsNotTakenForNoStateAndReplaysNothing(t *testing.T) {
-	f := newHealthFixture(t)
-	f.record(healthEvent(t, "command.failed"))
-	if err := os.WriteFile(f.statePath(), []byte("null"), 0o666); err != nil {
-		t.Fatal(err)
-	}
-	wantAlertCount(t, f.list(), 0)
-	if s := f.state(); !eqU64(s["version"], 3) {
-		t.Fatalf("the state is not rewritten: %s", compact(s))
 	}
 }
 

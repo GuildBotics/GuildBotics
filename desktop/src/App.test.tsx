@@ -302,6 +302,34 @@ describe("App", () => {
     routes[alerts] = json(200, { alerts: [] });
   });
 
+  it("shows why unreadable alert state prevents dismissal alongside other alerts", async () => {
+    const reason = "Cannot read system-alerts.json (invalid JSON)";
+    routes[alerts] = json(200, {
+      alerts: [
+        {
+          id: "state",
+          code: "alert_state_unreadable",
+          reason,
+          dismissible: false,
+          severity: "critical",
+          actions: [],
+        },
+        {
+          id: "scheduler",
+          code: "scheduler_failed",
+          dismissible: false,
+          severity: "critical",
+          actions: ["service"],
+        },
+      ],
+    });
+    renderApp();
+    const band = within(await screen.findByRole("region", { name: "System health alerts" }));
+    expect(band.getByText(reason)).toBeVisible();
+    expect(band.getByRole("link")).toBeVisible();
+    expect(band.queryByRole("button", { name: "Close" })).not.toBeInTheDocument();
+  });
+
   it("does not offer dismissal for a current environment problem", async () => {
     routes[alerts] = json(200, {
       alerts: [

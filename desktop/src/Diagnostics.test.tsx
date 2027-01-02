@@ -115,6 +115,19 @@ beforeEach(() => {
 });
 
 describe("Log settings", () => {
+  it("warns about unreadable retention until the owner saves a replacement", async () => {
+    const user = userEvent.setup();
+    const warning = "Invalid retention_days in transcripts.yml. No transcripts will be deleted.";
+    routes[transcripts] = json(200, transcriptSettings({ read_error: warning }));
+    renderApp();
+    await user.click(await screen.findByRole("link", { name: t("diagnostics.settings") }));
+    expect(await screen.findByText(warning)).toBeVisible();
+    expect(requests(saveTranscripts)).toHaveLength(0);
+    await user.click(screen.getByRole("button", { name: t("diagnostics.transcripts.save") }));
+    await waitFor(() => expect(screen.queryByText(warning)).not.toBeInTheDocument());
+    expect(requests(saveTranscripts)[0].body).toEqual({ detail: "standard", retention_days: 30 });
+  });
+
   it("updates retention and displays storage usage", async () => {
     const user = userEvent.setup();
     routes[transcripts] = json(

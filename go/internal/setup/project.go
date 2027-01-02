@@ -58,7 +58,7 @@ func (s Setup) ReadProject() (map[string]any, error) {
 		switch {
 		case snap != nil:
 			revisions[path] = snap.BlobID
-			files[i], err = strictMapping(snap)
+			files[i], err = snap.StrictMapping()
 		case i == 0:
 			return nil, &Refusal{Code: "project_not_found"}
 		default:
@@ -119,24 +119,6 @@ func selectionName(mapping map[string]any, family string) string {
 		return parts[1]
 	}
 	return ""
-}
-
-func strictMapping(snapshot *config.Snapshot) (map[string]any, error) {
-	if snapshot == nil {
-		return map[string]any{}, nil
-	}
-	value, err := snapshot.Value()
-	if err != nil {
-		return nil, err
-	}
-	if value == nil {
-		return map[string]any{}, nil
-	}
-	m, ok := value.(map[string]any)
-	if !ok {
-		return nil, fmt.Errorf("%s: not a YAML mapping", snapshot.Path)
-	}
-	return m, nil
 }
 
 func (f ProjectForm) CheckedServices() (map[string]any, error) {
@@ -250,7 +232,7 @@ func (s Setup) SaveProject(form ProjectForm, expected config.Revisions, initiali
 			} else if initialize {
 				files[i] = map[string]any{}
 			} else {
-				files[i], err = strictMapping(snapshot)
+				files[i], err = snapshot.StrictMapping()
 			}
 			if err != nil {
 				return err
@@ -388,7 +370,7 @@ func writeDefault(view config.View, w *base.Writer, id string) error {
 	if err != nil {
 		return err
 	}
-	project, err := strictMapping(snapshot)
+	project, err := snapshot.StrictMapping()
 	if err != nil {
 		return err
 	}
@@ -410,18 +392,9 @@ func writeDefault(view config.View, w *base.Writer, id string) error {
 // SlackAddress reads the service's override. A damaged project must never
 // cause a probe with its tokens to fall back to Slack's public endpoint.
 func (s Setup) SlackAddress() (string, error) {
-	view := s.Repository.View()
-	path, err := view.Path(ProjectFile)
+	_, project, err := s.Repository.View().CheckedMapping(ProjectFile)
 	if err != nil {
 		return "", err
 	}
-	snapshot, err := view.ReadConfig(ProjectFile)
-	if err == nil {
-		var project map[string]any
-		project, err = strictMapping(snapshot)
-		if err == nil {
-			return textAt(mappingValue(mappingValue(project["services"])["chat_service"]), "base_url", ""), nil
-		}
-	}
-	return "", &config.FileError{Path: path, Err: err}
+	return textAt(mappingValue(mappingValue(project["services"])["chat_service"]), "base_url", ""), nil
 }

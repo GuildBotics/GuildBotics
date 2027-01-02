@@ -636,7 +636,6 @@ func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 	if got := f.result(t, "GET", "/config/members/old%20name", nil, 200); got["participating"] != true || got["roles"] != nil {
 		t.Fatalf("old member %v", got)
 	}
-	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "broken", "member.yml"), "is_active: [\n")
 	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "empty", "unrelated.yml"), "unused")
 	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "legacy", "member.yml"),
 		"task_schedules: [{command: keep, schedules: [' 0 6 * * * ', ' ']}, {command: ' ', schedules: []}, {command: skip, schedules: ['0 6 * *']}]\n")
@@ -644,14 +643,38 @@ func TestConfigMemberOrphansCanBeReadAndRemoved(t *testing.T) {
 	if !reflect.DeepEqual(legacy["task_schedules"], []any{map[string]any{"command": "keep", "schedules": []any{"0 6 * * *"}}}) {
 		t.Fatalf("legacy schedules %v", legacy["task_schedules"])
 	}
-	f.request(t, "GET", "/config/members/broken", nil, 200)
 	wantConfigCode(t, f.result(t, "GET", "/config/members/empty", nil, 400), "person_not_found")
 	f.request(t, "DELETE", "/config/members/old%20name", nil, 200)
-	repair := agentSetup("broken")
-	repair["config_dir"] = f.config()
-	f.request(t, "PUT", "/config/members/broken", repair, 200)
-	if got := f.result(t, "GET", "/config/members/broken", nil, 200); got["person_type"] != "agent" {
-		t.Fatalf("unrepaired member %v", got)
+}
+
+func TestUnreadableMemberSettingsRefuseReadAndSave(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	for _, test := range []struct{ id, root, name, contents, reason string }{
+		{"alice", f.identity(), "identity.yml", "\xff", "UTF-8"},
+		{"bob", f.config(), "member.yml", "is_active: [\n", "YAML"},
+	} {
+		form := agentSetup(test.id)
+		f.add(t, form)
+		form["config_dir"] = f.config()
+		path := filepath.Join(test.root, "team", "members", test.id, test.name)
+		replaceFixtureFile(t, path, test.contents)
+		for _, method := range []string{"GET", "PUT"} {
+			var body any
+			if method == "PUT" {
+				body = form
+			}
+			got := f.result(t, method, "/config/members/"+test.id, body, 400)
+			message := fmt.Sprint(got["message"])
+			if !strings.Contains(message, path) || !strings.Contains(message, test.reason) || string(fileBytes(t, path)) != test.contents {
+				t.Fatalf("%s %s: %v", method, path, got)
+			}
+		}
+	}
+	team := f.result(t, "GET", "/team", nil, 200)
+	for _, id := range []string{"alice", "bob"} {
+		diagnosticRow(t, team["members"], "person_id", id)
 	}
 }
 
@@ -1199,12 +1222,10 @@ func TestConfigRegistersOnePersonForTheWholeHub(t *testing.T) {
 	f.request(t, "DELETE", "/identities/carol", nil, 200)
 	save("POST", "alice", "human", 200)
 
-	// A person whose file is broken is registered again; with the file of
-	// someone else broken, nobody knows whether that is another person.
+	// A broken identity might be another person.
 	identity := filepath.Join(f.identity(), "team/members/alice/identity.yml")
 	replaceFixtureFile(t, identity, "[broken")
 	wantConfigCode(t, save("POST", "dave", "human", 400), "member_config_invalid")
-	save("PUT", "alice", "human", 200)
 }
 
 func TestConfigHumanHasNoRoutineAndDefaultMustBeAnAgent(t *testing.T) {
