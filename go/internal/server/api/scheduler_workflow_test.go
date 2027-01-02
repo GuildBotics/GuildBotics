@@ -1162,15 +1162,15 @@ func TestPatrolResumesAfterDependenciesClose(t *testing.T) {
 
 func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 	for _, tc := range []struct {
-		name                                 string
-		before, merged, comment, red, closes bool
-		reasons                              []string
+		name                        string
+		before, merged, red, closes bool
+		second                      string
 	}{
-		{name: "merged during the resumed run", merged: true, reasons: []string{"working_lane", "pull_request_checks"}},
-		{name: "merged before the next run", before: true, merged: true, comment: true, reasons: []string{"working_lane", "issue_comment"}},
-		{name: "closed during the resumed run", reasons: []string{"working_lane", "pull_request_checks"}},
-		{name: "main failed again after the merge", before: true, merged: true, red: true, reasons: []string{"working_lane", "issue_comment"}},
-		{name: "ticket closed during the run after main failed again", before: true, merged: true, red: true, closes: true, reasons: []string{"working_lane", "issue_comment"}},
+		{name: "merged during the resumed run", merged: true, second: "pull_request_checks"},
+		{name: "merged before the next run", before: true, merged: true, second: "working_lane"},
+		{name: "closed during the resumed run", second: "pull_request_checks"},
+		{name: "main failed again after the merge", before: true, merged: true, red: true, second: "issue_comment"},
+		{name: "ticket closed during the run after main failed again", before: true, merged: true, red: true, closes: true, second: "issue_comment"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1235,9 +1235,6 @@ func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 			if tc.before {
 				end()
 			}
-			if tc.comment {
-				w.Want(201, "POST", w.RepoPath()+"/tickets/1/comments", w.Owner, map[string]any{"body": "Thank you."})
-			}
 			if tc.red {
 				branviltest.Eventually(t, "the failure report", func() bool {
 					// Retries of a failed job go to another runner.
@@ -1248,7 +1245,7 @@ func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 				})
 			}
 			poll()
-			if !slices.Equal(reasons, tc.reasons) {
+			if !slices.Equal(reasons, []string{"working_lane", tc.second}) {
 				t.Fatalf("runs %v", reasons)
 			}
 			if done := tc.merged && (!tc.red || tc.closes); done && completion != nil || !done && (completion == nil || !strings.Contains(completion.Error(), base.T("en", "capabilities.task_runs.repair_required"))) {

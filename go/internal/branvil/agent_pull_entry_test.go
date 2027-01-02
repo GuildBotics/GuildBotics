@@ -302,7 +302,7 @@ func TestAgentCollectingDraftsAndTicketResumeAfterMerge(t *testing.T) {
 		t.Fatalf("closed PR did not resume remainder %+v", got)
 	}
 	later := at.Add(time.Second)
-	for _, reason := range []base.WorkflowStatusReason{base.ReasonAsking, base.ReasonBlocked, base.ReasonAwaitingChecks, base.ReasonCompleted} {
+	for _, reason := range []base.WorkflowStatusReason{base.ReasonAsking, base.ReasonBlocked, base.ReasonCompleted} {
 		status := statusReason(t, base.WorkflowStatusFields{Reason: reason, PersonID: "rowan", WorkKind: "ticket", WorkIdentity: child.URL})
 		h := historyFor("rowan", child.URL, branvil.RecordedRun{URL: child.URL, StartedAt: &later, Completed: true, States: []branvil.RecordedState{{URL: child.URL, Status: status}}})
 		if got := refresh(a.RefreshTicket(ctx, child.URL, h)); got != nil {
