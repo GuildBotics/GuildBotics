@@ -710,6 +710,34 @@ func TestMemberRepairCannotHandOffOrFinishWithOnlyAComment(t *testing.T) {
 	}
 }
 
+func TestMemberRepairCannotFinishWithAMergedRepairOfAnotherTicket(t *testing.T) {
+	world := branviltest.NewWorld(t, nil)
+	runner := branviltest.NewRunner(world, "repair-fixture")
+	// The tickets stay open while the merged commit waits for its verification.
+	world.Land("setup", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("unit")}}, runner)
+	runner.Drain("success")
+	// SeedRepair makes every ticket a repair ticket.
+	key := world.Want(201, "POST", world.RepoPath()+"/tickets", world.Owner, map[string]any{"title": "Other repair", "lane": "new"}).S("key")
+	url := world.SeedRepair("mira").S("url")
+	runner.URL = world.URL
+	s := memberWithWorld(t, world)
+	other := world.OK(world.RepoPath()+"/tickets/"+key, world.Owner).S("url")
+	world.PushChange("fix", "fix.txt", "fix")
+	fix := world.OpenPull("fix", []any{map[string]any{"url": other, "closes": false}})
+	runner.Drain("success")
+	world.Want(200, "POST", world.PullPath(uint64(fix.N("number")))+"/merge", world.Owner, map[string]any{"expected_head": fix.S("head_sha"), "expected_base": fix.S("base_sha"), "method": "squash"})
+	inv := host.Invocation{PersonID: "alex", RunID: "repair-run", WorkKind: "ticket", WorkIdentity: url, Repair: true}
+	call := func(args ...string) protocol.MemberResult {
+		args = append(args, "--person", "alex", "--format", "json", "--content-stdin")
+		return s.Execute(t.Context(), protocol.MemberRequest{Arguments: args, Stdin: "Report"}, false, nil, &inv).Result
+	}
+	responseObject(t, call("ticket", "comment", "--url", url))
+	responseObject(t, call("pr", "comment", "--url", fix.S("url")))
+	if r := call("task", "complete", "--status", "done"); r.ExitCode != 1 || !strings.Contains(r.Stderr, base.T("en", "capabilities.task_runs.repair_required")) {
+		t.Fatalf("%#v", r)
+	}
+}
+
 func TestMemberRepairCanFinishAfterTicketCloses(t *testing.T) {
 	world := branviltest.NewWorld(t, nil)
 	ticket := world.SeedRepair("mira")

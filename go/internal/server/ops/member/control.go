@@ -557,10 +557,10 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 	return results, nil
 }
 
-// repairs reports whether pull is an open repair, or a merged one that no
-// failure reported on its ticket includes. A pull request can merge at any time
-// around a run. Unlike patrol, completion still counts a repair ticket closed
-// by verification during the run.
+// repairs reports whether pull is an open repair, or a merged one of this work
+// whose ticket has closed or has no reported failure that includes the merge.
+// A pull request can merge, and verification can close its ticket, at any time
+// around a run.
 func (s *session) repairs(code *branvil.Agent, pull *branvil.PullView) (bool, error) {
 	tickets, err := s.agent("ticket_service")
 	if err != nil {
@@ -578,9 +578,11 @@ func (s *session) repairs(code *branvil.Agent, pull *branvil.PullView) (bool, er
 		if pull.State == "open" {
 			return true, nil
 		}
-		// A finished repair of other work is no evidence for this one.
-		if ticket.State != "open" && !slices.Contains([]string{link.URL, pull.URL}, s.invocation.WorkIdentity) {
+		if inv := s.invocation; link.URL != inv.WorkIdentity && pull.URL != inv.WorkIdentity {
 			continue
+		}
+		if ticket.State != "open" {
+			return true, nil
 		}
 		merged, err := code.RepairMerged(s.ctx, pull, link.URL)
 		if err != nil || merged {

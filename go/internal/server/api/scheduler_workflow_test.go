@@ -1162,14 +1162,15 @@ func TestPatrolResumesAfterDependenciesClose(t *testing.T) {
 
 func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 	for _, tc := range []struct {
-		name                         string
-		before, merged, comment, red bool
-		reasons                      []string
+		name                                 string
+		before, merged, comment, red, closes bool
+		reasons                              []string
 	}{
 		{name: "merged during the resumed run", merged: true, reasons: []string{"working_lane", "pull_request_checks"}},
 		{name: "merged before the next run", before: true, merged: true, comment: true, reasons: []string{"working_lane", "issue_comment"}},
 		{name: "closed during the resumed run", reasons: []string{"working_lane", "pull_request_checks"}},
 		{name: "main failed again after the merge", before: true, merged: true, red: true, reasons: []string{"working_lane", "issue_comment"}},
+		{name: "ticket closed during the run after main failed again", before: true, merged: true, red: true, closes: true, reasons: []string{"working_lane", "issue_comment"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1177,6 +1178,7 @@ func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 			var ticket string
 			var end func()
 			var completion error
+			w := branviltest.NewWorld(t, nil)
 			f, _ := runFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 				req, err := envtest.Request(e)
 				if err != nil {
@@ -1196,10 +1198,12 @@ func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 				if !tc.before {
 					end()
 				}
+				if tc.closes {
+					w.Want(200, "PATCH", w.RepoPath()+"/tickets/1", w.Owner, map[string]any{"state": "closed"})
+				}
 				completion = hostMember(ctx, e, "Repaired.", "task", "complete", "--status", "done")
 				return wire.CommandReplyJson{}, completion
 			})
-			w := branviltest.NewWorld(t, nil)
 			w.Member(w.Owner, member, "agent")
 			runner := branviltest.NewRunner(w, "repair-fixture")
 			spare := branviltest.NewRunner(w, "spare-fixture")
@@ -1247,7 +1251,7 @@ func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
 			if !slices.Equal(reasons, tc.reasons) {
 				t.Fatalf("runs %v", reasons)
 			}
-			if done := tc.merged && !tc.red; done && completion != nil || !done && (completion == nil || !strings.Contains(completion.Error(), base.T("en", "capabilities.task_runs.repair_required"))) {
+			if done := tc.merged && (!tc.red || tc.closes); done && completion != nil || !done && (completion == nil || !strings.Contains(completion.Error(), base.T("en", "capabilities.task_runs.repair_required"))) {
 				t.Fatalf("completion: %v", completion)
 			}
 		})
