@@ -72,14 +72,14 @@ func (i GitCredentialInput) Replay() string {
 	return "protocol=" + protocol + "\nhost=" + host + "\n\n"
 }
 
-// AnswerGitCredential answers Git's get with the credential lookup finds
-// for the origin. An origin this machine serves no service at is left to
-// the next helper; a failure ends Git's search.
-func AnswerGitCredential(action string, input GitCredentialInput, stdout, stderr io.Writer, language string, lookup func(origin string) (*base.GitCredential, error)) error {
+// RunGitCredential is `guildbotics git-credential <action>`: Git's
+// credential helper for the code hosts this machine serves.
+func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment, hubLookPath func(string) (string, error)) error {
 	if action != "get" {
 		return nil
 	}
-	credential, err := lookup(input.origin)
+	language := language(ctx, env.Lookup)
+	credential, err := lookupGitCredential(ctx, input.origin, language, env, hubLookPath)
 	switch {
 	case err != nil:
 		message := base.T(language, "integrations.branvil.owner_git.unavailable", "reason", err.Error())
@@ -103,45 +103,40 @@ func AnswerGitCredential(action string, input GitCredentialInput, stdout, stderr
 	return err
 }
 
-// RunGitCredential is `guildbotics git-credential <action>`: Git's
-// credential helper for the code hosts this machine serves.
-func RunGitCredential(ctx context.Context, action string, input GitCredentialInput, stdout, stderr io.Writer, env Environment, hubLookPath func(string) (string, error)) error {
-	language := language(ctx, env.Lookup)
-	return AnswerGitCredential(action, input, stdout, stderr, language, func(origin string) (*base.GitCredential, error) {
-		if origin == "" {
-			return nil, nil
+func lookupGitCredential(ctx context.Context, origin, language string, env Environment, hubLookPath func(string) (string, error)) (*base.GitCredential, error) {
+	if origin == "" {
+		return nil, nil
+	}
+	data, err := base.DataDir(env.Lookup)
+	if err != nil {
+		return nil, err
+	}
+	var read func() (string, bool, error)
+	var keep func(string) error
+	if hubLookPath != nil {
+		c := HubCredential(filepath.Dir(data), language, keychain.Git, env.Lookup, hubLookPath)
+		var tokens map[string]string
+		read = func() (string, bool, error) {
+			var err error
+			tokens, err = c.GitTokens(tokens != nil)
+			value, found := tokens[origin]
+			return value, found, err
 		}
-		data, err := base.DataDir(env.Lookup)
+		keep = func(value string) error { tokens[origin] = value; return c.SaveGitTokens(tokens) }
+	} else {
+		item := keychain.OS(gitKeychain, origin)
+		read, keep = item.Read, item.Set
+	}
+	return acquire(ctx, gitHTTP(), origin, data, read, keep, func() (*base.GitCredential, error) {
+		owner, _, err := resolveServer(ctx, data, language, env, hubLookPath != nil)
 		if err != nil {
 			return nil, err
 		}
-		var read func() (string, bool, error)
-		var keep func(string) error
-		if hubLookPath != nil {
-			c := HubCredential(filepath.Dir(data), language, keychain.Git, env.Lookup, hubLookPath)
-			var tokens map[string]string
-			read = func() (string, bool, error) {
-				var err error
-				tokens, err = c.GitTokens(tokens != nil)
-				value, found := tokens[origin]
-				return value, found, err
-			}
-			keep = func(value string) error { tokens[origin] = value; return c.SaveGitTokens(tokens) }
-		} else {
-			item := keychain.OS(gitKeychain, origin)
-			read, keep = item.Read, item.Set
+		device, err := workspace.EnsureDeviceIdentity(data, workspace.MachineName(env.Lookup), time.Now())
+		if err != nil {
+			return nil, err
 		}
-		return acquire(ctx, gitHTTP(), origin, data, read, keep, func() (*base.GitCredential, error) {
-			owner, _, err := resolveServer(ctx, data, language, env, hubLookPath != nil)
-			if err != nil {
-				return nil, err
-			}
-			device, err := workspace.EnsureDeviceIdentity(data, workspace.MachineName(env.Lookup), time.Now())
-			if err != nil {
-				return nil, err
-			}
-			return owner.issueGitCredential(ctx, origin, device)
-		})
+		return owner.issueGitCredential(ctx, origin, device)
 	})
 }
 
