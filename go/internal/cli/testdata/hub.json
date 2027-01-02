@@ -392,7 +392,7 @@
       "-h"
     ],
     "code": 0,
-    "stdout": "Send stdin to the identity store's webhook, even with the server stopped\n\nUsage: guildbotics server hub-notify\n\nOptions:\n  -h, --help  Print help\n",
+    "stdout": "Notify the owner of stdin through the running server, or only the identity store's webhook with the server stopped\n\nUsage: guildbotics server hub-notify [OPTIONS] --key <KEY>\n\nOptions:\n      --key <KEY>  Tells the notice apart; the server keeps each once\n      --sent       The webhook has it already; only keep it\n      --asked      The server may have sent it already; only ask the server\n  -h, --help       Print help\n",
     "stderr": ""
   },
   {

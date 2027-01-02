@@ -61,9 +61,12 @@ type serverArguments struct {
 		Since          string `required:""`
 	} `cmd:"" hidden:""`
 	WindowsReleaseKey *struct{} `cmd:"" hidden:""`
-	HubNotify         *struct{} `cmd:"" hidden:""`
-	HubMigration      *struct{} `cmd:"" hidden:""`
-	HubAutoUpdate     *struct {
+	HubNotify         *struct {
+		Key         string `required:""`
+		Sent, Asked bool
+	} `cmd:"" hidden:""`
+	HubMigration  *struct{} `cmd:"" hidden:""`
+	HubAutoUpdate *struct {
 		Checkout string `required:""`
 		Once     bool
 	} `cmd:"" hidden:""`

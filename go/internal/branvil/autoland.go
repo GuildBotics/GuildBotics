@@ -80,8 +80,8 @@ func (a *App) sweepLanding(ctx context.Context, path string, previews bool) {
 			}
 		}
 	}
-	if err := a.sweepRepairNotices(ctx); err != nil && ctx.Err() == nil {
-		slog.Warn("CI repair notice", "error", err)
+	if err := a.sweepNotices(ctx); err != nil && ctx.Err() == nil {
+		slog.Warn("owner notices", "error", err)
 	}
 }
 

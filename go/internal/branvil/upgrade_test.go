@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -101,6 +102,19 @@ func tables(t *testing.T, db string) map[string][][2]string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// record is the JSON record of a hex value.
+func record(t *testing.T, value string) (j branviltest.J) {
+	t.Helper()
+	raw, err := hex.DecodeString(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &j.V); err != nil {
+		t.Fatal(err)
+	}
+	return j
 }
 
 func keptRedb(t *testing.T, data string) []byte {
@@ -268,15 +282,37 @@ func TestAFailedUpgradeLeavesTheRustStoreInUse(t *testing.T) {
 func TestRestoringABackupOfTheRustBuildKeepsEveryRecord(t *testing.T) {
 	t.Parallel()
 	data, out := restoreSchema58(t)
-	if !strings.Contains(out, "upgraded the backup from schema version 58 to 61") {
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 62") {
 		t.Errorf("restore: %s", out)
 	}
 	// Every record is as the Rust build wrote it, and the restore's check
 	// passed.
 	var want map[string][][2]string
 	fixtureJSON(t, "tables.json", &want)
-	want["meta"] = [][2]string{{hex.EncodeToString(store.Key{}.S("schema_version")), hex.EncodeToString([]byte("61"))}}
+	want["meta"] = [][2]string{{hex.EncodeToString(store.Key{}.S("schema_version")), hex.EncodeToString([]byte("62"))}}
 	got := tables(t, branvil.Layout(data).DB())
+	// The notice of its repair, which the webhook did not have, is a record of
+	// its own.
+	delete(want, "ix_repair_unnotified")
+	want["counters"] = slices.Insert(want["counters"], 2, [2]string{hex.EncodeToString(store.Key{}.S("notice")), hex.EncodeToString([]byte("1"))})
+	moved := 0
+	for i, entry := range want["tickets"] {
+		if old := record(t, entry[1]); !old.Null("repair", "notice") {
+			moved++
+			delete(old.At("repair").V.(map[string]any), "notice")
+			if !reflect.DeepEqual(record(t, got["tickets"][i][1]), old) {
+				t.Errorf("the repair: %s", record(t, got["tickets"][i][1]))
+			}
+			want["tickets"][i] = got["tickets"][i]
+		}
+	}
+	if moved != 1 || len(got["notices"]) != 1 {
+		t.Fatalf("%d repairs had a notice, %d are kept", moved, len(got["notices"]))
+	}
+	if n := record(t, got["notices"][0][1]); n.S("title") != "Main verification failed: acme/ops main 70025ac (verify)" ||
+		n.S("url") != "http://127.0.0.1:64023/workspaces/acme/repos/ops/tickets/1" || !n.B("unsent") {
+		t.Errorf("the notice: %s", n)
+	}
 	for name, entries := range want {
 		if !reflect.DeepEqual(got[name], entries) {
 			t.Errorf("table %s: %d entries, want %d", name, len(got[name]), len(entries))

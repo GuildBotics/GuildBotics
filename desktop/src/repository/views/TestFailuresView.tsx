@@ -76,7 +76,7 @@ export function TestFailuresView({ repo }: { repo: string }) {
                 return (
                   <div key={attempt.attempt_id} className="list-row" role="row">
                     <span className="list-line" role="cell" title={attempt.job}>
-                      <ServiceLink url={attempt.url} className="test-failure-link">
+                      <ServiceLink url={attempt.url} className="row-link">
                         {attempt.job}
                       </ServiceLink>
                     </span>

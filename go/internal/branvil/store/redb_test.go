@@ -75,18 +75,19 @@ func TestFromRedbCopiesEveryTableByteForByte(t *testing.T) {
 	if branches == 0 || long == 0 {
 		t.Errorf("of the fixture's tables, %d have a branch page and %d a long page", branches, long)
 	}
+	later := []Table{Registered, Notices, IxNoticeKeys, IxNoticesUnsent}
 	for _, table := range append(PrimaryTables[:len(PrimaryTables):len(PrimaryTables)], IndexTables...) {
-		// The Rust build had no registered commands.
-		if table != Registered && len(want[string(table)]) == 0 {
+		if !slices.Contains(later, table) && len(want[string(table)]) == 0 {
 			t.Errorf("the fixture has no entry in %s", table)
 		}
 	}
 
 	path := filepath.Join(t.TempDir(), "branvil.db")
 	dropped, err := FromRedb(redb, path)
-	if err != nil || len(dropped) != 0 {
+	if err != nil || !slices.Equal(dropped, []string{"ix_repair_unnotified"}) {
 		t.Fatalf("dropped %v: %v", dropped, err)
 	}
+	delete(want, "ix_repair_unnotified")
 	db, err := bbolt.Open(path, 0o600, &bbolt.Options{ReadOnly: true})
 	if err != nil {
 		t.Fatal(err)

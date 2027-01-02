@@ -102,7 +102,7 @@ func TestWebhookIsVaultScopedAndMasksDeliveryErrors(t *testing.T) {
 	unavailable := "http://" + ln.Addr().String() + "/fixture-credential"
 	ln.Close()
 	w.Want(200, "PUT", path, w.Owner, map[string]any{"url": unavailable})
-	if _, err := w.Service.SendWebhook(t.Context(), "notice"); err == nil || err.Error() != "could not connect to the webhook" {
+	if err := w.Service.Notify(t.Context(), branvil.OwnerNotice{Title: "notice"}); err == nil || err.Error() != "could not connect to the webhook" {
 		t.Errorf("connect: %v", err)
 	}
 	if view := w.Want(200, "DELETE", path, w.Owner, nil); view.B("set") {

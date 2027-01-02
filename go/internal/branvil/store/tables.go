@@ -42,19 +42,26 @@ const (
 	// Registered is upstream repository name → what the registered command
 	// that maintains it keeps between its runs.
 	Registered Table = "registered"
+	// Notices is what the owner was told of, newest first.
+	Notices Table = "notices"
 )
 
 // The derived indexes, rebuilt from the tables above by
 // `guildbotics server hub-data reindex`.
 const (
-	IxMemberTokens     Table = "ix_member_tokens"
-	IxPaths            Table = "ix_paths"
-	IxCards            Table = "ix_cards"
-	IxRepairUnnotified Table = "ix_repair_unnotified"
-	IxOpenRepairs      Table = "ix_open_repairs"
-	IxTicketLabels     Table = "ix_ticket_labels"
-	IxTicketMentions   Table = "ix_ticket_mentions"
-	IxClosedTickets    Table = "ix_closed_tickets"
+	IxMemberTokens Table = "ix_member_tokens"
+	IxPaths        Table = "ix_paths"
+	IxCards        Table = "ix_cards"
+	// IxNoticeKeys is (source's key, notice key): the notices whose source gave
+	// a key, newest first.
+	IxNoticeKeys Table = "ix_notice_keys"
+	// IxNoticesUnsent is the keys of the notices the landing sweep has yet to
+	// deliver.
+	IxNoticesUnsent  Table = "ix_notices_unsent"
+	IxOpenRepairs    Table = "ix_open_repairs"
+	IxTicketLabels   Table = "ix_ticket_labels"
+	IxTicketMentions Table = "ix_ticket_mentions"
+	IxClosedTickets  Table = "ix_closed_tickets"
 	// IxTicketRefs is (to repository, to number, `parent` | `blocked_by`,
 	// from repository, from number): the tickets that name a ticket as their
 	// parent or blocker.
@@ -90,12 +97,12 @@ var PrimaryTables = []Table{
 	Meta, Counters, Members, Avatars, Tokens, Repos, Workspaces, Tickets, TicketMoves,
 	Comments, Attachments, Pulls, Landing, Reviews, Threads, Inline, Refs, Journal,
 	Idempotency, CINarrowings, CIVerifications, CIReleases, CIReleasePoints, RepairPending,
-	CIRuns, CIAttempts, CITestFailures, Registered,
+	CIRuns, CIAttempts, CITestFailures, Registered, Notices,
 }
 
 // IndexTables are the derived indexes.
 var IndexTables = []Table{
-	IxMemberTokens, IxPaths, IxCards, IxOpenRepairs, IxRepairUnnotified, IxTicketLabels,
+	IxMemberTokens, IxPaths, IxCards, IxOpenRepairs, IxNoticeKeys, IxNoticesUnsent, IxTicketLabels,
 	IxTicketMentions, IxClosedTickets, IxTicketRefs, IxAttachmentRefs, IxEntries, IxOpenPulls,
 	IxInvolved, IxTicketPulls, IxClosedPulls, IxIdempotencyTime, IxCINarrowing, IxCISha,
 	IxCIPending, IxCIActive, IxCIWaiting, IxCITree, IxCIPull, IxCIInputs, IxCIMemory,

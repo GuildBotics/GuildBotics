@@ -69,6 +69,9 @@ func TestClosingTheLastDependencyOfInteractiveWorkTellsTheOwnerOnce(t *testing.T
 	if strings.Contains(text, name(first)) {
 		t.Errorf("the notice names a dependency closed before:\n%s", text)
 	}
+	if n := sameNotice(t, w, text); !strings.Contains(n.S("title"), name(talk)) || n.S("url") != talk.S("url") {
+		t.Errorf("the notice of one ticket: %v", n)
+	}
 
 	// A merge closing several dependencies sends one notice. Interactive work
 	// is inherited from a parent, and moving a card to done closes it too.
@@ -82,12 +85,18 @@ func TestClosingTheLastDependencyOfInteractiveWorkTellsTheOwnerOnce(t *testing.T
 		map[string]any{"url": two.S("url"), "closes": true},
 	})
 	w.Want(200, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
-	want(name(child), child.S("url"), name(one), name(two), name(other), other.S("url"))
+	text = want(name(child), child.S("url"), name(one), name(two), name(other), other.S("url"))
+	if n := sameNotice(t, w, text); n.S("title") != "2 interactive tickets can go ahead" || n.S("url") != "" {
+		t.Errorf("the notice of two tickets: %v", n)
+	}
 
 	w.Want(200, "PATCH", pathOf(w, talk), w.Mira, map[string]any{"add_blocked_by": []string{other.S("url")}})
 	w.Want(200, "PUT", pathOf(w, other)+"/board", w.Mira, map[string]any{"lane": "done"})
 	want(name(talk), name(other))
 
+	if got := shownNotices(w, "acme"); len(got) != 3 {
+		t.Errorf("the screen shows %v", got)
+	}
 	w.Stop()
 	if len(notices) != 0 {
 		t.Errorf("an unexpected notice:\n%s", <-notices)

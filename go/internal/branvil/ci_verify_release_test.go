@@ -670,9 +670,7 @@ func TestRepairCreationNotifiesOnceAndRecoverySendsNothing(t *testing.T) {
 		finishAs(runner, t, failed, "failure")
 	}
 	bt.Eventually(t, "repair notice", func() bool { return len(notices) > 0 })
-	if note := <-notices; !strings.Contains(note, "Main verification failed") || !strings.Contains(note, "Repair ticket:") {
-		t.Fatalf("repair notice: %q", note)
-	}
+	sameNotice(t, w, <-notices)
 	w.Want(200, "POST", w.RepoPath()+"/jobs/"+failed.S("attempt_id")+"/retry", w.Owner, map[string]any{})
 	finishAs(runners[0], t, runners[0].ClaimHead(sha), "success")
 	awaitVerification(w, sha, "passed")
@@ -682,8 +680,8 @@ func TestRepairCreationNotifiesOnceAndRecoverySendsNothing(t *testing.T) {
 	}
 	for _, record := range bt.Records(t, branvil.Layout(w.Data).DB(), store.Tickets) {
 		ticket := bt.J{V: record}
-		if ticket.At("repair").V != nil && (!ticket.Null("repair", "notice") || ticket.S("state") != "closed") {
-			t.Fatalf("repair notice state: %v", ticket)
+		if ticket.At("repair").V != nil && ticket.S("state") != "closed" {
+			t.Fatalf("recovered repair: %v", ticket)
 		}
 	}
 }

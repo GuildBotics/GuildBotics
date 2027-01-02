@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strconv"
 	"strings"
 
 	"guildbotics/go/internal/base"
@@ -73,18 +74,18 @@ func startableAfter(r *store.Reader, baseURL string, closed ...ItemID) ([]starta
 	return out, nil
 }
 
-// notifyStartable tells the owner's webhook of the tickets in one message,
-// without making whoever closed the dependencies wait for the webhook. It is
-// not sent again after a failure.
+// notifyStartable tells the owner of the tickets in one notice, without
+// making whoever closed the dependencies wait for the webhook. It is not sent
+// again after a failure.
 func (a *App) notifyStartable(tickets []startable) {
 	if len(tickets) == 0 || !a.operations.TryRLock() {
 		return
 	}
 	go func() {
 		defer a.operations.RUnlock()
-		lang, err := a.Layout.ownerLanguage()
+		lang, err := a.Layout.OwnerLanguage()
 		if err == nil {
-			_, err = a.SendWebhook(context.Background(), startableMessage(base.Language(lang.Language), tickets))
+			err = a.Notify(context.Background(), startableNotice(lang, tickets))
 		}
 		if err != nil {
 			slog.Warn("startable ticket notification failed", "error", err)
@@ -92,11 +93,21 @@ func (a *App) notifyStartable(tickets []startable) {
 	}()
 }
 
-func startableMessage(language string, tickets []startable) string {
+// startableNotice is about the ticket, or about none when it lists several.
+func startableNotice(language string, tickets []startable) OwnerNotice {
 	name := func(t TicketRef) string { return t.Repository + "#" + t.Key + " " + t.Title }
-	lines := []string{base.T(language, "integrations.branvil.api.startable")}
+	first, several := tickets[0].ticket, len(tickets) > 1
+	// Dependencies are of the same workspace.
+	n := OwnerNotice{Workspace: workspaceOf(first.Repository), URL: first.URL,
+		Title: base.T(language, "integrations.branvil.api.startable_one", "ticket", name(first))}
+	if several {
+		n.URL, n.Title = "", base.T(language, "integrations.branvil.api.startable_many", "count", strconv.Itoa(len(tickets)))
+	}
+	lines := []string{base.T(language, "integrations.branvil.api.startable_next")}
 	for _, s := range tickets {
-		lines = append(lines, "", name(s.ticket), s.ticket.URL)
+		if several {
+			lines = append(lines, "", name(s.ticket), s.ticket.URL)
+		}
 		for _, group := range []struct {
 			heading string
 			tickets []TicketRef
@@ -113,5 +124,6 @@ func startableMessage(language string, tickets []startable) string {
 			}
 		}
 	}
-	return strings.Join(lines, "\n")
+	n.Body = strings.Join(lines, "\n")
+	return n
 }

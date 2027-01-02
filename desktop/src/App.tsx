@@ -51,6 +51,7 @@ import {
 import type { TFunction } from "i18next";
 import {
   Activity,
+  Bell,
   ChartGantt,
   CheckCircle2,
   Copy,
@@ -141,7 +142,11 @@ import { useServiceProviders } from "./setup/providers";
 import { RepositoryPage } from "./repository/App";
 import { RepositoryAlertBands } from "./repository/components/RepositoryAlertBands";
 import { AlertBand } from "./ui/AlertBand";
-import { RepositoriesNavLink, TicketsNavLink } from "./repository/components/AttentionNavLinks";
+import {
+  NotificationsNavLink,
+  RepositoriesNavLink,
+  TicketsNavLink,
+} from "./repository/components/AttentionNavLinks";
 import { WorkspaceSelect } from "./repository/components/Sidebar";
 import { href, parseRoute } from "./repository/router/routes";
 import { useCurrentWorkspace } from "./repository/workspace";
@@ -243,12 +248,14 @@ export function App() {
     "/commands": t("app.nav.commands"),
     "/diagnostics": t("app.nav.diagnostics"),
     "/setup": t("app.nav.setup"),
+    notifications: repositoryT("nav.notifications"),
     relations: repositoryT("nav.relations"),
     pulls: repositoryT("nav.pulls"),
     releases: repositoryT("nav.releases"),
   };
   const repositoryLabel = {
     home: repositoryT("nav.home"),
+    notifications: labels.notifications,
     workspace: labels.relations,
     ticket: labels.relations,
     pulls: repositoryT("nav.repositories"),
@@ -319,7 +326,8 @@ export function App() {
   const switchWorkspace = (name: string) => {
     const prefix = workspacePath(name);
     let destination = href.workspace(name);
-    if (route.name === "releases" || route.name === "ci") destination = href[route.name](name);
+    if (route.name === "notifications" || route.name === "releases" || route.name === "ci")
+      destination = href[route.name](name);
     else if (route.name === "pulls" || route.name === "repo") destination = href.pulls(name);
     else if (route.name === "settings")
       destination = href.settings(route.repo ? undefined : (route.section ?? undefined), name);
@@ -370,6 +378,14 @@ export function App() {
               </div>
             ) : (
               <nav className="nav" aria-label={repositoryT("nav.main")}>
+                {visibleWorkspace && hosted && (
+                  <NotificationsNavLink
+                    workspace={visibleWorkspace}
+                    to={href.notifications(visibleWorkspace)}
+                    icon={<Bell size={18} />}
+                    label={labels.notifications}
+                  />
+                )}
                 {configured || visibleWorkspace ? (
                   <>
                     <Heading order={5}>{t("app.groups.status")}</Heading>

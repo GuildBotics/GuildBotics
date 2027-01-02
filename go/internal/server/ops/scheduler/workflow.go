@@ -414,19 +414,21 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, exe
 	if task.PullRequestURL != nil {
 		url = *task.PullRequestURL
 	}
-	message := base.T(m.language, "capabilities.work_stops."+n.reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title), "url", url)
+	language := r.ownerLanguage()
+	title := base.T(language, "capabilities.work_stops."+n.reason, "name", m.name, "item", strings.TrimSpace(task.Label+" "+task.Title))
+	var body []string
 	if n.summary != "" {
-		message += "\n" + n.summary
+		body = append(body, n.summary)
 	}
 	mask, complete := r.opts.Runner.NotificationMask(r.opts.Setting, execution)
 	if len(n.outside) != 0 {
-		message += "\n" + base.T(m.language, "capabilities.work_stops.dependencies")
+		body = append(body, base.T(language, "capabilities.work_stops.dependencies"))
 		for _, dep := range n.outside {
-			message += "\n#" + dep.Key + " " + dep.Title + " " + dep.URL
+			body = append(body, "#"+dep.Key+" "+dep.Title+" "+dep.URL)
 		}
 	}
 	if n.comment != "" {
-		message += "\n" + base.T(m.language, "capabilities.work_stops.comment", "url", n.comment)
+		body = append(body, base.T(language, "capabilities.work_stops.comment", "url", n.comment))
 	}
 	if n.body != "" {
 		if !complete {
@@ -440,13 +442,10 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, exe
 				preview = preview[:limit]
 				key = "capabilities.work_stops.excerpt"
 			}
-			message += "\n" + base.T(m.language, key, "body", string(preview))
+			body = append(body, base.T(language, key, "body", string(preview)))
 		}
 	}
-	delivered, err := r.opts.Host.SendWebhook(ctx, mask.Local(message).(string))
-	if err != nil {
-		r.opts.Setting.Log.Warn("work stop notification failed", "person", m.person)
-	}
+	delivered := m.tellOwner(ctx, r, mask, branvil.OwnerNotice{Title: title, URL: url, Body: strings.Join(body, "\n")})
 	trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), n.source, n.id)
 	if err == nil {
 		trace.Event("work_stop.notified", map[string]any{"run_id": n.id, "reason": n.reason, "url": url, "comment_url": n.comment, "delivered": delivered})

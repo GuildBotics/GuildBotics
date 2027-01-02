@@ -454,6 +454,23 @@ func (a *App) routes() []Route {
 			}
 			return a.markSeen(r.caller, r.path("workspace"), input)
 		})},
+		{"GET", "/workspaces/{workspace}/notices", owner, ok(func(r *request) (Page[NoticeView], error) {
+			page, err := r.paged("notices", fold(r.path("workspace")))
+			if err != nil {
+				return Page[NoticeView]{}, err
+			}
+			return a.notices(r.caller, r.path("workspace"), page)
+		})},
+		{"GET", "/workspaces/{workspace}/notices/unseen", owner, ok(func(r *request) (UnseenNotices, error) {
+			return a.unseenNotices(r.caller, r.path("workspace"))
+		})},
+		{"PUT", "/workspaces/{workspace}/notices/seen", owner, none(func(r *request) error {
+			input, err := decode[seenNotices](r)
+			if err != nil {
+				return err
+			}
+			return a.markNoticesSeen(r.caller, r.path("workspace"), input)
+		})},
 		{"GET", "/workspaces/{workspace}/owner-pulls", owner, ok(func(r *request) (Page[OwnerPulls], error) {
 			return a.ownerPulls(r.ctx(), r.caller, r.path("workspace"))
 		})},
@@ -777,6 +794,13 @@ func (a *App) routes() []Route {
 		})},
 		{"DELETE", "/admin/webhook", owner, ok(func(r *request) (webhookView, error) {
 			return a.updateWebhook(r.caller, nil)
+		})},
+		{"POST", "/admin/notices", owner, ok(func(r *request) (hubNoticeResult, error) {
+			input, err := decode[hubNotice](r)
+			if err != nil {
+				return hubNoticeResult{}, err
+			}
+			return a.takeHubNotice(r.ctx(), r.caller, input)
 		})},
 		{"POST", "/admin/backup", owner, ok(func(r *request) (*backupManifest, error) {
 			input, err := decode[backupInput](r)

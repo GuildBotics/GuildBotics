@@ -4,6 +4,7 @@ export type Route =
   | { name: "home" }
   | { name: "settings"; section: string | null; repo?: string }
   | { name: "workspace"; workspace: string }
+  | { name: "notifications"; workspace: string }
   | { name: "pulls"; workspace: string }
   | { name: "ticket"; repo: string; key: string }
   | { name: "pull"; repo: string; number: number }
@@ -41,6 +42,7 @@ export function parseRoute(pathname: string): Route {
   if (page === "settings" && name === "repositories" && segs.length <= 5)
     return { name: "settings", section: kind ?? null };
   if (segs.length === 3 && page === "task-flow") return { name: "workspace", workspace };
+  if (segs.length === 3 && page === "notifications") return { name: "notifications", workspace };
   if (segs.length === 3 && page === "pulls") return { name: "pulls", workspace };
   if (segs.length === 3 && page === "ci") return { name: "ci", workspace, repo: null };
   if (segs.length === 3 && page === "releases") return { name: "releases", workspace, repo: null };
@@ -95,6 +97,7 @@ export const href = {
   releases: (workspace: string, repo?: string) =>
     repo ? `${repositoryPath(repo)}/releases` : `${workspacePath(workspace)}/releases`,
   workspace: (workspace: string) => `${workspacePath(workspace)}/task-flow`,
+  notifications: (workspace: string) => `${workspacePath(workspace)}/notifications`,
   pulls: (workspace: string) => `${workspacePath(workspace)}/pulls`,
   ticket: (repo: string, key: string) => `${repositoryPath(repo)}/tickets/${key}`,
   pull: (repo: string, number: number) => `${repositoryPath(repo)}/pulls/${number}`,
@@ -131,8 +134,12 @@ export function inAppPath(url: string, origin: string = window.location.origin):
     LOOPBACK.has(target.hostname) &&
     LOOPBACK.has(here.hostname);
   if (!sameOrigin && !sameLoopback) return null;
-  const route = parseRoute(target.pathname);
-  if (route.name === "not_found") return null;
+  // Notices also link to the runs in the logs, a page outside the repository routes.
+  if (
+    parseRoute(target.pathname).name === "not_found" &&
+    !/^\/workspaces\/[^/]+\/diagnostics$/.test(target.pathname)
+  )
+    return null;
   return target.pathname + target.search + target.hash;
 }
 

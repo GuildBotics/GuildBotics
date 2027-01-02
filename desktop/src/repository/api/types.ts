@@ -276,6 +276,26 @@ export interface OwnerPulls {
   count: number;
 }
 
+/** What the owner was told of; the webhook has the same. */
+export interface Notice {
+  /** Increases with time. */
+  id: number;
+  /** About the Hub rather than the workspace. */
+  hub: boolean;
+  title: string;
+  /** Empty when it has no one page to open. */
+  url: string;
+  body: string;
+  created_at: string;
+}
+
+/** How many notices are newer than the last one seen of the workspace (`seen`) and of the Hub (`hub_seen`). */
+export interface UnseenNotices {
+  count: number;
+  seen: number;
+  hub_seen: number;
+}
+
 export type LandingNext =
   | "conditions"
   | "publishing"
@@ -783,7 +803,8 @@ export type ChangeKind =
   | "board"
   | "check"
   | "upstream"
-  | "repo";
+  | "repo"
+  | "notice";
 
 export interface ChangeEvent {
   kind: ChangeKind;

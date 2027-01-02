@@ -197,9 +197,7 @@ func TestRelocateCopiedHub(t *testing.T) {
 	svc, err = branvil.Open(t.Context(), cfg, vault, "http://localhost", git)
 	must(err)
 	defer svc.Close()
-	if sent, err := svc.SendWebhook(t.Context(), "fixture"); !sent || err != nil {
-		t.Fatal("webhook", err)
-	}
+	must(svc.Notify(t.Context(), branvil.OwnerNotice{Title: "fixture"}))
 }
 
 // Another code host keeps its webhook in the same identity. The copied

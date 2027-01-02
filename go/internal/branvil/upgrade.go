@@ -220,6 +220,9 @@ func legacyRelease(text string) (*parsedPipeline, string) {
 func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 	ctx := context.Background()
 	return store.Upgrade(path, 59, store.SchemaVersion, func(w *store.Writer) error {
+		if err := moveRepairNotices(w); err != nil {
+			return err
+		}
 		repos, err := store.PrefixAll[Repo](&w.Reader, store.Repos, nil)
 		if err != nil {
 			return err
@@ -267,6 +270,82 @@ func upgradeSchedules(path string, g *Git, out io.Writer) (bool, error) {
 		}
 		return nil
 	})
+}
+
+// UpgradeNotices moves the store of dataDir from version 61, which kept the
+// notice of a repair on its ticket until the webhook had it, to 62. It edits
+// only the copy that stage makes.
+func UpgradeNotices(dataDir string, stage func(string) (string, error)) error {
+	db := Layout(dataDir).DB()
+	if _, err := os.Stat(db); errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	// The previous step has converted only the copy of a version 60 store.
+	if version, err := store.Version(db); err != nil || version != 60 && version != 61 {
+		return err
+	}
+	staged, err := stage(db)
+	if err != nil {
+		return err
+	}
+	return convertNotices(staged)
+}
+
+func convertNotices(db string) error {
+	_, err := store.Upgrade(db, 61, 62, moveRepairNotices)
+	return err
+}
+
+// moveRepairNotices keeps the undelivered notices of repairs as notices, and
+// leaves every other ticket as it is.
+func moveRepairNotices(w *store.Writer) error {
+	if err := w.Drop("ix_repair_unnotified"); err != nil {
+		return err
+	}
+	rows, err := w.PrefixRaw(store.Tickets, nil, nil, store.NoLimit)
+	if err != nil {
+		return err
+	}
+	var waiting []*notice
+	for _, row := range rows {
+		var old struct {
+			Workspace string `json:"workspace"`
+			CreatedAt string `json:"created_at"`
+			Repair    *struct {
+				Notice *string `json:"notice,omitempty"`
+			} `json:"repair,omitempty"`
+		}
+		var fields, repair map[string]jsontext.Value
+		if err := errors.Join(store.Decode(row.Value, &old), store.Decode(row.Value, &fields)); err != nil {
+			return fmt.Errorf("%s key %x: %w", store.Tickets, row.Key, err)
+		}
+		if old.Repair == nil || old.Repair.Notice == nil {
+			continue
+		}
+		n := &notice{Workspace: old.Workspace, CreatedAt: old.CreatedAt, Unsent: true}
+		n.Title, n.Body, _ = strings.Cut(*old.Repair.Notice, "\n")
+		if _, ticket, found := strings.Cut(n.Body, "\nRepair ticket: "); found {
+			n.URL, _, _ = strings.Cut(ticket, ", assigned to ")
+		}
+		waiting = append(waiting, n)
+		if err := store.Decode(fields["repair"], &repair); err != nil {
+			return fmt.Errorf("%s key %x: %w", store.Tickets, row.Key, err)
+		}
+		delete(repair, "notice")
+		if fields["repair"], err = json.Marshal(repair, json.Deterministic(true)); err != nil {
+			return err
+		}
+		if err := putFields(w, store.Tickets, row.Key, fields); err != nil {
+			return err
+		}
+	}
+	slices.SortStableFunc(waiting, func(a, b *notice) int { return strings.Compare(a.CreatedAt, b.CreatedAt) })
+	for _, n := range waiting {
+		if err := insertNotice(w, n); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // UpgradeCodeScanning moves the store of dataDir from version 60, the last

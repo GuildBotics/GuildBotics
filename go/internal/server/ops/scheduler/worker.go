@@ -461,9 +461,10 @@ func (m *member) submitCommand(ctx context.Context, r *running, source, name str
 			if started != nil {
 				id = started.ID()
 			}
-			if task != nil && result == failed && refusal != nil {
+			if task != nil && result == failed && refusal != nil && r.opts.Host != nil {
+				title, link := m.scheduledFailure(r, name, id, refusal)
 				m.notify(ctx, r, task.Task, started, workNotice{source: source, id: id, reason: "failed",
-					comment: task.failureComment, summary: m.scheduledFailure(r, name, id, refusal)})
+					comment: task.failureComment, summary: title + "\n" + link})
 			} else {
 				m.scheduledResult(ctx, r, name, started, id, refusal, result)
 			}

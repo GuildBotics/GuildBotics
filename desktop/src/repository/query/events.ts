@@ -58,6 +58,9 @@ const pullNumberOf = (q: Query) => (keyOf(q)[2] === "pull" ? String(keyOf(q)[3])
 export function predicatesFor(event: ChangeEvent, client: QueryClient): Predicate[] | null {
   const path = event.path;
   const id = event.id ?? "";
+  // Without a path it is a notice of the Hub, which every workspace shows.
+  if (event.kind === "notice")
+    return [(q) => keyOf(q)[0] === "notices" && (!path || samePath(keyOf(q)[1], path))];
   if (!path) return null;
   switch (event.kind) {
     case "workspace.changed":

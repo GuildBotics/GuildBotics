@@ -88,11 +88,12 @@ func (a *App) setWebhookProblem(err error) {
 	}
 }
 
-// SendWebhook delivers a notice and records the last delivery problem.
-func (a *App) SendWebhook(ctx context.Context, message string) (bool, error) {
-	sent, err := deliverConfiguredWebhook(ctx, a.secrets, a.webhookClient, message)
+// sendWebhook delivers a message, if a webhook is set, and records the last
+// delivery problem.
+func (a *App) sendWebhook(ctx context.Context, message string) error {
+	_, err := deliverConfiguredWebhook(ctx, a.secrets, a.webhookClient, message)
 	a.setWebhookProblem(err)
-	return sent, err
+	return err
 }
 
 func deliverConfiguredWebhook(ctx context.Context, secrets Secrets, client *http.Client, message string) (bool, error) {

@@ -35,7 +35,7 @@ func (e cliEntry) localRunner(ctx context.Context, path string, args cli.RunnerA
 	if running == nil {
 		return 0, false
 	}
-	dir, err := codeHostDirectory(data)
+	dir, err := codeHostDirectory(os.LookupEnv, data)
 	if err != nil {
 		return e.outcome(err), true
 	}

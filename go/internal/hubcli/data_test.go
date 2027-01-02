@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -94,7 +95,7 @@ func TestHubDataRestoresAnActualRustBackupAndMigratesOnlyCopiedRoots(t *testing.
 	}
 	refuseNonempty(t, env, "restore", "--from", archive, "--data-dir")
 	out := runCLI("restore", "--from", archive, "--data-dir", target)
-	if !strings.Contains(out, "upgraded the backup from schema version 58 to 61") {
+	if !strings.Contains(out, "upgraded the backup from schema version 58 to 62") {
 		t.Fatalf("missing the Branvil conversion: %s", out)
 	}
 	runCLI("check", "--data-dir", target)
@@ -624,6 +625,90 @@ func TestHubDataMovesCodeScanningRecordsToTheRegisteredCommand(t *testing.T) {
 		}
 	}
 	writeFixture(t, layout.ConfigFile(), settings+section, 0o600)
+	for range 2 {
+		run(true, "upgrade", "--data-dir", live)
+		verify(live)
+	}
+	target := filepath.Join(env.Home, "target")
+	run(true, "restore", "--from", archive, "--data-dir", target)
+	verify(target)
+}
+
+// Version 61 kept the notice of a repair on its ticket until the webhook had
+// it.
+func TestHubDataMovesTheUnsentNoticesOfRepairs(t *testing.T) {
+	t.Parallel()
+	env := cliTestEnv(t).With("LANGUAGE", "en")
+	w := branviltest.NewWorld(t, nil)
+	w.SeedRepair("mira")
+	w.Ticket("Another")
+	archive, live := filepath.Join(env.Home, "archive"), filepath.Join(env.Home, "live")
+	for _, root := range []string{archive, live} {
+		writeFixture(t, filepath.Join(root, "0", ".guildbotics/state/schema.json"), `{"schema_version":7}`, 0o600)
+		if err := writeBackupManifest(root, []string{filepath.Join(env.Home, "identity")}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w.Want(200, "POST", "/admin/backup", w.Owner, map[string]any{"to": filepath.Join(archive, backupCodeHost)})
+	w.Stop()
+	if err := os.Rename(w.Data, filepath.Join(live, backupCodeHost)); err != nil {
+		t.Fatal(err)
+	}
+	db := branvil.Layout(filepath.Join(live, backupCodeHost)).DB()
+	tickets := branviltest.Records(t, db, store.Tickets)
+	previous := func(root string, notice any) {
+		host := filepath.Join(root, backupCodeHost)
+		branviltest.EditRecords(t, branvil.Layout(host).DB(), store.Tickets, func(v map[string]any) {
+			if repair, ok := v["repair"].(map[string]any); ok {
+				repair["notice"] = notice
+			}
+		})
+		branviltest.Downgrade(t, host, 61, func(*store.Writer) error { return nil })
+	}
+	const url = "http://127.0.0.1:1/workspaces/acme/repos/demo/tickets/1"
+	const notice = "Main verification failed\nRange: a..b\nRepair ticket: " + url + ", assigned to mira"
+	run := func(success bool, args ...string) {
+		t.Helper()
+		out, err := basetest.Command(t, "guildbotics", env, append([]string{"server", "hub-data"}, args...)...).CombinedOutput()
+		if (err == nil) != success {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+	}
+	verify := func(root string) {
+		t.Helper()
+		run(true, "check", "--data-dir", root)
+		db := branvil.Layout(filepath.Join(root, backupCodeHost)).DB()
+		if version, err := store.Version(db); err != nil || version <= 61 {
+			t.Fatalf("the previous build would accept version %d: %v", version, err)
+		}
+		if got := branviltest.Records(t, db, store.Tickets); !reflect.DeepEqual(got, tickets) {
+			t.Errorf("tickets: %v, want %v", got, tickets)
+		}
+		notices := branviltest.Records(t, db, store.Notices)
+		if len(notices) != 1 {
+			t.Fatalf("notices: %v", notices)
+		}
+		if n := notices[0].(map[string]any); n["title"] != "Main verification failed" || n["url"] != url || n["unsent"] != true {
+			t.Errorf("notice: %v", n)
+		}
+	}
+	current, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previous(live, 5)
+	broken, err := os.ReadFile(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run(false, "check", "--data-dir", live)
+	run(false, "upgrade", "--data-dir", live)
+	if raw, err := os.ReadFile(db); err != nil || !bytes.Equal(raw, broken) {
+		t.Fatalf("the failed upgrade changed the store: %v", err)
+	}
+	writeFixture(t, db, string(current), 0o600)
+	previous(live, notice)
+	previous(archive, notice)
 	for range 2 {
 		run(true, "upgrade", "--data-dir", live)
 		verify(live)

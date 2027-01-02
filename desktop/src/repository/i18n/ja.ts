@@ -805,6 +805,12 @@ export const ja: Record<MessageKey, string> = {
   "nav.repositories": "リポジトリ",
   "nav.pulls": "プルリクエスト",
   "nav.relations": "チケット管理",
+  "nav.notifications": "通知",
+  "notices.title": "内容",
+  "notices.at": "時刻",
+  "notices.none": "通知はまだありません。",
+  "notices.whole": "「{{title}}」の全文",
+  "notices.loadMore": "通知をさらに表示",
   "relations.title": "チケット管理",
   "relations.fresh": "新規チケット（{{count}} 件）",
   "relations.unseen": "未確認",
@@ -984,10 +990,10 @@ export const ja: Record<MessageKey, string> = {
   "settings.autoLandHelp":
     "head の必須チェックと承認がそろい、base と衝突しなければ、自動でマージします。base との組み合わせは、マージのあとに確かめます。止めておくにはドラフトのままにしてください。",
   "settings.autoLandHelpUpstream":
-    "head の必須チェックと承認がそろい、base と衝突しなければ、作成者として自動で {{host}} に出します。マージは {{host}} で人が行います。{{host}} のチェックが成功すると、PR ごとに「通知」の webhook に知らせます。base との組み合わせは、マージのあとに確かめます。止めておくにはドラフトのままにしてください。",
+    "head の必須チェックと承認がそろい、base と衝突しなければ、作成者として自動で {{host}} に出します。マージは {{host}} で人が行います。{{host}} のチェックが成功すると、PR ごとに通知します。base との組み合わせは、マージのあとに確かめます。止めておくにはドラフトのままにしてください。",
   "settings.notifications": "通知",
   "notifications.help":
-    "自動で取り込むリポジトリの PR がホストでマージできるようになると、PR ごとに 1 回知らせます。メッセージには両方の PR へのリンクがあり、Slack の Incoming Webhook がそのまま受け取れます。mainの確認が失敗して修復チケットを作ると、落ちたジョブ、範囲、チケットのURL、担当を1回知らせます。メンバーの作業が人の対応を待って止まったとき、自動再レビューの上限に達したとき、Hubの更新が止まったときも同じwebhookで知らせます。webhookのURLは資格情報として保管し、二度と表示しません。",
+    "通知は「通知」画面に出ます。webhook を設定すると、Slack などにも同じ内容が届きます（Slack の Incoming Webhook がそのまま受け取れます）。通知するのは、メンバーの作業が人の対応を待って止まったとき、自動再レビューの上限に達したとき、定期実行が失敗したとき、自動で取り込むリポジトリの PR がホストでマージできるようになったとき（PR ごとに 1 回）、既定ブランチの確認が失敗して修復チケットを作ったとき、対話で進めるチケットに着手できるようになったとき、Hub の更新が止まったときや手作業が要るときです。webhook の URL は資格情報として保管し、二度と表示しません。",
   "notifications.url": "Webhook の URL",
   "notifications.urlHelp":
     "http または https の URL です。保存すると設定済みのものを置き換えます。",

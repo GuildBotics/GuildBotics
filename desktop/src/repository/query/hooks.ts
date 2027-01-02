@@ -231,6 +231,13 @@ export const useOwnerPulls = (workspace: string) =>
     queryFn: () => api.workspaces.ownerPulls(workspace),
   });
 
+/** How many notices of the workspace and of the Hub the owner has yet to see, and up to where they have. */
+export const useUnseenNotices = (workspace: string) =>
+  useQuery({
+    queryKey: keys.unseenNotices(workspace),
+    queryFn: () => api.workspaces.unseenNotices(workspace),
+  });
+
 export const usePull = (repo: string, number: number) =>
   useQuery({ queryKey: keys.pull(repo, number), queryFn: () => api.pulls.get(repo, number) });
 

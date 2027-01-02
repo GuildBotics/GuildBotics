@@ -131,6 +131,9 @@ func TestGitHubAutolandRetriesFailedNoticeAndSkipsManualPublication(t *testing.T
 	if calls.Load() < 2 || !w.OK("/admin/webhook", w.Owner).Null("problem") {
 		t.Fatal("the failed notice was not retried successfully")
 	}
+	if got := shownNotices(w, "acme"); len(got) != 1 || got[0].S("url") != w.OK(path, w.Mira).S("url") || got[0].S("body") != w.OK(path, w.Mira).S("upstream", "url") {
+		t.Fatalf("a retried notice is shown as %v", got)
+	}
 	sent := calls.Load()
 	w.Want(200, "POST", path+"/close", w.Owner, nil)
 	setRepoAutoland(w, w.RepoPath(), false)
@@ -150,6 +153,17 @@ func TestGitHubAutolandNoticesUseCurrentDestination(t *testing.T) {
 		t.Run(fmt.Sprint(change), func(t *testing.T) {
 			w, gh := githubAutoland(t, nil)
 			gh.SeedRepository(w, "octo/other")
+			var accepting atomic.Bool
+			var delivered atomic.Int32
+			hook := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
+				if !accepting.Load() {
+					out.WriteHeader(500)
+					return
+				}
+				delivered.Add(1)
+			}))
+			defer hook.Close()
+			setGitHubWebhook(w, hook)
 			setRepoAutoland(w, w.RepoPath(), true)
 			path := openAutolandPull(w, "feature")
 			waitForGitHubPull(t, w, path)
@@ -160,30 +174,24 @@ func TestGitHubAutolandNoticesUseCurrentDestination(t *testing.T) {
 			if change {
 				w.Want(200, "PUT", w.RepoPath()+"/upstream", w.Owner, map[string]string{"provider": "github", "repository": "octo/other"})
 			}
-			var calls atomic.Int32
-			hook := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
-				calls.Add(1)
-				out.WriteHeader(200)
-			}))
-			defer hook.Close()
-			setGitHubWebhook(w, hook)
+			accepting.Store(true)
 			notifyLanding(w, path)
 			if !change {
 				waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
-				if calls.Load() != 1 {
-					t.Errorf("received %d notices", calls.Load())
+				if delivered.Load() != 1 {
+					t.Errorf("received %d notices", delivered.Load())
 				}
 				return
 			}
 			later := openAutolandPull(w, "later")
 			waitForLanding(t, w, func() bool { return !w.OK(later, w.Mira).Null("landing", "notified_at") })
 			p := w.OK(path, w.Mira)
-			if p.S("landing", "next") != "owner_publish" || p.S("upstream", "repository") != "octo/demo" || !p.Null("landing", "notified_at") || gh.Creates() != 2 || calls.Load() != 1 {
+			if p.S("landing", "next") != "owner_publish" || p.S("upstream", "repository") != "octo/demo" || !p.Null("landing", "notified_at") || gh.Creates() != 2 || delivered.Load() != 1 {
 				t.Fatal(p)
 			}
 			manual := w.Want(200, "POST", path+"/publish", w.Owner, mergeInputFor(p))
 			refreshGitHub(w)
-			if calls.Load() != 1 || manual.B("upstream", "auto") || manual.S("upstream", "repository") != "octo/other" || gh.Creates() != 3 {
+			if delivered.Load() != 1 || manual.B("upstream", "auto") || manual.S("upstream", "repository") != "octo/other" || gh.Creates() != 3 {
 				t.Fatal(manual)
 			}
 		})
@@ -396,6 +404,14 @@ func TestGitHubAutolandRequiresCurrentHostVerdictAndAnsweredStatements(t *testin
 			if calls.Load() != 2 {
 				t.Errorf("received %d notices across two heads", calls.Load())
 			}
+			// Ready again with the same head, it is told of again.
+			w.Want(200, "POST", path+"/close", w.Owner, map[string]any{})
+			w.Want(200, "POST", path+"/reopen", w.Owner, map[string]any{})
+			refreshGitHub(w)
+			waitForLanding(t, w, func() bool { return !w.OK(path, w.Mira).Null("landing", "notified_at") })
+			if shown := shownNotices(w, "acme"); calls.Load() != 3 || len(shown) != 3 {
+				t.Errorf("received %d notices after reopening, shown %v", calls.Load(), shown)
+			}
 		})
 	}
 }
@@ -507,6 +523,8 @@ func TestGitHubLandingSweepRechecksSettingsAndContinuesAfterWebhookTimeout(t *te
 					r["auto_land"] = true
 				}
 			})
+			// The server stopped before the notices were delivered.
+			branviltest.EditRecords(t, branvil.Layout(w.Data).DB(), store.Landing, func(r map[string]any) { r["notified_at"] = nil })
 			reached, release := make(chan struct{}), make(chan struct{})
 			ready := make(chan struct{})
 			var notices atomic.Int32

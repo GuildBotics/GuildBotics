@@ -8,7 +8,7 @@ import {
 } from "./layout";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Locator } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 import { ownerApi, readStackContext, test } from "./stack-context";
 
 test("repository links use the same tab indicators as member settings", async ({ page }) => {
@@ -43,6 +43,73 @@ test("repository links use the same tab indicators as member settings", async ({
   expect(await indicator(pulls)).toEqual(idle);
 });
 
+test("a notification stays unseen in every tab until its screen is opened", async ({ page }) => {
+  const entryOf = (tab: Page) =>
+    tab.getByRole("navigation", { name: "Main" }).getByRole("link", { name: /^Notifications/ });
+  const elsewhere = await page.context().newPage();
+  for (const tab of [page, elsewhere]) {
+    await tab.goto("/workspaces/acme/notes");
+    await expect(entryOf(tab)).toBeVisible();
+  }
+
+  const title = `Example Hub notice ${Date.now()}`;
+  const { csrf } = await (await page.request.get("/api/v1/session")).json();
+  const sent = await page.request.post("/api/v1/admin/notices", {
+    headers: { "X-GuildBotics-CSRF": csrf },
+    data: { key: title, title, body: "First line\nSecond line", sent: false },
+  });
+  expect(sent.ok()).toBe(true);
+  for (const tab of [page, elsewhere])
+    await expect(entryOf(tab).getByRole("img", { name: /unseen$/ })).toBeVisible();
+
+  await entryOf(page).click();
+  const row = page.getByRole("row").filter({ hasText: title });
+  await expect(row.getByRole("img", { name: "Unseen" })).toBeVisible();
+  for (const tab of [page, elsewhere]) await expect(entryOf(tab).getByRole("img")).toHaveCount(0);
+  await expect(row.getByRole("img", { name: "Unseen" })).toBeVisible();
+  await page.getByRole("button", { name: `Whole text of “${title}”` }).click();
+  await expect(page.getByText("First line\nSecond line")).toBeVisible();
+
+  await page.reload();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("img")).toHaveCount(0);
+
+  // A row that opens its subject leaves the dot's explanation and the mark within reach.
+  // A notice that arrives with the screen open is seen at once, so leave it first.
+  await page.goto("/workspaces/acme/notes");
+  const create = async (data: object) => {
+    const created = await page.request.post("/api/v1/repos/acme%2Fdemo/tickets", {
+      headers: { "X-GuildBotics-CSRF": csrf },
+      data,
+    });
+    expect(created.ok(), await created.text()).toBe(true);
+    return (await created.json()) as { key: string; url: string };
+  };
+  const before = await create({ title: `Before ${title}` });
+  const talk = await create({
+    title: `Talk ${title}`,
+    interactive: true,
+    blocked_by: [before.url],
+  });
+  const closed = await page.request.patch(`/api/v1/repos/acme%2Fdemo/tickets/${before.key}`, {
+    headers: { "X-GuildBotics-CSRF": csrf },
+    data: { state: "closed", state_reason: "completed" },
+  });
+  expect(closed.ok(), await closed.text()).toBe(true);
+  await expect(entryOf(page).getByRole("img")).toBeVisible();
+  await entryOf(page).click();
+  const linked = page.getByRole("row").filter({ hasText: `Talk ${title}` });
+  // Playwright hovers only where the element itself receives the pointer.
+  await linked.getByRole("img", { name: "Unseen" }).hover();
+  await linked.getByRole("button").click();
+  await expect(linked.getByRole("button")).toHaveAttribute("aria-expanded", "true");
+  await linked
+    .getByRole("link", { name: `Talk ${title}` })
+    .first()
+    .click();
+  await expect(page).toHaveURL(new URL(talk.url).pathname);
+});
+
 test("uses one sidebar and session when changing screens and workspaces", async ({
   page,
 }, testInfo) => {
@@ -60,6 +127,7 @@ test("uses one sidebar and session when changing screens and workspaces", async 
   await expect(workspace).toHaveValue("acme");
   await expect(nav.getByRole("heading")).toHaveText(["Status", "Development", "Operations"]);
   await expect(nav.getByRole("link")).toHaveText([
+    "Notifications",
     "Members",
     "Machines",
     "Ticket management",

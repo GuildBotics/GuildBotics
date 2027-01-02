@@ -60,6 +60,9 @@ type App struct {
 	// idempotency runs the requests that carry the same Idempotency-Key of
 	// the same member one at a time; other keys do not wait for them.
 	idempotency keyedLocks
+	// hubNotices keeps a request with the key of a notice waiting until the
+	// delivery under way is recorded.
+	hubNotices keyedLocks
 	// tokenTouched is when a token's last_used_at was last written (to write
 	// it at most once a minute).
 	tokenMu      sync.Mutex

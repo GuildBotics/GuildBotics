@@ -1228,13 +1228,15 @@ func TestScheduledFailuresNotifyOnceUntilSuccess(t *testing.T) {
 			if name == "report" {
 				kind = "internal_error"
 			}
-			if !slices.ContainsFunc(messages, func(msg string) bool {
+			link := host.Service.BaseURL + "/workspaces/testing/diagnostics?tab=executions&trace_id=" + row.RunID
+			sent := slices.IndexFunc(messages, func(msg string) bool {
 				return strings.Contains(msg, name) && strings.Contains(msg, "Fixture Member") && strings.Contains(msg, kind) &&
-					strings.Contains(msg, host.Service.BaseURL+"/workspaces/testing/diagnostics?tab=executions&trace_id="+row.RunID) &&
-					!strings.Contains(msg, "private") && !strings.Contains(msg, "fixture-secret")
-			}) {
+					strings.Contains(msg, link) && !strings.Contains(msg, "private") && !strings.Contains(msg, "fixture-secret")
+			})
+			if sent < 0 {
 				t.Fatalf("missing safe notice for %s: %q", name, messages)
 			}
+			wantNotice(t, host, messages[sent], link)
 		}
 		alerts := f.Call(t, "GET", api.Prefix+"/system-alerts", nil).JSON(t)["alerts"]
 		commands := map[string]bool{}
@@ -1422,10 +1424,12 @@ func TestScheduledPatrolReportsEachFailedTicketOnce(t *testing.T) {
 				t.Errorf("work stop source %v: %v", event["source"], err)
 			}
 		}
-		if msg := <-calls; !strings.Contains(msg, url) || !strings.Contains(msg, title) || !strings.Contains(msg, patrol) ||
+		msg := <-calls
+		if !strings.Contains(msg, title) || !strings.Contains(msg, patrol) ||
 			!strings.Contains(msg, "trace_id=") || !strings.Contains(msg, "internal_error") || strings.Contains(msg, "private") {
 			t.Errorf("%s: %s", title, msg)
 		}
+		wantNotice(t, host, msg, url)
 	}
 }
 
@@ -1444,41 +1448,61 @@ func TestSchedulerNotifiesWhenPatrolStops(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("worker notices %d", len(calls))
 	}
-	if msg := <-calls; !strings.Contains(msg, "Fixture Member") || !strings.Contains(msg, "2") || strings.Contains(msg, "private") {
+	msg := <-calls
+	if !strings.Contains(msg, "Fixture Member") || !strings.Contains(msg, "2") || strings.Contains(msg, "private") {
 		t.Fatal(msg)
 	}
+	wantNotice(t, host, msg, "")
 }
 
+// A failure whose delivery failed is sent again at the next one, and one kept
+// without a webhook never is. Either way the owner's screen shows it once.
 func TestSchedulesContinueAfterMissingAndFailedWebhook(t *testing.T) {
-	t.Parallel()
-	f, clock, tick := scheduledFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
-		return wire.CommandReplyJson{}, errors.New("fixture failure")
-	}, "routine: false\nmax_consecutive_errors: 1\n", "task_schedules: [{command: report, schedules: ['* * * * *']}]\n")
-	replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
-	host, _ := patrolFixture(t, f)
-	f.RunService(t)
-	tick()
-	advance := func(want float64) {
-		t.Helper()
-		clock.Advance(time.Minute)
-		tick()
-		waitForScheduler(t, f, "record failure", func(s map[string]any) bool { return s["cycle_failure_count"] == want })
-		tick()
-	}
-	advance(1)
-	var failed atomic.Int32
-	hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		failed.Add(1)
-		w.WriteHeader(http.StatusServiceUnavailable)
-	}))
-	defer hook.Close()
-	host.Want(200, "PUT", "/admin/webhook", branviltest.OwnerToken, map[string]any{"url": hook.URL})
-	advance(2)
-	calls := workStopHook(t, host)
-	advance(3)
-	advance(4)
-	stopScheduler(t, f, false)
-	if failed.Load() != 1 || len(calls) != 1 {
-		t.Fatalf("failed sends %d, delivered %d", failed.Load(), len(calls))
+	for _, missing := range []bool{true, false} {
+		t.Run(map[bool]string{true: "missing", false: "failed"}[missing], func(t *testing.T) {
+			t.Parallel()
+			f, clock, tick := scheduledFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+				return wire.CommandReplyJson{}, errors.New("fixture failure")
+			}, "routine: false\nmax_consecutive_errors: 1\n", "task_schedules: [{command: report, schedules: ['* * * * *']}]\n")
+			replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
+			host, _ := patrolFixture(t, f)
+			var failed atomic.Int32
+			if !missing {
+				hook := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					failed.Add(1)
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}))
+				defer hook.Close()
+				host.Want(200, "PUT", "/admin/webhook", branviltest.OwnerToken, map[string]any{"url": hook.URL})
+			}
+			f.RunService(t)
+			tick()
+			advance := func(want float64) {
+				t.Helper()
+				clock.Advance(time.Minute)
+				tick()
+				waitForScheduler(t, f, "record failure", func(s map[string]any) bool { return s["cycle_failure_count"] == want })
+				tick()
+			}
+			advance(1)
+			calls := workStopHook(t, host)
+			advance(2)
+			advance(3)
+			stopScheduler(t, f, false)
+			sends := 1
+			if missing {
+				sends = 0
+			}
+			if int(failed.Load()) != sends || len(calls) != sends {
+				t.Fatalf("failed sends %d, delivered %d", failed.Load(), len(calls))
+			}
+			got := host.OK("/workspaces/testing/notices", branviltest.OwnerToken).Items("items")
+			if len(got) != 1 {
+				t.Fatalf("shown notices: %v", got)
+			}
+			if !missing {
+				wantNotice(t, host, <-calls, got[0].S("url"))
+			}
+		})
 	}
 }

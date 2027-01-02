@@ -175,7 +175,6 @@ type Assignee struct {
 type Repair struct {
 	// Branch nil is the verification of the repository's default branch.
 	Branch   *string  `json:"branch"`
-	Notice   *string  `json:"notice"`
 	Jobs     []string `json:"jobs"`
 	Reported string   `json:"reported"`
 }
@@ -501,9 +500,6 @@ func ticketIndex(t *Ticket) []ixEntry {
 	out := []ixEntry{mark(store.IxCards, cardKey(t.Workspace, t.Lane, t.Rank, t.Repo, t.Number))}
 	if t.Repair != nil && t.State == "open" {
 		out = append(out, mark(store.IxOpenRepairs, itemKey(t.Repo, t.Number)))
-	}
-	if t.Repair != nil && t.Repair.Notice != nil {
-		out = append(out, mark(store.IxRepairUnnotified, itemKey(t.Repo, t.Number)))
 	}
 	out = append(out, mentionIndex(t.Mentions, t.Repo, t.Number, 0)...)
 	out = append(out, attachmentIndex(t.Body, t.Repo, t.Number, 0)...)

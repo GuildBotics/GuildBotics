@@ -98,7 +98,7 @@ func edit(t testing.TB, db string, f func(s *store.Store) error) {
 }
 
 // Downgrade makes data, of a stopped server or a backup, one that a build of
-// a schema version before 61 left, with the records that write puts there.
+// an earlier schema version left, with the records that write puts there.
 func Downgrade(t testing.TB, data string, version uint64, write func(w *store.Writer) error) {
 	t.Helper()
 	db := branvil.Layout(data).DB()
@@ -111,7 +111,19 @@ func Downgrade(t testing.TB, data string, version uint64, write func(w *store.Wr
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := errors.Join(file.Update(func(tx *bbolt.Tx) error { return tx.DeleteBucket([]byte(store.Registered)) }), file.Close()); err != nil {
+	later := []store.Table{store.Notices, store.IxNoticeKeys, store.IxNoticesUnsent}
+	if version < 61 {
+		later = append(later, store.Registered)
+	}
+	if err := errors.Join(file.Update(func(tx *bbolt.Tx) error {
+		for _, table := range later {
+			if err := tx.DeleteBucket([]byte(table)); err != nil {
+				return err
+			}
+		}
+		_, err := tx.CreateBucket([]byte("ix_repair_unnotified"))
+		return err
+	}), file.Close()); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(data, "manifest.json")

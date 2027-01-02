@@ -249,6 +249,7 @@ describe("workspace navigation", () => {
         .getAllByRole("link")
         .map((link) => link.textContent.trim()),
     ).toEqual([
+      "Notifications",
       "Members",
       "Machines",
       "Ticket management",
