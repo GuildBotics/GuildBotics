@@ -332,3 +332,43 @@ func TestARunnerWithTheImageIsNotToldToRegisterIt(t *testing.T) {
 		})
 	}
 }
+
+func TestOnlyJobsWithoutAUsableImageExpire(t *testing.T) {
+	t.Parallel()
+	w := bt.NewWorld(t, func(data string) { bt.SetCIConfig(t, data, map[string]any{"runner_absent_secs": 2}) })
+	w.PushChange("feature", ciPipelineFile, bt.Pipeline("test")+strings.Replace(bt.Pipeline("missing"), bt.RunnerImage, "absent", 1))
+	w.OnTestClock(t, func(t *testing.T, w *bt.World) {
+		r, report := bt.NewRunner(w, "linux-ci"), bt.RunnerReport()
+		other, down := bt.NewRunner(w, "offline-executor"), bt.RunnerReport()
+		syncError, runtimeError := "image synchronization failed: disk full", "msb was not found"
+		report.ExecutorDetail = &syncError
+		down.Architecture, down.Images[0].Architecture = "ppc64", "ppc64"
+		n := numberOf(w.OpenPull("feature", []any{}))
+		bt.Eventually(t, "both jobs queued", func() bool {
+			checks := w.Checks(n).Items("checks")
+			return len(checks) == 2 && checks[0].S("status") == "queued" && checks[1].S("status") == "queued"
+		})
+		attempt := testCheck(t, w, n).S("attempt_id")
+		if other.ClaimWith(down) != nil {
+			t.Fatal("unsupported image claimed a job")
+		}
+		// The runner is not accepting work until after the sweep.
+		report.Accept = false
+		down.ExecutorState, down.ExecutorDetail = ci.ExecutorUnavailable, &runtimeError
+		bt.Every(t, time.Second, "only the missing image expires", func() bool {
+			r.ClaimWith(report)
+			other.ClaimWith(down)
+			return bt.Check(t, w.Checks(n), "missing").S("conclusion") == "startup_failure"
+		})
+		details := bt.Check(t, w.Checks(n), "missing").S("details")
+		for _, want := range []string{"linux-ci (CPU arm64)", "runner pull absent", syncError, runtimeError} {
+			if !strings.Contains(details, want) {
+				t.Errorf("missing %q in %s", want, details)
+			}
+		}
+		report.Accept = true
+		if got := r.ClaimWith(report); got == nil || got.S("attempt_id") != attempt {
+			t.Fatalf("expected attempt %s with the available image", attempt)
+		}
+	})
+}

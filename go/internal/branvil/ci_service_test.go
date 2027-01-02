@@ -265,49 +265,6 @@ func TestDisabledFailureNamesOnlyCapableRunnersAndWaitsForAnEnabledRunner(t *tes
 	}
 }
 
-func TestMissingImagesExpireEvenWhileAnIncompatibleRunnerIsOnline(t *testing.T) {
-	t.Parallel()
-	for _, c := range []string{"missing", "ready", "unavailable", "sync"} {
-		t.Run(c, func(t *testing.T) {
-			a, _ := ciServiceApp(t)
-			a.ci.started = time.Now().Add(-121 * time.Second)
-			registerTest(t, a, "2026-01-01T00:00:00Z")
-			report := ci.RunnerReport{Executor: "test", ExecutorState: ci.ExecutorReady, Architecture: "amd64",
-				Images:  []ci.Image{{Reference: "other", Architecture: "amd64", Digest: "sha256:test"}},
-				Version: base.BuildVersion(), MaxJobs: 1, Accept: true}
-			switch c {
-			case "ready":
-				report.Images[0].Reference = "alpine"
-			case "unavailable":
-				report.ExecutorState, report.ExecutorDetail = ci.ExecutorUnavailable, ptr("msb was not found")
-			case "sync":
-				report.ExecutorDetail = ptr("image synchronization failed: disk full")
-			}
-			a.ReportRunner("r", "", report)
-			if err := a.SweepCI(t.Context()); err != nil {
-				t.Fatal(err)
-			}
-			attempt := onlyAttempt(t, a)
-			if c == "ready" {
-				if attempt.Status != "queued" {
-					t.Errorf("%+v", attempt)
-				}
-				return
-			}
-			if attempt.Conclusion == nil || *attempt.Conclusion != "startup_failure" || attempt.Details == nil {
-				t.Fatalf("%+v", attempt)
-			}
-			details := *attempt.Details
-			for _, part := range []string{"alpine", "amd64", "Settings → Agent execution environment", "runner pull",
-				map[string]string{"unavailable": "msb was not found", "sync": "disk full"}[c]} {
-				if !strings.Contains(details, part) {
-					t.Errorf("%q lacks %q", details, part)
-				}
-			}
-		})
-	}
-}
-
 // checkNames are the names of checks in order.
 func checkNames(checks []CICheck) []string {
 	names := []string{}

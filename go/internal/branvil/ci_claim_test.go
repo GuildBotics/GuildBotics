@@ -486,48 +486,6 @@ func TestResourceClaimsCountHeldAllocationsAndKeepTheDefaultCPUCapacity(t *testi
 	})
 }
 
-func TestInventoryFiltersClaimsAndMissingImagesExpire(t *testing.T) {
-	t.Parallel()
-	ciStore(t, func(w *store.Writer) error {
-		registerClaimed(t, w, reg("s1", "feature", "test"))
-		queued := firstScheduled(t, w)
-		image := ci.Image{Reference: "wrong/image", Architecture: "arm64", Digest: "sha256:test"}
-		claimWith := func(images ...ci.Image) *Claimed {
-			t.Helper()
-			c, _, err := claimImages(w, "r", 60, ciT0, images, ciLimits(), nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return c
-		}
-		if claimWith() != nil || claimWith(image) != nil {
-			t.Error("claimed without the image")
-		}
-		image.Reference, image.Architecture = queued.Job.Image, "ppc64"
-		if claimWith(image) != nil {
-			t.Error("claimed with an unsupported architecture")
-		}
-		image.Architecture = "amd64"
-		if claimWith(image) == nil {
-			t.Error("not claimed with the image")
-		}
-		registerClaimed(t, w, reg("s2", "feature", "test"))
-		changed := must[[][2]string](t)(FailUnavailable(w, ciT1, ciT2, func(a *Attempt) []CINotice {
-			return []CINotice{{"runner_image_missing", map[string]string{"runner": "r", "cpu": "amd64"}}}
-		}))
-		if len(changed) == 0 {
-			t.Error("nothing failed")
-		}
-		failed := must[[]Attempt](t)(AttemptsOf(&w.Reader, "repo_1", "s2"))
-		if !slices.ContainsFunc(failed, func(a Attempt) bool {
-			return a.concluded("startup_failure") && strings.Contains(*a.Details, "amd64")
-		}) {
-			t.Errorf("failed %+v", failed)
-		}
-		return nil
-	})
-}
-
 func TestWindowsQueueSeparatesNetworkPoliciesForTheSameImage(t *testing.T) {
 	t.Parallel()
 	ciStore(t, func(w *store.Writer) error {
