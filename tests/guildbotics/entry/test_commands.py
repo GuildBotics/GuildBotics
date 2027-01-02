@@ -267,6 +267,20 @@ async def test_a_python_command_invokes_a_subcommand_and_reads_its_output(guest)
 
 
 @pytest.mark.asyncio
+async def test_a_single_command_supplies_its_output_by_name(guest):
+    guest.command("greet", "def main(name):\n    return f'Hello {name}'\n")
+    guest.command(
+        "welcome",
+        "---\nbrain: none\ncommands: greet 'Robin Lee'\n---\n${greet}!",
+        suffix=".md",
+    )
+
+    reply = await guest.run("welcome")
+
+    assert reply.text_output.strip() == "Hello Robin Lee!"
+
+
+@pytest.mark.asyncio
 async def test_a_markdown_pipeline_hands_each_step_the_pipe(guest, gateway):
     gateway.answers = ["first answer"]
     guest.command(
