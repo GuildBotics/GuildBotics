@@ -16,12 +16,59 @@ import (
 	"guildbotics/go/internal/base"
 )
 
-// maxArchiveEntries is the most entries Unpack takes.
-const maxArchiveEntries = 200_000
+// ReturnedLimit is the most a runner's returned files unpack to.
+const ReturnedLimit = 256 << 20
+
+// MaxArchiveEntries is the most entries Unpack takes.
+const MaxArchiveEntries = 200_000
 
 // Pack is the gzipped tar of the directory path's regular files and
 // directories, reached without following links; anything else is left out.
-func Pack(path string) ([]byte, error) {
+func Pack(path string) ([]byte, error) { return packWithout(path, "") }
+
+// PackReturned is Pack of a run's returned files. Files over what the Hub
+// takes are packed without the directory artifacts (none when empty), and
+// their size is answered.
+func PackReturned(path, artifacts string) ([]byte, *Returned, error) {
+	dir, err := base.OpenHostDirectory(path, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer dir.Close()
+	size := &Returned{}
+	if err := size.add(dir); err != nil {
+		return nil, nil, err
+	}
+	if artifacts == "" || size.Bytes <= ReturnedLimit && size.Entries <= MaxArchiveEntries {
+		artifacts, size = "", nil
+	}
+	archive, err := packWithout(path, artifacts)
+	return archive, size, err
+}
+
+// add counts what Pack takes of dir.
+func (r *Returned) add(dir *base.Dir) error {
+	_, err := walk(dir, func(sub *base.Dir, name string) (bool, error) {
+		r.Entries++
+		if sub != nil {
+			return false, r.add(sub)
+		}
+		file, err := dir.OpenRegular(name)
+		if err != nil {
+			return false, err
+		}
+		defer file.Close()
+		info, err := file.Stat()
+		if err == nil {
+			r.Bytes += uint64(info.Size())
+		}
+		return false, err
+	})
+	return err
+}
+
+// packWithout is Pack without the directory's entry skip.
+func packWithout(path, skip string) ([]byte, error) {
 	dir, err := base.OpenHostDirectory(path, false)
 	if err != nil {
 		return nil, err
@@ -33,7 +80,7 @@ func Pack(path string) ([]byte, error) {
 		return nil, err
 	}
 	archive := tar.NewWriter(zipped)
-	if err := pack(archive, dir, ""); err != nil {
+	if err := pack(archive, dir, "", skip); err != nil {
 		return nil, err
 	}
 	if err := archive.Close(); err != nil {
@@ -45,7 +92,7 @@ func Pack(path string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-func pack(archive *tar.Writer, dir *base.Dir, prefix string) error {
+func pack(archive *tar.Writer, dir *base.Dir, prefix, skip string) error {
 	entries, err := dir.ReadDir()
 	if err != nil {
 		return err
@@ -53,6 +100,7 @@ func pack(archive *tar.Writer, dir *base.Dir, prefix string) error {
 	for _, entry := range entries {
 		name := prefix + entry.Name()
 		switch {
+		case name == skip:
 		case entry.IsDir():
 			sub, err := dir.OpenDir(entry.Name())
 			if err != nil {
@@ -61,7 +109,7 @@ func pack(archive *tar.Writer, dir *base.Dir, prefix string) error {
 			err = archive.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: name, Mode: 0o755,
 				ModTime: time.Unix(0, 0), Format: tar.FormatGNU})
 			if err == nil {
-				err = pack(archive, sub, name+"/")
+				err = pack(archive, sub, name+"/", skip)
 			}
 			sub.Close()
 			if err != nil {
@@ -139,7 +187,7 @@ func Unpack(encoded []byte, root string, maxBytes uint64) error {
 			return err
 		}
 		name, ok := archivePath(h.Name)
-		if count > maxArchiveEntries || !ok {
+		if count > MaxArchiveEntries || !ok {
 			return errors.New("invalid member archive path")
 		}
 		if h.Size < 0 || uint64(h.Size) > remaining {

@@ -2253,6 +2253,7 @@ function TraceExplorer({ members }: { members: DiagnosticsMember[] }) {
             <RunFiles
               traceId={selectedSummary.trace_id}
               finished={isTerminalTraceStatus(selectedSummary.status)}
+              records={detail.data?.records ?? []}
             />
             {detail.data?.transcript_available === false ? (
               <Text size="sm" c="dimmed">
@@ -3427,7 +3428,11 @@ export function CommandRunDetails({
             avatarUrl={summary.person_id ? memberAvatarUrl(summary.person_id) : null}
           />
         </div>
-        <RunFiles traceId={summary.trace_id} finished={isTerminalTraceStatus(summary.status)} />
+        <RunFiles
+          traceId={summary.trace_id}
+          finished={isTerminalTraceStatus(summary.status)}
+          records={records}
+        />
         <Tabs className="command-run-tabs" value={activeTab} onChange={onTabChange}>
           <Tabs.List>
             <Tabs.Tab value="events">{t("commands.events")}</Tabs.Tab>

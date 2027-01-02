@@ -1202,6 +1202,43 @@ describe("Command editor screen", () => {
     expect(screen.queryByText(t("commands.runFailed"))).not.toBeInTheDocument();
   });
 
+  it("says above the output that a finished run's files were not saved", async () => {
+    routes["GET " + tracePath + "/run-2/files"] = json(200, { files: [], pending: false });
+    routes[runRequest] = () => {
+      runs.unshift(
+        run("run-2", "success", [
+          { type: "command.started" },
+          {
+            type: "command.artifacts_unsaved",
+            timestamp: "2026-06-04T01:00:01Z",
+            presentation: {
+              label_key: "",
+              label_fallback: "command.artifacts_unsaved",
+              message_key: "",
+              message: "too large to save",
+              message_params: {},
+              tone: "warning",
+              effort: "",
+            },
+          },
+          printed("done"),
+        ]),
+      );
+      return json(200, {});
+    };
+    const user = userEvent.setup();
+    await renderPage();
+    await findEditor();
+
+    await user.click(screen.getByRole("button", { name: t("commands.saveAndRun") }));
+
+    const output = await screen.findByRole("tabpanel", { name: t("commands.output") });
+    expect(within(output).getByText("done")).toBeVisible();
+    // The timeline in the other tab has it too, out of sight.
+    const files = (await screen.findByText(t("commands.runFiles"))).parentElement!;
+    expect(within(files).getByText("too large to save")).toBeVisible();
+  });
+
   it("says why a run request failed until another run starts", async () => {
     routes[runRequest] = requestError("Another command is running.", "work_rejected");
     const user = userEvent.setup();

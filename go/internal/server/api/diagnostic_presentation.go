@@ -111,16 +111,19 @@ func (p *recordPresentation) event(raw, data, attrs map[string]any, event string
 	case prefix == "command" || strings.HasPrefix(event, "member.command."):
 		phase := event[strings.LastIndex(event, ".")+1:]
 		p.LabelKey, p.Label = diagnosticLabels+"command_"+phase, "command."+phase
-		var failure string
+		var reason string
 		p.Tone = "success"
-		if phase == "failed" || phase == "deferred" {
-			failure = recordText(data, "message", "error", "error_type", "code")
+		switch phase {
+		case "failed", "deferred":
+			reason = recordText(data, "message", "error", "error_type", "code")
 			p.Tone = "danger"
 			if phase == "deferred" {
 				p.Tone = "info"
 			}
+		case "artifacts_unsaved":
+			reason, p.Tone = jsonTextField(data, "message"), "warning"
 		}
-		p.Message = firstDiagnosticText(failure, jsonTextField(raw, "command"), jsonTextField(data, "command"), p.Label)
+		p.Message = firstDiagnosticText(reason, jsonTextField(raw, "command"), jsonTextField(data, "command"), p.Label)
 	case event == "scheduler.worker.failed":
 		p.LabelKey, p.MessageKey, p.Tone = diagnosticLabels+"scheduler_worker_failed", diagnosticMessages+"scheduler_worker_failed", "danger"
 		p.Params = map[string]any{"source": diagnosticValue(data, "source", ""), "count": diagnosticValue(data, "consecutive_errors", 0), "limit": diagnosticValue(data, "consecutive_error_limit", 0)}

@@ -76,6 +76,7 @@ ja:
   member_runner_interrupted: "ランナーとの接続が終了したため、エージェントの作業は中断されました。"
   member_runner_checkout_moved: "以前のランナーと連絡が取れなかったため、作業を移し、公開済みブランチから再開します。以前のランナーの未コミットの変更は失われた可能性があります。"
   member_runner_transfer_failed: "エージェントの作業のファイルをランナーと Hub の間で受け渡せませんでした。"
+  member_artifacts_unsaved: "成果物を保存しませんでした。セッションのデータと合わせて %{size} MiB・%{entries} 件あり、上限（%{max_size} MiB・%{max_entries} 件）を超えています。"
   runner_runtime_invalid: "ランナーの runtime のハッシュまたは版の検証に失敗しました。"
   runner_join_unsupported: "runner join は Windows x86_64、glibc を使う Linux x86_64、macOS（Apple Silicon） に対応しています。他の環境では --token または GUILDBOTICS_RUNNER_TOKEN を明示して guildbotics runner を実行してください。"
   runner_kvm_unavailable: "ランナーの参加には /dev/kvm の読み書きが必要です: %{reason}。KVM を有効にし、デスクトップのユーザーに権限を付けてログインし直してください。"

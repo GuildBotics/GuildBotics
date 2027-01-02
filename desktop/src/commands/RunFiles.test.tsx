@@ -13,7 +13,7 @@ it("offers a download only after the run finishes", async () => {
   const view = (finished: boolean) => (
     <QueryClientProvider client={client}>
       <TestMantineProvider>
-        <RunFiles traceId="run-id" finished={finished} />
+        <RunFiles traceId="run-id" finished={finished} records={[]} />
       </TestMantineProvider>
     </QueryClientProvider>
   );
@@ -39,7 +39,7 @@ it("shows oversized outputs without a download link", async () => {
   render(
     <QueryClientProvider client={client}>
       <TestMantineProvider>
-        <RunFiles traceId="large" finished />
+        <RunFiles traceId="large" finished records={[]} />
       </TestMantineProvider>
     </QueryClientProvider>,
   );

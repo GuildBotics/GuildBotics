@@ -749,8 +749,11 @@ func (w *Worker) execute(ctx context.Context, id string, plan memberrun.Plan, ar
 					return err
 				}
 			}
-			if mount.Source == memberrun.SourceSessionDir {
+			switch mount.Source {
+			case memberrun.SourceSessionDir:
 				sessionDirs[uint64(index)] = capture
+			case memberrun.SourceArtifacts:
+				files.Artifacts = strconv.Itoa(index)
 			}
 			path = capture
 		case memberrun.SourcePrivate:
@@ -865,9 +868,10 @@ func (s *MemberStop) VM() vm.Stop {
 
 // MemberRunFiles are a member run's files on the runner: those the Hub
 // staged (Staged) and those returned with the result (Returned), under Dir,
-// which Close removes.
+// which Close removes. Artifacts names the run's artifacts in Returned, empty
+// for a run without any.
 type MemberRunFiles struct {
-	Dir, Staged, Returned string
+	Dir, Staged, Returned, Artifacts string
 }
 
 // ReceiveMemberRunFiles unpacks the run's staged files under root/runs.
@@ -900,8 +904,9 @@ func ReceiveMemberRunFiles(root string, archive []byte) (*MemberRunFiles, error)
 func (f *MemberRunFiles) Close() { _ = os.RemoveAll(f.Dir) }
 
 // SendResult copies each generated tool state (source, target) into the
-// returned files and sends the result, then waits for the command reader
-// to report whether the Hub acknowledged it.
+// returned files and sends the result, without the artifacts when the files
+// are over what the Hub takes, then waits for the command reader to report
+// whether the Hub acknowledged it.
 func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandReplyJson, failed error, usage *sampling.Usage, language string,
 	relay *memberrun.Relay, acknowledged <-chan bool) error {
 	for _, pair := range generated {
@@ -909,7 +914,7 @@ func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandRep
 			return err
 		}
 	}
-	archive, err := memberrun.Pack(f.Returned)
+	archive, unsaved, err := memberrun.PackReturned(f.Returned, f.Artifacts)
 	if err != nil {
 		return err
 	}
@@ -921,7 +926,7 @@ func (f *MemberRunFiles) SendResult(generated [][2]string, reply wire.CommandRep
 		return err
 	}
 	packet, err := memberrun.Encode(memberrun.Control{Kind: memberrun.ControlFinish,
-		Finish: memberrun.Finish{Usage: usage, Reply: result, BootLogs: vm.BootLogs(failed)}}, archive)
+		Finish: memberrun.Finish{Usage: usage, Reply: result, BootLogs: vm.BootLogs(failed), ArtifactsUnsaved: unsaved}}, archive)
 	if err != nil {
 		return err
 	}

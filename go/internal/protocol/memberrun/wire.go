@@ -187,6 +187,15 @@ type Finish struct {
 	Usage    *sampling.Usage   `json:"usage,omitempty"`
 	Reply    MemberReply       `json:"reply"`
 	BootLogs map[string]string `json:"boot_logs,omitempty"`
+	// ArtifactsUnsaved is the size of returned files over the limits, whose
+	// artifacts the archive leaves out.
+	ArtifactsUnsaved *Returned `json:"artifacts_unsaved,omitempty"`
+}
+
+// Returned is the size of a run's returned files, its artifacts and sessions.
+type Returned struct {
+	Bytes   uint64 `json:"bytes"`
+	Entries uint64 `json:"entries"`
 }
 
 // contents is what the variant holds; nil for a unit variant, false for an

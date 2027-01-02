@@ -76,6 +76,7 @@ en:
   member_runner_interrupted: "The member run was interrupted when its runner connection ended."
   member_runner_checkout_moved: "The runner was unreachable. Work has moved and resumes from the published branch. Uncommitted changes on the previous runner may have been lost."
   member_runner_transfer_failed: "The runner could not exchange the member run's files with the Hub."
+  member_artifacts_unsaved: "The artifacts were not saved. Together with the session data they hold %{size} MiB in %{entries} files and folders, over the limit of %{max_size} MiB or %{max_entries} files and folders."
   runner_runtime_invalid: "Runner runtime integrity or version verification failed."
   runner_join_unsupported: "Runner join supports Windows x86_64, Linux x86_64 with glibc, and macOS on Apple Silicon. On other platforms, run guildbotics runner with an explicit --token or GUILDBOTICS_RUNNER_TOKEN."
   runner_kvm_unavailable: "Runner join needs read and write access to /dev/kvm: %{reason}. Enable KVM and grant your desktop user access, then sign in again."
