@@ -76,9 +76,9 @@ func page(w http.ResponseWriter, dir string) {
 // out to, and nothing but a regular file: what is read is the file the path
 // resolves to, inside the assets.
 func asset(w http.ResponseWriter, assets, path string) {
-	// Nothing is looked up for any other path: an absolute one reaches any
-	// file, and on Windows any share.
-	if !namesBelow(path) {
+	// Nothing is looked up for a path that climbs out or, on Windows, names a
+	// drive, a share or a device.
+	if !filepath.IsLocal(path) {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
@@ -103,19 +103,6 @@ func asset(w http.ResponseWriter, assets, path string) {
 	}
 	w.Header().Set("Content-Type", contentType(file))
 	_, _ = w.Write(text)
-}
-
-// namesBelow is whether path is only names, each below the one before.
-func namesBelow(path string) bool {
-	if filepath.IsAbs(path) || filepath.VolumeName(path) != "" || strings.HasPrefix(path, "/") {
-		return false
-	}
-	for i, name := range strings.Split(filepath.ToSlash(path), "/") {
-		if name == ".." || name == "." && i == 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // contentTypes is a fixed table, as the OS's would make the answer differ

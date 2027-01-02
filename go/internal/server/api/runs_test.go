@@ -210,6 +210,34 @@ func TestAReceiptRunsOnceAndKeepsItsResult(t *testing.T) {
 	}
 }
 
+// A receipt keeps a run's answer as it was, unless it is too large to keep,
+// which it then answers as such in the caller's language.
+func TestAReceiptKeepsAnAnswerUnlessItIsTooLarge(t *testing.T) {
+	t.Parallel()
+	var output string
+	f, workspaceID := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		return wire.CommandReplyJson{TextOutput: output}, nil
+	})
+	f.API.StartSystemSession()
+	replaceFixtureFile(t, configPath(f, "commands/functions/probe.py"), "async def main(context):\n    return 'done'\n")
+	kept := func(text, language string) (any, map[string]any) {
+		t.Helper()
+		output = text
+		id := receiptID(f)
+		f.Call(t, "POST", runPath, map[string]any{"command": "functions/probe", "person": member, "request_id": id,
+			"expected_workspace": workspaceID}, "X-GuildBotics-Language", language)
+		receipt := awaitReceipt(t, f, id)
+		return receipt["status"], receipt["result"].(map[string]any)
+	}
+	if status, result := kept("result", "en"); status != float64(http.StatusOK) || result["output"] != "result" {
+		t.Errorf("kept %v %v", status, result)
+	}
+	if status, result := kept(strings.Repeat("x", 32<<20), "ja"); status != float64(http.StatusInternalServerError) ||
+		result["code"] != "command_result_too_large" || result["message"] != base.T("ja", "app_api.errors.command_result_too_large") {
+		t.Errorf("too large: %v, code %v, message %v", status, result["code"], result["message"])
+	}
+}
+
 // A client issues an ID from the time health names, and the server takes it
 // at once even when the system's clock went back since the server started.
 func TestAReceiptIssuedFromHealthIsTakenAfterTheSystemClockWentBack(t *testing.T) {

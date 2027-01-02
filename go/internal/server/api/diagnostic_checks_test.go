@@ -20,6 +20,7 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
+	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
 )
@@ -204,6 +205,11 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 	type called struct{ command, person, cwd string }
 	var calls []called
 	var bobOutcome string
+	// What the tool wrote to stdout and stderr before it exited with 2.
+	exits := map[string][2]string{
+		"exit": {"progress", "login required"}, "exit with a long stdout": {strings.Repeat("あ", 501), ""}, "exit without output": {},
+	}
+	bounded := strings.Repeat("あ", 500)
 	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t), Guest: envtest.Guest(func(_ context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
 		request, facts := must(envtest.Request(e)), must(envtest.Facts(e))
 		if !facts.Access.ReadOnly || !strings.Contains(request.Pipe, "Reply with exactly OK") {
@@ -219,9 +225,9 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 		if facts.PersonID == "bob" && bobOutcome == "broker" {
 			return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "RuntimeError", Message: "member broker failed"}}, nil
 		}
-		if facts.PersonID == "bob" && bobOutcome == "exit" {
+		if output, ok := exits[bobOutcome]; ok && facts.PersonID == "bob" {
 			failure := wire.CommandReplyJsonFailureCliAgentResult{
-				"stdout": jsontext.Value(`""`), "stderr": jsontext.Value(`"login required"`), "returncode": jsontext.Value("2"),
+				"stdout": must(jsontext.AppendQuote(nil, output[0])), "stderr": must(jsontext.AppendQuote(nil, output[1])), "returncode": jsontext.Value("2"),
 			}
 			return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "CommandError", Message: "failed", CliAgentResult: &failure}}, nil
 		}
@@ -321,7 +327,9 @@ func TestDiagnosticScenarioTargetsMembersAndRunsReadOnlyProbes(t *testing.T) {
 		context       map[string]any
 	}{
 		{"empty", "", map[string]any{"empty_stdout": true, "stderr": ""}},
-		{"exit", "login required", map[string]any{"stdout": "", "stderr": "login required", "returncode": float64(2)}},
+		{"exit", "stderr: login required", map[string]any{"stdout": "progress", "stderr": "login required", "returncode": float64(2)}},
+		{"exit with a long stdout", "stdout: " + bounded, map[string]any{"stdout": bounded, "stderr": "", "returncode": float64(2)}},
+		{"exit without output", "No stderr was returned.", map[string]any{"stdout": "", "stderr": "", "returncode": float64(2)}},
 		{"broker", "member broker failed", map[string]any{"error_type": "RuntimeError"}},
 	} {
 		bobOutcome = outcome.name
@@ -441,24 +449,52 @@ func TestDiagnosticScenarioKeepsChecksWhenCredentialsCannotBeRead(t *testing.T) 
 	}
 }
 
-func TestDiagnosticCommandsDeclareReadOnlyScopes(t *testing.T) {
-	roots := config.CommandRoots{Templates: must(filepath.Abs("../../../../guildbotics/templates")), Config: t.TempDir()}
-	for _, example := range []struct {
-		name   string
-		scopes []string
-	}{
-		{"diagnostics/llm", nil},
-		{"diagnostics/cli_agent", nil},
-		{"assistants/troubleshoot", []string{"config", "diagnostics"}},
-	} {
-		access := must(roots.Access(must(roots.Resolve(example.name, "en", "alice"))))
-		scopes := make([]string, 0, len(access.Inspects))
-		for _, scope := range access.Inspects {
-			scopes = append(scopes, string(scope))
+// A check whose reader went away ends its trace as cancelled, and nobody is
+// asked to look at it.
+func TestACancelledScenarioIsNotCompletedAndRaisesNoAlert(t *testing.T) {
+	t.Parallel()
+	started := make(chan struct{})
+	f := newSetupFixture(t, servertest.Options{Package: toolPackage(t), Guest: envtest.Guest(func(ctx context.Context, _ environment.Entry) (wire.CommandReplyJson, error) {
+		close(started)
+		<-ctx.Done()
+		return wire.CommandReplyJson{}, ctx.Err()
+	})})
+	f.init(t, nil)
+	f.add(t, agentSetup("alice"))
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "model_mapping.yml"), "default: models/openai/default.yml\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "brain_mapping.yml"),
+		"agent: {kind: ai_cli, cli_agent: default}\ndefault: {kind: model, model: default}\n")
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/codex/default.yml\n")
+	seedDiagnosticTool(t, f, "codex")
+	recipe := choicetest.Recipe(t, f.Data(), f.pkg)
+	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(f.Workspace()), recipe.Name("")), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	go func() {
+		<-started
+		cancel()
+	}()
+	request := f.Request(t, "POST", api.Prefix+"/diagnostics/scenario", nil, "Authorization", "Bearer "+f.Token)
+	if response, err := f.Client.Do(request.WithContext(ctx)); err == nil {
+		response.Body.Close()
+		t.Fatalf("answered %d before the reader went away", response.StatusCode)
+	}
+	var trace map[string]any
+	eventually(t, "the cancelled check never ended", func() bool {
+		if traces := diagnosticRows(t, f.result(t, "GET", "/diagnostics/traces?source=diagnostics", nil, 200)["traces"]); len(traces) == 1 {
+			trace = diagnosticFields(t, traces[0])
 		}
-		slices.Sort(scopes)
-		if !access.ReadOnly || !slices.Equal(scopes, example.scopes) {
-			t.Fatalf("%s: %+v", example.name, access)
+		return trace["status"] == "failed"
+	})
+	records := f.result(t, "GET", "/diagnostics/traces/"+trace["trace_id"].(string), nil, 200)["records"]
+	if failed := diagnosticRow(t, records, "type", "command.failed"); diagnosticFields(t, failed["payload"])["error_type"] != "CancelledError" {
+		t.Error(failed)
+	}
+	for _, raw := range diagnosticRows(t, f.result(t, "GET", "/system-alerts", nil, 200)["alerts"]) {
+		if alert := diagnosticFields(t, raw); alert["code"] == "command_failed" {
+			t.Errorf("alert %v", alert)
 		}
 	}
 }
@@ -700,13 +736,19 @@ func TestDiagnosticLLMReportsSafeFailureTypeForKnownAndUnknownProviders(t *testi
 }
 
 func TestTroubleshootingResultKeepsOnlyRecordedTraceReferences(t *testing.T) {
-	f := newSetupFixture(t, servertest.Options{Guest: envtest.Guest(func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+	f := newSetupFixture(t, servertest.Options{Guest: envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		access := must(envtest.Facts(entry)).Access
+		slices.Sort(access.Inspects)
+		if want := []wire.CommandAccessInspectsElem{"config", "diagnostics"}; !access.ReadOnly || !slices.Equal(access.Inspects, want) {
+			t.Errorf("the assistant's access %+v", access)
+		}
 		return wire.CommandReplyJson{Result: jsontext.Value(`{"message":"Found it.","trace_ids":["recorded","missing",""]}`)}, nil
 	})})
 	f.init(t, nil)
 	f.add(t, agentSetup("alice"))
-	replaceFixtureFile(t, filepath.Join(f.config(), "commands", "assistants", "troubleshoot.md"), "---\nbrain: none\nread_only: true\n---\nTroubleshoot.\n")
-	recipe := must(environment.LoadRecipe(filepath.Join(must(filepath.Abs("../../../../guildbotics")), "templates"), nil))
+	replaceFixtureFile(t, filepath.Join(f.config(), "intelligences", "cli_agent_mapping.yml"), "default: cli_agents/codex/default.yml\n")
+	choicetest.Choose(t, f.Data(), f.pkg, "codex")
+	recipe := choicetest.Recipe(t, f.Data(), f.pkg)
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(f.Workspace()), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}

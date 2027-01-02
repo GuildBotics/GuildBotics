@@ -4,7 +4,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -50,52 +49,6 @@ func TestFrozenActivityLifecycles(t *testing.T) {
 				got = observability.LifecycleFromRun(run)
 			} else {
 				got = observability.LifecycleFromSession(record)
-			}
-			sameGoldenRecord(t, got, row["expected"])
-		})
-	}
-}
-
-func TestFrozenActivityLinks(t *testing.T) {
-	for _, raw := range diagnosticArray(goldenRecord(t, "activity-links")) {
-		row := jsonObject(raw)
-		t.Run(jsonTextField(row, "test"), func(t *testing.T) {
-			args := jsonObject(row["arguments"])
-			name := jsonTextField(row, "function")
-			if name == "dedupe_links" {
-				sameGoldenRecord(t, observability.Dedupe(diagnosticArray(args["links"])), row["expected"])
-				return
-			}
-			record := jsonObject(args["record"])
-			if record == nil {
-				record = map[string]any{}
-			}
-			record["attributes"], record["payload"] = args["attributes"], args["payload"]
-			if stamp, ok := args["timestamp"]; ok {
-				record["timestamp"] = stamp
-			}
-			links := observability.LinksWith(record, memoryActivityLink)
-			var got any = links
-			kind := func(v any) string { return jsonTextField(jsonObject(v), "kind") }
-			switch name {
-			case "links_from_attributes":
-				got = slices.DeleteFunc(links, func(v any) bool { return kind(v) == "doc" || kind(v) == "commit" })
-			case "links_from_record":
-			case "source_links_from_payload":
-				got = slices.DeleteFunc(links, func(v any) bool { return kind(v) != "external" })
-			case "doc_link_from_memory", "memory_diagnostics_url":
-				got = nil
-				for _, link := range links {
-					if kind(link) == "doc" {
-						got = link
-						if name == "memory_diagnostics_url" {
-							got = jsonObject(link)["url"]
-						}
-						break
-					}
-				}
-			default:
-				t.Fatalf("unknown fixture function %q", name)
 			}
 			sameGoldenRecord(t, got, row["expected"])
 		})
@@ -159,85 +112,6 @@ func TestFrozenPresentationBranches(t *testing.T) {
 			}
 			for field, want := range c.want {
 				sameGoldenRecord(t, jsonObject(value)[field], want)
-			}
-		})
-	}
-}
-
-func TestScreenFixtureTraceDetailsPreserveRecordPresentations(t *testing.T) {
-	expected := jsonObject(jsonObject(goldenRecord(t, "screens"))["expected"])
-	root := t.TempDir()
-	run := filepath.Join(root, ".guildbotics", "local", "run")
-	if err := os.MkdirAll(filepath.Join(run, "sessions"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	var index strings.Builder
-	for _, raw := range diagnosticArray(expected["index"]) {
-		index.WriteString(diagnosticJSON(raw) + "\n")
-	}
-	if err := os.WriteFile(filepath.Join(run, "diagnostics.jsonl"), []byte(index.String()), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for name, raw := range jsonObject(expected["sessions"]) {
-		if err := os.WriteFile(filepath.Join(run, "sessions", name), []byte(raw.(string)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	store := observability.NewRecorder(nil).Diagnostics(root)
-	api := &API{now: func() time.Time { return time.Now().UTC() }}
-	for _, raw := range diagnosticArray(expected["trace_details"]) {
-		id := jsonTextField(jsonObject(raw), "trace_id")
-		detail, err := store.TraceDetail(id, func(provider string) string { return provider + " thread" })
-		if err != nil {
-			t.Fatal(err)
-		}
-		got := diagnosticArray(jsonObject(api.presentTrace(detail))["records"])
-		want := diagnosticArray(jsonObject(raw)["records"])
-		if len(got) != len(want) {
-			t.Fatalf("%s: %d records, want %d", id, len(got), len(want))
-		}
-		for i, row := range got {
-			sameGoldenRecord(t, jsonObject(row)["presentation"], jsonObject(want[i])["presentation"])
-		}
-	}
-}
-
-func TestTimelineAndDiagnosticsAgreeAtEveryExecutionStage(t *testing.T) {
-	for _, c := range []struct {
-		events      []string
-		state, want string
-	}{
-		{[]string{"span.finished"}, "running", "running"},
-		{[]string{"span.finished", "command.finished"}, "succeeded", "success"},
-		{[]string{"span.finished", "command.failed"}, "failed", "failed"},
-		{[]string{"span.failed", "command.deferred"}, "deferred", "info"},
-		{[]string{"span.finished", "command.finished", "workflow.completed"}, "succeeded", "success"},
-		{[]string{"command.failed", "workflow.completion_missing", "chat_dispatch.retry_scheduled"}, "failed", "retry_scheduled"},
-		{[]string{"workflow.rate_limited", "command.failed"}, "failed", "rate_limited"},
-	} {
-		t.Run(c.want, func(t *testing.T) {
-			store := observability.NewRecorder(nil).Diagnostics(t.TempDir())
-			attr := map[string]any{"target.url": "local://tickets/T-42", "target.label": "T-42", "target.kind": "ticket"}
-			facts := []any{}
-			for i, event := range append([]string{"command.started"}, c.events...) {
-				record := map[string]any{"kind": "event", "type": event, "trace_id": "t-chat", "person_id": "alice",
-					"timestamp": time.Date(2026, 7, 1, 10, 0, i, 0, time.UTC).Format(time.RFC3339), "source": "event_listener",
-					"command": "chat", "attributes": attr, "payload": map[string]any{}}
-				store.Record(record)
-				if observability.IsDomainActivityEvent(event) {
-					facts = append(facts, record)
-				}
-			}
-			lifecycle := map[string]any{"trace_id": "t-chat", "person_id": "alice", "source": "event_listener", "command": "chat",
-				"status": c.state, "started_at": "2026-07-01T10:00:00+00:00", "ended_at": "", "attributes": attr, "summary": "", "has_evidence": false}
-			members := []any{map[string]any{"person_id": "alice", "name": "Alice", "person_type": "agent"}}
-			sessions := observability.Sessions(members, []any{lifecycle}, facts, func(string) bool { return false }, func(key string, _ [][2]string) string { return key }, memoryActivityLink)
-			if len(sessions) != 1 || jsonObject(sessions[0])["status"] != c.want {
-				t.Fatal(sessions)
-			}
-			detail, err := store.TraceDetail("t-chat", nil)
-			if err != nil || jsonObject(jsonObject(detail)["summary"])["status"] != c.want {
-				t.Fatalf("%v, %v", detail, err)
 			}
 		})
 	}

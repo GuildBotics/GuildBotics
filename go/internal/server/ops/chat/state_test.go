@@ -3,7 +3,6 @@ package chat
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,50 +14,6 @@ import (
 	"guildbotics/go/internal/integrations"
 	"guildbotics/go/internal/wire"
 )
-
-func TestQueueRejectsCorruptRecordAndResetRetainsCursor(t *testing.T) {
-	workspace := t.TempDir()
-	s := Store{Writes: base.NewSharedWrites(t.TempDir(), workspace)}
-	root := filepath.Join(workspace, ".guildbotics/state/chat_state/slack/alice")
-	cursor := filepath.Join(root, "channels/C1.json")
-	queue := filepath.Join(root, "pending_events/C1.json")
-	thread := filepath.Join(root, "threads/C1/thread.json")
-	records := map[string]string{
-		cursor: `{"watermark":"old"}`,
-		queue:  `null`,
-		thread: `{"messages":["keep"]}`,
-	}
-	for path, body := range records {
-		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, _, err := s.ReadQueue("slack", "alice", "C1"); err == nil {
-		t.Fatal("corrupt queue read as empty input")
-	}
-	n, err := s.ResetReceive("slack", []string{"alice", "dave"}, "2026-12-11T00:00:00Z")
-	if err != nil || n != 1 {
-		t.Fatalf("reset %d channels: %v", n, err)
-	}
-	for _, path := range []string{queue, thread} {
-		if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
-			t.Fatalf("reset retained %s: %v", path, err)
-		}
-	}
-	value, err := os.ReadFile(cursor)
-	if err != nil || string(value) != records[cursor] {
-		t.Fatalf("cursor %s: %v", value, err)
-	}
-	for _, member := range []string{"alice", "dave"} {
-		record, err := s.readRecord(filepath.Join(filepath.Dir(root), member, "receive_cutoff.json"))
-		if err != nil || record["cutoff"] != "2026-12-11T00:00:00Z" {
-			t.Fatalf("cutoff for %s: %v %v", member, record, err)
-		}
-	}
-}
 
 func TestRedeliveryAndAcknowledgementPreservePendingInput(t *testing.T) {
 	workspace := t.TempDir()

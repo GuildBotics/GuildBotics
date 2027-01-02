@@ -159,29 +159,55 @@ func TestEnvironmentImageDeclareOfAnImageNotHeldShowsTheManagedCLIsLoadCommand(t
 
 func TestEnvironmentStatusRetainsSnapshotRetryDeadline(t *testing.T) {
 	t.Parallel()
-	at := uint64(1794902400000)
-	for _, language := range []string{"en", "ja"} {
-		view := environment.DeviceView{Snapshot: environment.SnapshotView{State: "failed", Name: "fixture", NextRetryAt: &at}}
-		var output bytes.Buffer
-		entry := cliEntry{stdout: &output, language: language}
-		if err := entry.environmentStatus(view, nil, "json"); err != nil {
-			t.Fatal(err)
+	env := cliTestEnv(t).With("LANGUAGE", "en", "TZ", "UTC")
+	root := filepath.Join(env.Home, "workspace")
+	writeFixture(t, filepath.Join(root, workspaceProject), "name: Fixture\n", 0600)
+	pkg, err := filepath.Abs("../../../guildbotics")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range vm.RuntimeFiles(filepath.Join(env.Home, ".guildbotics", "data", "msb")) {
+		writeFixture(t, path, "runtime", 0755)
+	}
+	writeFixture(t, filepath.Join(root, ".guildbotics", "config", "intelligences", "agent_environment.yml"), "dns: {nameservers: [1.1.1.1]}\n", 0600)
+	status := func(format string) string {
+		cmd := basetest.Command(t, "guildbotics", env, "environment", "--workspace", root, "status", "--format", format)
+		cmd.Dir = pkg
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("%v stdout=%q stderr=%q", err, out, stderr.String())
 		}
-		var result struct {
-			Snapshot struct {
-				RetryAt *uint64 `json:"next_retry_at"`
-			} `json:"snapshot"`
+		return string(out)
+	}
+	var result struct {
+		Snapshot struct {
+			Name    string `json:"name"`
+			RetryAt uint64 `json:"next_retry_at"`
+		} `json:"snapshot"`
+	}
+	read := func() {
+		out := status("json")
+		if err := json.Unmarshal([]byte(out), &result); err != nil || result.Snapshot.Name == "" {
+			t.Fatalf("%v %s", err, out)
 		}
-		if err := json.Unmarshal(output.Bytes(), &result); err != nil || result.Snapshot.RetryAt == nil || *result.Snapshot.RetryAt != at {
-			t.Fatalf("retry deadline could not round trip: %s %v", output.String(), err)
-		}
-		output.Reset()
-		if err := entry.environmentStatus(view, nil, "markdown"); err != nil {
-			t.Fatal(err)
-		}
-		when := base.FormatRFC3339(time.UnixMilli(int64(at)).Local())
-		if want := base.T(language, "intelligences.agent_environment.snapshot.next_retry", "time", when); !strings.Contains(output.String(), want) || !strings.Contains(want, when) {
-			t.Fatalf("localized retry guidance %q", output.String())
+	}
+	read()
+	marker := filepath.Join(environment.SnapshotsDir(root), result.Snapshot.Name+".failed")
+	writeFixture(t, marker, "fixture", 0600)
+	at := time.Date(2026, 11, 17, 0, 0, 0, 0, time.UTC)
+	if err := os.Chtimes(marker, at, at); err != nil {
+		t.Fatal(err)
+	}
+	read()
+	if result.Snapshot.RetryAt != uint64(at.Add(10*time.Minute).UnixMilli()) {
+		t.Fatalf("%+v %s", result, status("json"))
+	}
+	for language, caption := range map[string]string{"en": "Next automatic build: ", "ja": "次の自動作成: "} {
+		env = env.With("LANGUAGE", language)
+		if out := status("markdown"); !strings.Contains(out, caption+"2026-11-17T00:10:00+00:00") {
+			t.Fatal(out)
 		}
 	}
 }

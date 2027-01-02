@@ -465,6 +465,13 @@ func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *test
 			if request.Invocation == nil || request.Invocation.TriggerType != "ticket" || !slices.Equal(request.Args, []string{"--quick"}) {
 				return fmt.Errorf("wrong workflow request: %s %v", request.Name, request.Args)
 			}
+			var task branvil.Task
+			if err := json.Unmarshal(request.Invocation.Payload["task"], &task); err != nil {
+				return err
+			}
+			if len(task.Comments) != 1 || task.Comments[0].Author != "Rowan Release" {
+				return fmt.Errorf("ticket comments: %v", task.Comments)
+			}
 			if status, _, err := hostCall(ctx, e, "require_completion", map[string]any{}); err != nil || status == 200 {
 				return fmt.Errorf("completion before member call: %d %v", status, err)
 			}
@@ -484,7 +491,11 @@ func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *test
 	})
 	s, path := patrolFixture(t, f)
 	setRoutine(t, f, patrol+" --quick", 3)
+	replaceFixtureFile(t, configPath(f, "team/members/rowan/member.yml"), "is_active: false\n")
+	replaceFixtureFile(t, filepath.Join(f.Root, "identity/.guildbotics/config/team/members/rowan/identity.yml"), "person_id: rowan\nname: Rowan Release\nperson_type: agent\n")
+	rowan := s.Member(branviltest.OwnerToken, "rowan", "agent")
 	ticket := readyFixtureTicket(t, s, path, "Fix login")
+	s.Want(201, "POST", path+ticket[strings.LastIndex(ticket, "/"):]+"/comments", rowan, map[string]any{"body": "Earlier review"})
 	f.RunService(t)
 	select {
 	case err := <-entered:
@@ -493,6 +504,9 @@ func TestSchedulerPatrolRunsTicketThroughGuestWindowAndRecordsCompletion(t *test
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("patrol did not start")
+	}
+	if state := serviceState(t, f); state["active_member_count"] != float64(1) {
+		t.Fatalf("active members: %v", state["active_member_count"])
 	}
 	load := f.Call(t, "GET", api.Prefix+"/service/ticket-load", nil)
 	if load.Header.Get("Cache-Control") != "no-store" {

@@ -553,6 +553,68 @@ func TestMemberMemoryRefusesInvalidDeviceBeforeWriting(t *testing.T) {
 	}
 }
 
+func TestMemberMemoryPolicyNeedsApprovalAndARefusedEditKeepsTheDocument(t *testing.T) {
+	s := memberFixture(t, false)
+	record := []string{"memory", "record", "--scope", "team", "--title", "Policy", "--kind", "policy"}
+	refused := func(result protocol.MemberResult, key string) {
+		t.Helper()
+		if result.ExitCode != 1 || result.Stdout != "" || !strings.Contains(result.Stderr, base.T("en", key)) {
+			t.Fatalf("want %s, got %#v", key, result)
+		}
+	}
+	refused(ownerMember(t, s, "Rules", record...), "cli.member.memory_policy_approval")
+	approved := append(slices.Clone(record), "--policy-approved")
+	run := host.Invocation{PersonID: "alex", RunID: "workflow-run", WorkKind: "ticket", WorkIdentity: "T-1"}
+	refused(s.Execute(t.Context(), protocol.MemberRequest{
+		Arguments: append(slices.Clone(approved), "--person", "alex", "--content-stdin"), Stdin: "Rules",
+	}, false, nil, &run).Result, "cli.member.memory_policy_autonomous")
+	id := responseObject(t, ownerMember(t, s, "Rules", approved...))["doc_id"].(string)
+	refused(ownerMember(t, s, strings.Repeat("x", 1<<20+1), "memory", "update", "--id", id, "--team", "--policy-approved"), "cli.member.memory_too_large")
+	if got := responseObject(t, ownerMember(t, s, "", "memory", "get", "--id", id, "--team")); got["body"] != "Rules" {
+		t.Fatal("the refused edit replaced the document")
+	}
+}
+
+func TestMemberInlineRangesAndPublicTextReachThePull(t *testing.T) {
+	e := newGitEntry(t)
+	head := e.branch("change", "note.txt", "one\ntwo\nthree\n")
+	url := responseObject(t, e.operation(nil, "body", "pr", "create", "--repo", gitRepo, "--head", "change", "--title", "Change"))["url"].(string)
+	readProcedure(t, e.s, nil, reviewing)
+	comment := func(options ...string) protocol.MemberResult {
+		return e.operation(nil, "Why?", append([]string{"pr", "review-comment", "--url", url, "--head", head, "--line", "2", "--side", "RIGHT"}, options...)...)
+	}
+	for _, c := range []struct {
+		key     string
+		options []string
+	}{
+		{"review_path", []string{"--path", " "}},
+		{"review_range", []string{"--path", "note.txt", "--start-line", "1"}},
+		{"review_range_side", []string{"--path", "note.txt", "--start-line", "1", "--start-side", "LEFT"}},
+		{"review_range_order", []string{"--path", "note.txt", "--start-line", "3", "--start-side", "RIGHT"}},
+	} {
+		if r := comment(c.options...); r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member."+c.key)) {
+			t.Errorf("%s: %#v", c.key, r)
+		}
+	}
+	responseObject(t, comment("--path", "note.txt", "--start-line", "1", "--start-side", "RIGHT"))
+	threads := responseObject(t, e.operation(nil, "", "pr", "read", "--subject", url, "--resource", "pull_request_threads"))["items"].([]any)
+	if len(threads) != 1 || asObject(threads[0])["start_line"] != float64(1) || asObject(threads[0])["line"] != float64(2) {
+		t.Fatalf("threads %v", threads)
+	}
+
+	update := func(content string) protocol.MemberResult {
+		return e.operation(nil, content, "pr", "update", "--url", url, "--content-json", "--public-title", "Public title")
+	}
+	if r := update(`{"unexpected":true}`); r.ExitCode == 0 || !strings.Contains(r.Stderr, base.T("en", "cli.member.public_content_json")) {
+		t.Errorf("unknown member: %#v", r)
+	}
+	responseObject(t, update(`{"body":"本文\n","public_body":"Notes\n"}`))
+	pull := e.server.OK(repoAPI(gitRepo)+"/pulls/1", branviltest.OwnerToken)
+	if public := pull.At("public_text"); pull.S("body") != "本文\n" || public.S("title") != "Public title" || public.S("body") != "Notes\n" {
+		t.Fatal(pull)
+	}
+}
+
 func TestMemberSessionReusesTraceAndKeepsItsFirstTarget(t *testing.T) {
 	s := memberFixture(t, true)
 	call := func(title string) protocol.MemberResult {
@@ -574,41 +636,6 @@ func TestMemberSessionReusesTraceAndKeepsItsFirstTarget(t *testing.T) {
 	record := asObject(records[0])
 	if objectAt(record, "attributes")["target.url"] != first["url"] || record["status"] != "failed" || len(record["targets"].([]any)) != 2 {
 		t.Fatal(record)
-	}
-}
-
-func TestMemberRejectsInlineRangesAndParsesBothPublicBodies(t *testing.T) {
-	for _, v := range []struct {
-		args []string
-		key  string
-	}{
-		{[]string{"--path", " "}, "review_path"},
-		{[]string{"--path", "file", "--start-line", "1"}, "review_range"},
-		{[]string{"--path", "file", "--start-line", "1", "--start-side", "LEFT"}, "review_range_side"},
-		{[]string{"--path", "file", "--start-line", "3", "--start-side", "RIGHT"}, "review_range_order"},
-	} {
-		args := append([]string{"pr", "review-comment", "--url", "test", "--person", "alex", "--head", "commit", "--line", "2", "--side", "RIGHT"}, v.args...)
-		p, err := capability.Parse(args)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = reviewLocation(p, "body"); err == nil || err.Error() != "cli.member."+v.key {
-			t.Fatal(err)
-		}
-	}
-	p, err := capability.Parse([]string{"pr", "update", "--person", "alex", "--url", "test", "--content-json", "--content-stdin", "--public-title", "Public title"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	value := `{"body":"本文\n","public_body":"Notes\n"}`
-	call := session{command: p, body: &value}
-	body, public, err := call.pullBodies()
-	if err != nil || *body != "本文\n" || public.Title != "Public title" || public.Body != "Notes\n" {
-		t.Fatalf("%v %v %v", body, public, err)
-	}
-	value = `{"unexpected":true}`
-	if _, _, err := call.pullBodies(); err == nil || err.Error() != "cli.member.public_content_json" {
-		t.Fatal(err)
 	}
 }
 

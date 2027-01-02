@@ -201,29 +201,35 @@ func TestAPortInUseLeavesTheRecordsAndTheLockAlone(t *testing.T) {
 
 func TestUnreadableCredentialRecordsStopTheStartNamingTheFile(t *testing.T) {
 	t.Parallel()
-	opts := options(t)
-	opts.Language = "ja"
-	path := filepath.Join(protocol.CredentialsDir(opts.Data, opts.Port), "auth.json")
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, []byte("{"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	opts.Announce = func(int) error { t.Error("announced"); return nil }
-	_, err := Start(opts)
-	if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "サーバーの認証の記録") {
-		t.Fatalf("started: %v", err)
-	}
-	if text, _ := os.ReadFile(path); string(text) != "{" {
-		t.Error("the records were rewritten")
-	}
-	if running, err := protocol.Running(opts.Data, "en"); running != nil || err != nil {
-		t.Errorf("the lock is held: %v, %v", running, err)
-	}
-	// Another listener may already have reused the port.
-	if err := opts.listener.Close(); !errors.Is(err, net.ErrClosed) {
-		t.Errorf("closing the listener again: got %v, want net.ErrClosed", err)
+	// Broken JSON, a member of another version, and a token without its digest.
+	for _, written := range []string{"{", `{"tokens":{},"extra":1}`, `{"tokens":{"x":{"label":"l"}}}`} {
+		opts := options(t)
+		opts.Language = "ja"
+		path := filepath.Join(protocol.CredentialsDir(opts.Data, opts.Port), "auth.json")
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(written), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		opts.Announce = func(int) error { t.Error("announced"); return nil }
+		_, err := Start(opts)
+		if err == nil || !strings.Contains(err.Error(), path) || !strings.Contains(err.Error(), "サーバーの認証の記録") {
+			t.Fatalf("%s: started: %v", written, err)
+		}
+		if text, _ := os.ReadFile(path); string(text) != written {
+			t.Errorf("%s was rewritten", written)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(path), protocol.OwnerTokenFile)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: an owner token was written: %v", written, err)
+		}
+		if running, err := protocol.Running(opts.Data, "en"); running != nil || err != nil {
+			t.Errorf("the lock is held: %v, %v", running, err)
+		}
+		// Another listener may already have reused the port.
+		if err := opts.listener.Close(); !errors.Is(err, net.ErrClosed) {
+			t.Errorf("closing the listener again: got %v, want net.ErrClosed", err)
+		}
 	}
 }
 

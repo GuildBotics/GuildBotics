@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"maps"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -23,37 +21,6 @@ import (
 
 // A runner's update reads the Hub's client release through Branvil's runner
 // API, which asks the Hub as its host.
-func TestTheRunnerHostServesTheHubsClientRelease(t *testing.T) {
-	t.Parallel()
-	data := t.TempDir()
-	host := branvilOwner{data: data}
-	windows := protocol.ClientTargets[0]
-	serve := func(binary bool) *httptest.ResponseRecorder {
-		w := httptest.NewRecorder()
-		r := httptest.NewRequest("GET", "/api/v1/runner/clients/"+windows.Triple, nil)
-		r.Header.Set("X-Guildbotics-Language", "ja")
-		host.RunnerClient(w, r, windows.Triple, binary)
-		return w
-	}
-	var unavailable map[string]string
-	if w := serve(false); w.Code != http.StatusServiceUnavailable || json.Unmarshal(w.Body.Bytes(), &unavailable) != nil ||
-		unavailable["message"] != base.T("ja", "cli.server.update_unavailable") {
-		t.Fatalf("unpublished: %d %s", w.Code, w.Body)
-	}
-	if err := clientrelease.Publish(data, base.BuildVersion(), windows, []byte("windows")); err != nil {
-		t.Fatal(err)
-	}
-	// The manifest the Hub's own /clients answers.
-	want := map[string]string{"version": base.BuildVersion(), "target": windows.Triple, "sha256": protocol.ClientDigest([]byte("windows"))}
-	var manifest map[string]string
-	if w := serve(false); w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &manifest) != nil || !maps.Equal(manifest, want) {
-		t.Errorf("manifest: %d %s", w.Code, w.Body)
-	}
-	if w := serve(true); w.Code != http.StatusOK || w.Body.String() != "windows" {
-		t.Errorf("binary: %d %s", w.Code, w.Body)
-	}
-}
-
 func TestAuthenticatedWindowsRelease(t *testing.T) {
 	data := t.TempDir()
 	target := protocol.ClientTargets[0]
@@ -83,6 +50,11 @@ func TestAuthenticatedWindowsRelease(t *testing.T) {
 	sig, err := hex.DecodeString(manifest["signature"])
 	if err != nil || !ed25519.Verify(key, protocol.ClientProof(nonce, base.BuildVersion(), target.Triple, protocol.ClientDigest([]byte("windows"))), sig) {
 		t.Fatal("invalid proof")
+	}
+	binary := httptest.NewRecorder()
+	host.RunnerClient(binary, httptest.NewRequest("GET", "/api/v1/runner/clients/"+target.Triple+"/binary", nil), target.Triple, true)
+	if binary.Code != 200 || binary.Body.String() != "windows" {
+		t.Fatalf("binary: %d %s", binary.Code, binary.Body)
 	}
 }
 

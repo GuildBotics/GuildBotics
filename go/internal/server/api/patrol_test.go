@@ -74,6 +74,36 @@ func TestPatrolStartsTransitiveDependencyAtTicketLimit(t *testing.T) {
 	}
 }
 
+func TestPatrolSkipsBusyPullWithTwoAssignedTickets(t *testing.T) {
+	t.Parallel()
+	starts := make(patrolStarts)
+	f, clock, tick := scheduledFixture(t, starts.guest, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['* * * * *']}]\n")
+	w := pullPatrolFixture(t, f, nil)
+	path := w.RepoPath() + "/tickets"
+	var links []branvil.LinkInput
+	for _, title := range []string{"First", "Second"} {
+		ticket := w.Want(201, "POST", path, w.Owner, map[string]any{"title": title, "assignee": member, "lane": "new"})
+		links = append(links, branvil.LinkInput{URL: ticket.S("url")})
+	}
+	author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
+	defer author.Close()
+	pull, _ := requestFeedback(t, w, author, "both", links...)
+	f.RunService(t)
+	tick()
+	clock.Advance(time.Minute)
+	tick()
+	if got := starts.next(t); got.WorkKind != "pull_request" || got.WorkIdentity != pull.URL {
+		t.Fatalf("started %s %s, wanted pull %s", got.WorkKind, got.WorkIdentity, pull.URL)
+	}
+	next := readyFixtureTicket(t, w.Server, path, "Independent")
+	clock.Advance(time.Minute)
+	tick()
+	if got := starts.next(t); got.WorkIdentity != next {
+		t.Fatalf("started %s, wanted %s", got.WorkIdentity, next)
+	}
+	stopScheduler(t, f, true)
+}
+
 func TestPatrolDuringCLIRateLimit(t *testing.T) {
 	t.Parallel()
 	starts := make(patrolStarts)

@@ -2,13 +2,13 @@ package api_test
 
 import (
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
-	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/servertest"
 )
 
@@ -65,32 +65,37 @@ func TestOnlyThePagesAndTheirAssetsAreServed(t *testing.T) {
 		}
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true, UI: dir})
-	for _, path := range []string{
+	paths := []string{
 		"/quick.html",
 		"/unregistered",
 		"/assets/../index.html",
 		"/assets/%2E%2E/index.html",
 		"/assets/linked.js",
 		"/assets/missing.js",
-	} {
-		if response := f.Do(t, f.Request(t, "GET", path, nil)); response.Status != http.StatusNotFound || len(response.Body) != 0 {
-			t.Errorf("%s: %d %q", path, response.Status, response.Body)
+	}
+	// Each of these leads to a file the page may have, so only the refusal of
+	// the name itself answers 404: the names of a share and of a climb joined to
+	// the assets, a drive's relative name, which NTFS reads below the assets as
+	// a stream of the file C, and a drive's absolute name opened as it is.
+	// Elsewhere the routing cleans such a path first.
+	if runtime.GOOS == "windows" {
+		assets := filepath.Join(dir, "assets")
+		share := filepath.Join(assets, "host", "share")
+		if err := os.MkdirAll(share, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, file := range []string{filepath.Join(share, "app.js"), assets + `\C:app.js`} {
+			if err := os.WriteFile(file, []byte("js"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, path := range []string{`\\host\share\app.js`, `..\assets\app.js`, `C:app.js`, filepath.Join(assets, "app.js")} {
+			paths = append(paths, "/assets/"+url.PathEscape(path))
 		}
 	}
-}
-
-func TestAnAssetIsNamedByNamesBelowTheAssets(t *testing.T) {
-	t.Parallel()
-	if !api.NamesBelow("app.js") || !api.NamesBelow("a/b.js") {
-		t.Error("names below")
-	}
-	others := []string{"/etc/passwd", "../index.html", "a/../../x", "./a"}
-	if runtime.GOOS == "windows" {
-		others = append(others, `\\host\share\x`, `C:\x`, `C:x`)
-	}
-	for _, other := range others {
-		if api.NamesBelow(other) {
-			t.Errorf("%q", other)
+	for _, path := range paths {
+		if response := f.Do(t, f.Request(t, "GET", path, nil)); response.Status != http.StatusNotFound || len(response.Body) != 0 {
+			t.Errorf("%s: %d %q", path, response.Status, response.Body)
 		}
 	}
 }

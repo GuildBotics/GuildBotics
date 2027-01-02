@@ -94,6 +94,33 @@ func TestEnvironmentAlertsUseTheToolCardProblemAndOnlyActiveAgentSlots(t *testin
 	}
 }
 
+// A device that runs nothing is one alert, and a member's slot that cannot be
+// resolved is that member's.
+func TestEnvironmentAlertsNameTheDeviceAndTheBlockedSlot(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{NoEnvironmentStandIn: true})
+	f.init(t, nil)
+	f.add(t, agentSetup("alice"))
+	f.add(t, agentSetup("bob"))
+	replaceFixtureFile(t, filepath.Join(f.config(), "team", "members", "bob", "intelligences", "brain_mapping.yml"), "review: {kind: unknown}\n")
+	alerts := f.result(t, "GET", "/system-alerts", nil, 200)["alerts"]
+	device := diagnosticRow(t, alerts, "code", "agent_environment_unavailable")
+	if device["setting"] != "runtime" || device["reason"] != servertest.ErrNoRuntime.Error() || device["person_id"] != "" {
+		t.Errorf("device alert %v", device)
+	}
+	slots := 0
+	for _, raw := range diagnosticRows(t, alerts) {
+		if diagnosticFields(t, raw)["code"] == "agent_environment_slot_blocked" {
+			slots++
+		}
+	}
+	slot := diagnosticRow(t, alerts, "code", "agent_environment_slot_blocked")
+	if slots != 1 || slot["person_id"] != "bob" || slot["command"] != "review" || slot["setting"] != "declaration" ||
+		!strings.Contains(slot["reason"].(string), "Unsupported brain kind") {
+		t.Errorf("%d slot alerts, %v", slots, slot)
+	}
+}
+
 func TestHumanOnlyAndUnresolvedToolSlotsProduceNoToolAlerts(t *testing.T) {
 	f := newSetupFixture(t, servertest.Options{})
 	f.init(t, nil)

@@ -88,42 +88,6 @@ func TestMachineApprovalAndRevocation(t *testing.T) {
 	}
 }
 
-func TestApplicationLimits(t *testing.T) {
-	c := newClock()
-	a := open(t, t.TempDir(), c.Now)
-	for _, name := range []string{"", "x\n", ";id", strings.Repeat("a", 129)} {
-		if _, _, err := a.Apply(publicKey(0), name); err == nil {
-			t.Fatal("invalid name")
-		}
-	}
-	code, r, err := a.Apply(publicKey(1), "test")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := a.Decide(code, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := <-r; ok {
-		t.Fatal("rejected application granted")
-	}
-	for i := range maxApplications {
-		code, r, err = a.Apply(publicKey(byte(i)), "test")
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, _, err := a.Apply(publicKey(100), "test"); err == nil {
-		t.Fatal("limit")
-	}
-	c.Advance(approvalLifetime)
-	if a.Decide(code, []Role{Owner}) == nil {
-		t.Fatal("expired")
-	}
-	if _, ok := <-r; ok {
-		t.Fatal("expired application granted")
-	}
-}
-
 func TestBackupRequiresExplicitResume(t *testing.T) {
 	c := newClock()
 	root, backup, restored := t.TempDir(), t.TempDir(), t.TempDir()

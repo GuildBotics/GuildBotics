@@ -65,8 +65,27 @@ func TestMemberPlanAndRunShareGrammarAndFraming(t *testing.T) {
 	p := memberResult(t, f.Call(t, "POST", api.Prefix+"/member/plan", request))
 	h := memberResult(t, f.Call(t, "POST", api.Prefix+"/member/run", request))
 	got := p.Metadata["plan"].(map[string]any)["result"].(map[string]any)["stdout"]
-	if h.Stdout != got || !strings.Contains(h.Stdout, "[default: 20; 1<=x<=200]") {
+	if h.Stdout != got || !strings.Contains(h.Stdout, "--limit <VALUE> [default: 20; 1<=x<=200]") {
 		t.Fatalf("help: %#v %#v", p, h)
+	}
+	for _, c := range []struct {
+		stdin bool
+		key   string
+	}{{false, "required"}, {true, "empty"}} {
+		request.Arguments = []string{"ticket", "comment", "--person", "alex", "--url", "test"}
+		if c.stdin {
+			request.Arguments = append(request.Arguments, "--content-stdin")
+		}
+		result = memberResult(t, f.Call(t, "POST", api.Prefix+"/member/run", request))
+		if result.ExitCode != 2 || !strings.Contains(result.Stderr, base.T("en", "cli.member.content."+c.key)) {
+			t.Errorf("content %s: %#v", c.key, result)
+		}
+	}
+	// A current workspace's Git work is the client's, as the plan tells it.
+	request.Arguments = []string{"git", "push", "--person", "alex", "--workspace-mode=current", "--repo-path", "."}
+	plan, _ = memberResult(t, f.Call(t, "POST", api.Prefix+"/member/plan", request)).Metadata["plan"].(map[string]any)
+	if git, _ := plan["git"].(map[string]any); git["operation"] != "push" || git["repo_path"] != "." {
+		t.Errorf("current workspace plan: %v", plan)
 	}
 }
 
