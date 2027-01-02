@@ -18,6 +18,7 @@ import (
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/api"
 	"guildbotics/go/internal/server/ops/toollogin"
 	"guildbotics/go/internal/server/servertest"
 	"guildbotics/go/internal/wire"
@@ -50,6 +51,68 @@ func diagnosticRow(t *testing.T, value any, key, want string) map[string]any {
 	}
 	t.Fatalf("no %s=%s in %v", key, want, value)
 	return nil
+}
+
+// Read the frozen presentations through the same trace detail as the desktop.
+// The records include the index events and the fallback for future event types.
+func TestFrozenRecordPresentations(t *testing.T) {
+	t.Parallel()
+	var fixture struct {
+		Presentations []struct {
+			Raw      map[string]any
+			Expected map[string]any
+		}
+	}
+	if err := json.Unmarshal(fileBytes(t, "../../../../records/golden/shared-records.json"), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	f := servertest.New(t, servertest.Options{})
+	var transcript bytes.Buffer
+	encoder := json.NewEncoder(&transcript)
+	for i, row := range fixture.Presentations {
+		row.Raw["trace_id"] = "presentations"
+		row.Raw["timestamp"] = time.Unix(1800000000+int64(i), 0).UTC().Format(time.RFC3339)
+		if err := encoder.Encode(row.Raw); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/local/run/sessions/presentations.jsonl"), transcript.String())
+	records := diagnosticTrace(t, f, "presentations")
+	if len(records) == 0 || len(records) != len(fixture.Presentations) {
+		t.Fatalf("got %d records for %d presentations", len(records), len(fixture.Presentations))
+	}
+	for i, row := range fixture.Presentations {
+		if got := records[i]["presentation"]; !reflect.DeepEqual(got, row.Expected) {
+			t.Errorf("%v: got %v, want %v", row.Raw["type"], got, row.Expected)
+		}
+	}
+}
+
+// These events have no frozen presentation. Review and stop
+// notices use the event name as their fallback in the trace.
+func TestTraceLabelsForCommandAndPatrolEvents(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{})
+	labels := map[string]string{
+		"command.resources":     "command_resources",
+		"gateway.route_refused": "gateway_route_refused",
+		"registered.operation":  "registered_operation",
+		"review_limit.started":  "", "review_limit.finished": "",
+		"review_limit.deferred": "", "review_limit.drafted": "",
+		"work_stop.notified": "", "work_stop.suppressed": "",
+	}
+	store := f.API.DiagnosticRecords()
+	for event := range labels {
+		store.Record(map[string]any{"trace_id": "events", "kind": "event", "type": event, "timestamp": "2026-11-01T12:00:04Z"})
+	}
+	detail := f.Call(t, "GET", api.Prefix+"/diagnostics/traces/events", nil).JSON(t)
+	for event, label := range labels {
+		record := diagnosticRow(t, detail["records"], "type", event)
+		p := diagnosticFields(t, record["presentation"])
+		if p["label_fallback"] != event || label != "" && p["label_key"] != "diagnostics.executions.eventTypes."+label {
+			t.Errorf("%s: %v", event, p)
+		}
+	}
 }
 
 func TestDiagnosticsFollowTheSwitchedWorkspace(t *testing.T) {

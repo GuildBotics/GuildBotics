@@ -38,7 +38,10 @@ func dgWantText(t *testing.T, got, want string, context ...any) {
 // anywhere fails it.
 func TestOnlyWholeTraceCompletionCanSucceed(t *testing.T) {
 	dgWantText(t, dgStatus(), "info")
-	for _, completed := range TraceCompletedEventTypes {
+	for _, completed := range []string{
+		"command.finished", "member.command.finished", "system.finished",
+		"diagnostics.completed", "verify.completed", "review_limit.finished",
+	} {
 		dgWantText(t, dgStatusOf(completed), "success", completed)
 		dgWantText(t, dgStatusOf("provider.failed", completed), "failed", completed)
 		dgWantText(t, dgStatusOf(completed, "provider.failed"), "failed", completed)

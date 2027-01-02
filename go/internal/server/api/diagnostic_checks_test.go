@@ -618,7 +618,8 @@ func TestBranvilScenarioChecksTheSelectedExecutionRegistration(t *testing.T) {
 	check := func() map[string]any {
 		return diagnosticRow(t, f.result(t, "POST", path, nil, 200)["checks"], "code", "branvil_workspace")
 	}
-	if got := check(); got["status"] != "error" || got["message"] != base.T("en", "integrations.branvil.api.stopped") {
+	const stopped = "integrations.branvil.api.stopped"
+	if got := check(); got["status"] != "error" || got["message"] == stopped || got["message"] != base.T("en", stopped) {
 		t.Fatal(got)
 	}
 	world := branviltest.NewWorld(t, nil)
