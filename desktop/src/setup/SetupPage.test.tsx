@@ -1,5 +1,5 @@
 import { Notifications } from "@mantine/notifications";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -22,9 +22,11 @@ import {
   configWriteResponse,
   environmentStatus,
   LONGER_THAN_ANY_AUTOSAVE_MS,
+  hold,
   mockSetupPageApi,
   paths,
   projectConfig,
+  readTerms,
   refusal,
   renderSetupPage,
   requests,
@@ -32,6 +34,7 @@ import {
   saveSection,
   t,
   teamIntelligenceConfig,
+  termsButton,
   userOnFakeClock,
   writes,
 } from "../test/setupPage";
@@ -514,17 +517,67 @@ describe("SetupPage", () => {
     renderSetupPage("/setup?section=integrations");
     await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
     const title = "Slack terms";
-    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    const links = [
+      "https://slack.com/intl/en-gb/terms-of-service/api",
+      "https://docs.slack.dev/developer-policy/",
+    ];
+    const chooseNone = async () => {
+      await user.click(screen.getByRole("combobox", { name: t("setup.integrations.chat") }));
+      await user.click(await screen.findByRole("option", { name: t("setup.integrations.none") }));
+    };
+    expect(termsButton(title)).not.toBeInTheDocument();
     await chooseSlack(user);
-    expect(screen.getByText(title)).toBeVisible();
-    for (const [name, href] of [
-      ["Slack App Developer Policy", "https://docs.slack.dev/developer-policy/"],
-      ["Slack API Terms of Service", "https://slack.com/intl/en-gb/terms-of-service/api"],
-    ])
-      expect(screen.getByRole("link", { name })).toHaveAttribute("href", href);
-    await user.click(screen.getByRole("combobox", { name: t("setup.integrations.chat") }));
-    await user.click(await screen.findByRole("option", { name: t("setup.integrations.none") }));
-    expect(screen.queryByText(title)).not.toBeInTheDocument();
+    expect((await readTerms(user, title)).links).toEqual(links);
+    await chooseNone();
+    expect(termsButton(title)).not.toBeInTheDocument();
+    // Going back and forth does not open them again. The button does.
+    await chooseSlack(user);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(termsButton(title)!);
+    expect((await readTerms(user, title)).links).toEqual(links);
+  });
+
+  it("offers Slack once the saved settings are read, and opens no terms if it is saved", async () => {
+    const user = userEvent.setup();
+    routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
+    const release = hold(paths.project);
+    renderSetupPage("/setup?section=integrations");
+    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    await waitFor(() => expect(requests(paths.project)).toHaveLength(1));
+    await user.click(chat);
+    expect(screen.queryByRole("option", { name: "Slack" })).not.toBeInTheDocument();
+    await act(async () => release());
+
+    await waitFor(() => expect(chat).toHaveValue("Slack"));
+    await chooseSlack(user);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("opens the Slack terms again only after Slack was removed and saved", async () => {
+    const user = userEvent.setup();
+    routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
+    routes[paths.saveProject] = ({ body }) => {
+      const { services } = body as ProjectConfigUpdateRequest;
+      routes[paths.project] = json(200, projectConfig({ services }));
+      hold(paths.project);
+      return json(200, configWriteResponse());
+    };
+    renderSetupPage("/setup?section=integrations");
+    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    await waitFor(() => expect(chat).toHaveValue("Slack"));
+    const chooseNone = async () => {
+      await user.click(chat);
+      await user.click(await screen.findByRole("option", { name: t("setup.integrations.none") }));
+    };
+    await chooseNone();
+    await chooseSlack(user);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    await chooseNone();
+    await saveSection(user);
+    expect(await screen.findByText(t("setup.save.saved"))).toBeVisible();
+    await chooseSlack(user);
+    await readTerms(user, "Slack terms");
   });
 
   it("saves Slack without replacing the workspace's code and ticket services", async () => {

@@ -18,20 +18,21 @@ import (
 type Resource string
 
 const (
-	TrackerTickets       Resource = "tracker_tickets"
-	Tickets              Resource = "tickets"
-	TicketComments       Resource = "ticket_comments"
-	TicketAttachments    Resource = "ticket_attachments"
-	TicketPullRequests   Resource = "ticket_pull_requests"
-	PullRequests         Resource = "pull_requests"
-	PullRequestComments  Resource = "pull_request_comments"
-	PullRequestReviews   Resource = "pull_request_reviews"
-	PullRequestFiles     Resource = "pull_request_files"
-	PullRequestThreads   Resource = "pull_request_threads"
-	PullRequestReadiness Resource = "pull_request_readiness"
-	CIAttempts           Resource = "ci_attempts"
-	CIJobLog             Resource = "ci_job_log"
-	DependencyAlerts     Resource = "dependency_alerts"
+	TrackerTickets         Resource = "tracker_tickets"
+	Tickets                Resource = "tickets"
+	TicketComments         Resource = "ticket_comments"
+	TicketAttachments      Resource = "ticket_attachments"
+	TicketPullRequests     Resource = "ticket_pull_requests"
+	PullRequests           Resource = "pull_requests"
+	PullRequestAttachments Resource = "pull_request_attachments"
+	PullRequestComments    Resource = "pull_request_comments"
+	PullRequestReviews     Resource = "pull_request_reviews"
+	PullRequestFiles       Resource = "pull_request_files"
+	PullRequestThreads     Resource = "pull_request_threads"
+	PullRequestReadiness   Resource = "pull_request_readiness"
+	CIAttempts             Resource = "ci_attempts"
+	CIJobLog               Resource = "ci_job_log"
+	DependencyAlerts       Resource = "dependency_alerts"
 
 	MaxAgentPageBytes = 10 * 1024 * 1024 / 16
 	MaxAgentLogTail   = MaxAgentPageBytes / 10
@@ -59,7 +60,7 @@ func agentReadConditions(resource Resource, parameters jsontext.Value, cursor st
 		c.state = "open"
 	case Tickets, PullRequests, PullRequestReadiness, CIJobLog:
 		detail = true
-	case CIAttempts, TicketComments, TicketAttachments, TicketPullRequests, PullRequestComments, PullRequestReviews, PullRequestFiles, PullRequestThreads:
+	case CIAttempts, TicketComments, TicketAttachments, TicketPullRequests, PullRequestAttachments, PullRequestComments, PullRequestReviews, PullRequestFiles, PullRequestThreads:
 	default:
 		return c, base.ErrServiceInvalidResource
 	}
@@ -154,6 +155,8 @@ func (q readConditions) operation(resource Resource) string {
 		return "tickets_ticket_pulls"
 	case PullRequests:
 		return "pulls_get"
+	case PullRequestAttachments:
+		return "attachments_of_pull"
 	case PullRequestComments:
 		return "pulls_list_comments"
 	case PullRequestReviews:
@@ -304,6 +307,8 @@ func (a *Agent) Read(ctx context.Context, resource Resource, subject string, par
 					return ReadPage{}, err
 				}
 				return agentDetail(v, ptr(pullTargetOf(v)))
+			case PullRequestAttachments:
+				return readPageOf(a.app.pullAttachments(c, repo, n, page))
 			case PullRequestComments:
 				return readPageOf(a.app.listPullComments(c, repo, n, page))
 			case PullRequestReviews:

@@ -312,6 +312,46 @@ func TestAgentTicketAttachmentsAreLimitedAndTiedToTheirTicket(t *testing.T) {
 	requireAgentKey(t, err, "integrations.resources.attachment_missing")
 }
 
+func TestAgentPullAttachmentsAreLimitedToThoseItsBodyRefersTo(t *testing.T) {
+	t.Parallel()
+	w, a, reviewer := agentFixture(t)
+	ctx := t.Context()
+	// One of the pull request's repository, and one of another repository of
+	// its workspace.
+	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "acme/other"})
+	// Another workspace's files stay out of reach, whatever the body says.
+	w.Want(201, "POST", "/workspaces", w.Owner, map[string]any{"name": "elsewhere"})
+	w.Want(201, "POST", "/repos", w.Owner, map[string]any{"path": "elsewhere/demo"})
+	data := pngOf(16)
+	upload := agentResult[*branvil.AttachmentView](t)
+	own := upload(a.UploadAttachment(ctx, agentRepo, stringPtr("own.png"), data))
+	near := upload(a.UploadAttachment(ctx, "acme/other", stringPtr("near.png"), data))
+	unrelated := upload(a.UploadAttachment(ctx, agentRepo, stringPtr("unrelated.png"), data))
+	foreign := sendRaw(t, w.Server, "POST", branvil.APIPrefix+"/repos/elsewhere%2Fdemo/attachments", w.Owner, nil, data).json()
+	w.PushChange("feature", "README.md", "changed\n")
+	p := agentResult[branvil.AgentPullCreated](t)(a.CreatePull(ctx, agentRepo, branvil.NewPull{
+		Head: "feature", Title: "Change", Body: own.URL + " " + near.URL + " " + foreign.S("url")})).View
+	page := agentResult[branvil.ReadPage](t)(reviewer.Read(ctx, branvil.PullRequestAttachments, p.URL, nil, ""))
+	if len(page.Items) != 2 {
+		t.Fatalf("listed %s", page.Items)
+	}
+	for i, want := range []*branvil.AttachmentView{own, near} {
+		if listed := decodeAgent[branvil.ReferencedAttachment](t, page.Items[i]); listed.AttachmentView != *want {
+			t.Errorf("listed %+v, not %+v", listed, want)
+		}
+		dl := agentResult[branvil.Download[branvil.AgentAttachment]](t)(reviewer.PullAttachment(ctx, p.URL, want.ID, len(data)))
+		if !slices.Equal(dl.Content, data) || dl.Metadata.Name != want.Name {
+			t.Errorf("download %+v", dl)
+		}
+	}
+	_, err := reviewer.PullAttachment(ctx, p.URL, own.ID, len(data)-1)
+	requireAgentKey(t, err, "integrations.resources.attachment_too_large")
+	for _, id := range []string{unrelated.ID, foreign.S("id")} {
+		_, err = reviewer.PullAttachment(ctx, p.URL, id, len(data))
+		requireAgentKey(t, err, "integrations.resources.attachment_missing")
+	}
+}
+
 func TestPatrolFaultsRecordCancellationAndUnavailableWithoutWriting(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
