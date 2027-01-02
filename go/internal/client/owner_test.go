@@ -1,14 +1,11 @@
 package client
 
 import (
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
-	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -16,9 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 
 	"guildbotics/go/internal/base"
@@ -103,42 +98,18 @@ func TestOwnerAndConsentSendFreshProofsBeforeCredentials(t *testing.T) {
 	}
 }
 
-func TestResponseErrorsAndWorkspaceGuidance(t *testing.T) {
-	for _, tc := range []struct{ body, want string }{
-		{`{"message":"サーバーは終了中です。"}`, "サーバーは終了中です。"},
-		{`{"message":"   "}`, "HTTP 409 Conflict"},
-		{`broken`, "HTTP 409 Conflict"},
-	} {
-		res := &http.Response{StatusCode: 409, Status: "409 Conflict", Body: io.NopCloser(strings.NewReader(tc.body))}
-		if err := checked(res); err == nil || err.Error() != tc.want {
-			t.Fatal(err)
+// A forwarded CLI normally reads the consent credential from the OS keychain.
+func TestForwardedMemberRequiresAWorkspaceOnTheHub(t *testing.T) {
+	t.Parallel()
+	network := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/health" {
+			t.Errorf("unexpected request %s", r.URL.Path)
 		}
-	}
-	var status atomic.Int32
-	status.Store(http.StatusOK)
-	network := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(int(status.Load()))
-		fmt.Fprint(w, `{}`)
+		io.WriteString(w, `{}`)
 	}))
 	defer network.Close()
 	owner := &OwnerClient{http: network.Client(), origin: network.URL, language: "en"}
 	if _, err := owner.memberWorkspace(t.Context(), "", nil, false, Environment{}); err == nil || err.Error() != "cli.member.client.remote_workspace_required" {
-		t.Fatal(err)
-	}
-	status.Store(http.StatusServiceUnavailable)
-	if _, err := owner.memberWorkspace(t.Context(), "", nil, false, Environment{}); err == nil ||
-		err.Error() != base.T("en", "cli.server.health_http_error", "reason", "503 Service Unavailable") {
-		t.Fatal(err)
-	}
-	offline := errors.New("test dial failure")
-	owner.http = &http.Client{Transport: &http.Transport{
-		DialContext: func(context.Context, string, string) (net.Conn, error) {
-			return nil, offline
-		},
-	}}
-	reason := (&url.Error{Op: "Get", URL: network.URL + "/health", Err: offline}).Error()
-	if _, err := owner.memberWorkspace(t.Context(), "", nil, false, Environment{}); err == nil ||
-		err.Error() != base.T("en", "cli.server.health_failed", "reason", reason) {
 		t.Fatal(err)
 	}
 }

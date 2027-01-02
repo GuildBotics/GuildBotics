@@ -644,3 +644,80 @@ func TestRunnerUsesTheRequestedWorkDirectory(t *testing.T) {
 		t.Fatalf("%v: %s", err, out)
 	}
 }
+
+func TestCLIRunReportsHealthFailures(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, want string }{
+		{"refused", "Could not read the GuildBotics server status (/health). HTTP 503 Service Unavailable"},
+		{"disconnected", "The GuildBotics server status request (/health) failed with Get "},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/health" {
+					t.Errorf("unexpected request: %s", r.URL.Path)
+				}
+				if tc.name == "disconnected" {
+					panic(http.ErrAbortHandler)
+				}
+				w.WriteHeader(http.StatusServiceUnavailable)
+				io.WriteString(w, "broken")
+			})
+			cmd := basetest.Command(t, "guildbotics", p.env, "run", "probe@alice")
+			var diag bytes.Buffer
+			cmd.Stderr = &diag
+			out, err := cmd.Output()
+			if err == nil || cmd.ProcessState.ExitCode() != 1 || len(out) != 0 || !strings.Contains(diag.String(), tc.want) ||
+				(tc.name == "disconnected" && !strings.Contains(diag.String(), "/-/guildbotics/api/health")) {
+				t.Fatalf("%v stdout %q stderr %q", err, out, &diag)
+			}
+		})
+	}
+}
+
+func TestCLIRunResumesAfterReceiptFailure(t *testing.T) {
+	t.Parallel()
+	var mu sync.Mutex
+	var id string
+	var requests []string
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		switch r.URL.Path {
+		case "/health":
+			fmt.Fprintf(w, `{"workspace_id":%q,"service_instance_id":"fixture","command_time":1}`, peerWorkspace)
+		case "/commands/run":
+			var request protocol.RunRequest
+			if err := json.UnmarshalRead(r.Body, &request); err != nil || request.RequestID == nil {
+				t.Error("missing receipt")
+				return
+			}
+			id = *request.RequestID
+			io.WriteString(w, `{"state":"running"}`)
+		default:
+			if len(requests) == 3 {
+				w.WriteHeader(http.StatusConflict)
+				io.WriteString(w, `{"message":"   "}`)
+				return
+			}
+			io.WriteString(w, `{"state":"finished","status":200,"result":{"output":"done"}}`)
+		}
+	})
+	cmd := basetest.Command(t, "guildbotics", p.env, "run", "probe@alice")
+	var diag bytes.Buffer
+	cmd.Stderr = &diag
+	out, err := cmd.Output()
+	mu.Lock()
+	receipt := id
+	mu.Unlock()
+	if err == nil || cmd.ProcessState.ExitCode() != 1 || len(out) != 0 || receipt == "" || !strings.Contains(diag.String(), "--resume "+receipt) || !strings.Contains(diag.String(), "HTTP 409 Conflict") {
+		t.Fatalf("%v stdout %q stderr %q", err, out, &diag)
+	}
+	out, err = basetest.Command(t, "guildbotics", p.env, "run", "--resume", receipt).CombinedOutput()
+	mu.Lock()
+	defer mu.Unlock()
+	get := "GET /commands/runs/" + receipt
+	if err != nil || string(out) != "done\n" || !slices.Equal(requests, []string{"GET /health", "POST /commands/run", get, get}) {
+		t.Fatalf("resume: %v %q requests %v", err, out, requests)
+	}
+}
