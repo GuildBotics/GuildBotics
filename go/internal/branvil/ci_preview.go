@@ -137,7 +137,7 @@ func (p *previewPublication) fail(err error, at time.Time) {
 
 // Serialize publication with changes of destination and App, but never
 // hold the repository lock during a network request.
-func (a *App) advancePreview(service context.Context, id string, at time.Time, build func(context.Context, *Repo, *releaseMain, string) (previewManifest, error)) error {
+func (a *App) advancePreview(service context.Context, id string) error {
 	started := time.Now()
 	return a.Finish(service, func(ctx context.Context) error {
 		unlock, err := a.upstream.previews.lock(service, id)
@@ -169,7 +169,7 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 					previous = sha
 					continue
 				}
-				if p.Status == "stopped" || p.NextAt > formatTime(at) {
+				if p.Status == "stopped" || p.NextAt > formatTime(started) {
 					previous = sha
 					continue
 				}
@@ -197,7 +197,7 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 					if err := stage("assets"); err != nil {
 						return err
 					}
-					manifest, err := build(ctx, repo, m, sha)
+					manifest, err := a.previewHistory(ctx, repo, m, sha)
 					if err != nil {
 						return err
 					}
@@ -235,7 +235,7 @@ func (a *App) advancePreview(service context.Context, id string, at time.Time, b
 					if service.Err() != nil {
 						return service.Err()
 					}
-					p.fail(err, at.Add(time.Since(started)))
+					p.fail(err, time.Now())
 				} else {
 					p.Status = "published"
 					p.URL = a.upstream.github.web + "/" + p.Destination + "/releases/tag/" + githubEscape(tag, true)
