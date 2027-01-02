@@ -15,6 +15,7 @@ import {
   answerOnce,
   configWriteResponse,
   environmentStatus,
+  hold,
   LONGER_THAN_ANY_AUTOSAVE_MS,
   mockSetupPageApi,
   paths,
@@ -719,22 +720,16 @@ describe("IntelligenceEditor (team default)", () => {
     expect(termsButton("Gemini API terms")).toBeVisible();
   });
 
-  it("opens the terms of the former default after another section saved the new one", async () => {
+  it("opens the terms of the former default as soon as another section saved the new one", async () => {
     const user = userEvent.setup();
-    let held = Promise.resolve();
     let release = () => {};
-    routes[paths.intelligences] = async () => {
-      await held;
-      return json(200, teamIntelligenceConfig());
-    };
     routes[paths.saveProject] = ({ body }) => {
       const { llm_api_type } = body as ProjectConfigUpdateRequest;
       routes[paths.project] = json(
         200,
         projectConfig({ llm_api_type, provider_api_keys: { openai: true, gemini: true } }),
       );
-      // The slots read before this save stay on screen until they are read again.
-      held = new Promise((resolve) => (release = resolve));
+      release = hold(paths.project);
       return json(200, configWriteResponse());
     };
     renderSetupPage("/setup?section=intelligence");
@@ -746,40 +741,61 @@ describe("IntelligenceEditor (team default)", () => {
     const reads = requests(paths.project).length;
     await saveSection(user);
     expect(await screen.findByText(t("setup.save.saved"))).toBeVisible();
-    await waitFor(() => expect(requests(paths.project).length).toBeGreaterThan(reads));
     await user.click(screen.getByRole("link", { name: t("setup.nav.intelligence") }));
     await user.click(await screen.findByRole("button", { name: "OpenAI" }));
     await readTerms(user, "OpenAI API terms");
-    release();
+
+    // Reading the settings again leaves the choice made meanwhile.
+    expect(requests(paths.project).length).toBeGreaterThan(reads);
+    await act(async () => release());
+    expect(screen.getByRole("button", { name: "OpenAI" })).toHaveAttribute("aria-pressed", "true");
   });
 
-  it("waits for the saved slots before telling whether a provider is new", async () => {
+  it("offers the providers once the saved slots are read, and saves none before its terms", async () => {
     const user = userEvent.setup();
     const config = teamIntelligenceConfig();
     const path = "models/gemini/extra.yml";
     config.model_mapping.extra = path;
     config.models.push({ ...config.models[0], provider: "gemini", path });
+    routes[paths.intelligences] = json(200, config);
     routes[paths.project] = json(
       200,
       projectConfig({ provider_api_keys: { openai: true, gemini: true, anthropic: true } }),
     );
-    let release = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    routes[paths.intelligences] = async () => {
-      await held;
-      return json(200, config);
-    };
+    const release = hold(paths.intelligences);
     renderSetupPage("/setup?section=intelligence");
-    // Anthropic is left again, OpenAI is the saved default, and a saved slot uses Gemini.
-    await user.click(await screen.findByRole("button", { name: "Anthropic Claude" }));
-    await user.click(screen.getByRole("button", { name: "OpenAI" }));
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Google Gemini" }));
+    await user.click(await screen.findByRole("group", { name: "Anthropic Claude" }));
+    await saveSection(user);
+    await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
+    expect(writes<ProjectConfigUpdateRequest>(paths.saveProject)[0].llm_api_type).toBe("openai");
     await act(async () => release());
-    await user.click(screen.getByRole("button", { name: "OpenAI" }));
-    await waitFor(() => expect(termsButton("OpenAI API / Gemini API terms")).toBeVisible());
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
+    // OpenAI is the saved default, and a saved slot uses Gemini.
+    await user.click(await screen.findByRole("button", { name: "Google Gemini" }));
+    await user.click(screen.getByRole("button", { name: "OpenAI" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Anthropic Claude" }));
+    await readTerms(user, "Anthropic API terms");
+    expect(requests(paths.saveProject)).toHaveLength(1);
+  });
+
+  it("opens the terms of a slot's provider as soon as the slot was removed and saved", async () => {
+    routes[paths.project] = json(
+      200,
+      projectConfig({ provider_api_keys: { openai: true, anthropic: true } }),
+    );
+    const config = teamIntelligenceConfig();
+    const path = "models/anthropic/extra.yml";
+    config.model_mapping.extra = path;
+    config.models.push({ ...config.models[0], provider: "anthropic", path });
+    routes[paths.intelligences] = json(200, config);
+    const user = userEvent.setup();
+    await openTeamIntelligenceAdvanced(user);
+    const removal = t("setup.intelligence.removeSlot", { slot: "" }).trim();
+    await user.click(screen.getByRole("button", { name: new RegExp(`^${removal}`) }));
+    hold(paths.intelligences);
+    await saveSection(user);
+    expect(await screen.findByText(t("setup.save.saved"))).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Anthropic Claude" }));
     await readTerms(user, "Anthropic API terms");
   });

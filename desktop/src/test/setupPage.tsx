@@ -94,6 +94,18 @@ export function answerOnce(
   };
 }
 
+/** Keep the next answers of a route waiting until they are released. */
+export function hold(route: string) {
+  const answer = routes[route] as Reply | ((request: Recorded) => Reply | Promise<Reply>);
+  let release = () => {};
+  const released = new Promise<void>((resolve) => (release = resolve));
+  routes[route] = async (request) => {
+    await released;
+    return typeof answer === "function" ? answer(request) : answer;
+  };
+  return release;
+}
+
 export function refusal(error: Error) {
   if (error instanceof ApiRequestError) {
     const status = error.code === "not_found" ? 404 : 409;

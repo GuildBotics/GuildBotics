@@ -22,6 +22,7 @@ import {
   configWriteResponse,
   environmentStatus,
   LONGER_THAN_ANY_AUTOSAVE_MS,
+  hold,
   mockSetupPageApi,
   paths,
   projectConfig,
@@ -542,6 +543,7 @@ describe("SetupPage", () => {
     routes[paths.saveProject] = ({ body }) => {
       const { services } = body as ProjectConfigUpdateRequest;
       routes[paths.project] = json(200, projectConfig({ services }));
+      hold(paths.project);
       return json(200, configWriteResponse());
     };
     renderSetupPage("/setup?section=integrations");
@@ -556,10 +558,8 @@ describe("SetupPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     await chooseNone();
-    const reads = requests(paths.project).length;
     await saveSection(user);
     expect(await screen.findByText(t("setup.save.saved"))).toBeVisible();
-    await waitFor(() => expect(requests(paths.project).length).toBeGreaterThan(reads));
     await chooseSlack(user);
     await readTerms(user, "Slack terms");
   });

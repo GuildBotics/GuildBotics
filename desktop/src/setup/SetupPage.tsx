@@ -101,7 +101,7 @@ import type { TFunction } from "i18next";
 import type { ReactNode } from "react";
 import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { Link, useSearchParams } from "react-router";
 
@@ -195,7 +195,6 @@ type LlmProviderAvailability = Record<string, boolean>;
 type IntelligenceDraftState = {
   key: string;
   config: IntelligenceConfig;
-  savedSerialized: string;
 };
 const CORE_SETUP_SECTIONS_INITIAL = [
   "project",
@@ -394,22 +393,23 @@ export function SetupPage({
       }
       return initConfig(toProjectSetupRequest(values, repositoriesAvailable));
     },
-    onSuccess: (written) => {
+    onSuccess: (written, values) => {
       terms.settle();
-      // Take the revisions from the reply rather than waiting for the refetch
-      // below: the screen stays open and can be saved again immediately, and a
-      // save that overtakes the refetch would carry the revision it replaced.
+      // Take what was saved from the request and the reply rather than waiting
+      // for the refetch below: the screen stays open, so the next choice is told
+      // from the saved ones and the next save carries its revisions at once.
       if ("revisions" in written) {
-        queryClient.setQueryData<ProjectConfig>(["project-config"], (current) =>
-          current ? { ...current, revisions: written.revisions } : current,
+        queryClient.setQueryData<ProjectConfig>(
+          ["project-config"],
+          (current) => current && savedProjectConfig(current, values, written.revisions),
         );
       }
       queryClient.invalidateQueries({ queryKey: ["config"] });
       queryClient.invalidateQueries({ queryKey: ["team"] });
       queryClient.invalidateQueries({ queryKey: ["project-config"] });
-      // It names the default provider and tool too. The section on screen is left
-      // out: it reads them after its other half, whose draft a failure must keep.
-      queryClient.invalidateQueries({ queryKey: ["intelligence-config"], type: "inactive" });
+      // It names the default provider and tool too. The section that shows them is
+      // left its own: it reads them after its other half, whose draft a failure must keep.
+      forgetIntelligence(queryClient, activeSection === "intelligence");
     },
   });
 
@@ -717,6 +717,7 @@ export function SetupPage({
               providers={llmProviders.data ?? []}
               terms={terms}
               savedProvider={projectConfig.data?.llm_api_type}
+              hasProject={hasExistingProject}
             />
           ) : null}
           {activeSection === "environment" &&
@@ -1134,10 +1135,12 @@ function IntelligenceSection({
   providers,
   terms,
   savedProvider,
+  hasProject,
 }: {
   form: ProjectForm;
   terms: ServiceTerms;
   savedProvider?: string;
+  hasProject: boolean;
   openAdvanced: boolean;
   feedback?: SaveFeedback;
   persisted: boolean;
@@ -1175,12 +1178,9 @@ function IntelligenceSection({
     models?.models
       .filter((model) => additionalPaths.has(model.path))
       .map((model) => model.provider) ?? [];
-  const selectProvider = async (provider: string) => {
+  const selectProvider = (provider: string) => {
     form.setFieldValue("llmApiType", provider);
-    // A saved slot may use it already, which is known only once they are read.
-    const config = saved.data ?? (persisted ? (await saved.refetch()).data : undefined);
-    if (form.getValues().llmApiType === provider)
-      await terms.choose(provider, servicesIn(config, savedProvider));
+    void terms.choose(provider, servicesIn(saved.data, savedProvider));
   };
   // One Save button covers both basic settings and the advanced draft.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
@@ -1266,7 +1266,9 @@ function IntelligenceSection({
               isAvailable={(provider) =>
                 isProviderKeyAvailable(provider, form.values, storedProviderKeys)
               }
-              onSelect={(provider) => void selectProvider(provider)}
+              // A saved slot may use a provider already. Until the slots are read,
+              // nothing can be chosen, nor saved before its terms were shown.
+              onSelect={hasProject && saved.isPending ? undefined : selectProvider}
               renderExtra={(option) => (
                 <Popover position="bottom" withArrow shadow="md" trapFocus>
                   <Popover.Target>
@@ -1864,6 +1866,17 @@ function DefaultCliAgentCards({
 }
 
 /**
+ * Drop what was read before the team's settings were saved, the members' settings
+ * that inherit from them included, and read again what is on screen.
+ */
+function forgetIntelligence(queryClient: QueryClient, exceptTeam: boolean) {
+  void queryClient.resetQueries({
+    queryKey: ["intelligence-config"],
+    predicate: (query) => !exceptTeam || query.queryKey[1] !== "team",
+  });
+}
+
+/**
  * The model APIs a saved configuration names, and Jev if it judges with it. The
  * team's default is saved with the project, and is taken from there.
  */
@@ -1939,16 +1952,33 @@ function IntelligenceEditor({
   const hasJsonError = Object.keys(jsonErrors).length > 0;
   const mutation = useMutation({
     mutationFn: updateIntelligenceConfig,
-    onSuccess: (written) => {
+    onSuccess: (written, submitted) => {
       terms.settle();
-      // Take the revisions from the reply rather than waiting for the refetch
-      // below: this editor stays open and can be saved again immediately, and a
-      // save that overtakes the refetch would carry the revision it replaced.
-      queryClient.setQueryData<IntelligenceConfig>(
-        ["intelligence-config", personId ?? "team"],
-        (current) => (current ? { ...current, revisions: written.revisions } : current),
-      );
-      queryClient.invalidateQueries({ queryKey: ["intelligence-config", personId ?? "team"] });
+      // Take what was saved from the request and the reply rather than waiting
+      // for the refetch below: this editor stays open, so the next choice is told
+      // from the saved ones and the next save carries its revisions at once.
+      const queryKey = ["intelligence-config", personId ?? "team"];
+      if (submitted.inherit_team_defaults) {
+        // What it inherits is not in the request, so nothing is offered until read.
+        void queryClient.resetQueries({ queryKey });
+      } else {
+        queryClient.setQueryData<IntelligenceConfig>(
+          queryKey,
+          (current) =>
+            current && {
+              ...current,
+              inherited: false,
+              revisions: written.revisions,
+              model_mapping: submitted.model_mapping ?? current.model_mapping,
+              models: submitted.models ?? current.models,
+              cli_agent_mapping: submitted.cli_agent_mapping ?? current.cli_agent_mapping,
+              cli_agents: submitted.cli_agents ?? current.cli_agents,
+              brain_mapping: submitted.brain_mapping ?? current.brain_mapping,
+            },
+        );
+        queryClient.invalidateQueries({ queryKey });
+        if (!personId) forgetIntelligence(queryClient, true);
+      }
       queryClient.invalidateQueries({ queryKey: ["project-config"] });
       // The saved settings resolve differently now: the preview and the
       // status band both read them back.
@@ -2015,8 +2045,7 @@ function IntelligenceEditor({
   const openAdvancedPanel = openAdvanced || Boolean(focusSlot);
   const payload = draft ? toIntelligenceUpdatePayload(draft, savePersonId) : null;
   const serializedPayload = payload ? JSON.stringify(payload) : "";
-  const savedSerialized = activeDraftState?.savedSerialized ?? querySerializedPayload;
-  const dirty = Boolean(serializedPayload && savedSerialized !== serializedPayload);
+  const dirty = Boolean(serializedPayload && querySerializedPayload !== serializedPayload);
   const decisionEngine = draft?.brain_mapping.find((item) => item.name === "chat_decision")?.engine;
   const pendingJevKey = decisionEngine === "jev" ? jevKey.trim() : "";
   useEffect(() => {
@@ -2030,9 +2059,6 @@ function IntelligenceEditor({
           // precedence over what this editor read before that save.
           expected_revisions: { ...(query.data?.revisions ?? {}), ...(written ?? {}) },
         });
-      setDraftState((current) =>
-        current?.key === draftKey ? { ...current, savedSerialized: serializedPayload } : current,
-      );
       if (pendingJevKey) await credential.mutateAsync(pendingJevKey);
     };
     onRegisterSave({
@@ -2043,12 +2069,10 @@ function IntelligenceEditor({
   }, [
     enabled,
     onRegisterSave,
-    draftKey,
     hasJsonError,
     mutation,
     payload,
     query.data,
-    serializedPayload,
     dirty,
     pendingJevKey,
     credential,
@@ -2063,8 +2087,6 @@ function IntelligenceEditor({
       return {
         key: draftKey,
         config: recipe(applyTeamDefaults(currentConfig)),
-        savedSerialized:
-          current?.key === draftKey ? current.savedSerialized : querySerializedPayload,
       };
     });
   };
@@ -5356,6 +5378,34 @@ export function toProjectUpdateRequest(
     // existing OS secret-store value unchanged.
     provider_api_keys: Object.fromEntries(
       Object.entries(values.providerApiKeys).filter(([, value]) => value.trim().length > 0),
+    ),
+  };
+}
+
+/** The project as it stands once these values are saved over it. */
+function savedProjectConfig(
+  current: ProjectConfig,
+  values: ProjectFormValues,
+  revisions: ConfigRevisions,
+): ProjectConfig {
+  const { language, description, llmApiType, cliAgent, services } = values;
+  const providers = new Set([
+    ...Object.keys(current.provider_api_keys),
+    ...Object.keys(values.providerApiKeys),
+  ]);
+  return {
+    ...current,
+    revisions,
+    language,
+    description,
+    llm_api_type: llmApiType,
+    cli_agent: cliAgent,
+    services,
+    provider_api_keys: Object.fromEntries(
+      [...providers].map((name) => [
+        name,
+        isProviderKeyAvailable(name, values, current.provider_api_keys),
+      ]),
     ),
   };
 }
