@@ -76,12 +76,16 @@ func page(w http.ResponseWriter, dir string) {
 // out to, and nothing but a regular file: what is read is the file the path
 // resolves to, inside the assets.
 func asset(w http.ResponseWriter, assets, path string) {
+	name := filepath.Join(assets, path)
+	if filepath.IsAbs(path) && path[0] != '\\' {
+		name = path
+	}
 	root, err := base.Canonicalize(assets)
 	if err != nil {
 		w.WriteHeader(http.StatusNotFound)
 		return
 	}
-	file, err := base.Canonicalize(filepath.Join(assets, path))
+	file, err := base.Canonicalize(name)
 	if err != nil || !strings.HasPrefix(file, root+string(filepath.Separator)) {
 		w.WriteHeader(http.StatusNotFound)
 		return

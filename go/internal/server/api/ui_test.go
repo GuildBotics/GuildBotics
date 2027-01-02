@@ -73,17 +73,23 @@ func TestOnlyThePagesAndTheirAssetsAreServed(t *testing.T) {
 		"/assets/linked.js",
 		"/assets/missing.js",
 	}
-	// Joined to the assets, these name files the page may have: only the name
-	// itself refuses them. Elsewhere the routing cleans such a path first.
+	// Each of these leads to a file the page may have, so only the refusal of
+	// the name itself answers 404: the names of a share and of a climb joined to
+	// the assets, a drive's relative name, which NTFS reads below the assets as
+	// a stream of the file C, and a drive's absolute name opened as it is.
+	// Elsewhere the routing cleans such a path first.
 	if runtime.GOOS == "windows" {
-		share := filepath.Join(dir, "assets", "host", "share")
+		assets := filepath.Join(dir, "assets")
+		share := filepath.Join(assets, "host", "share")
 		if err := os.MkdirAll(share, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(share, "app.js"), []byte("js"), 0o644); err != nil {
-			t.Fatal(err)
+		for _, file := range []string{filepath.Join(share, "app.js"), assets + `\C:app.js`} {
+			if err := os.WriteFile(file, []byte("js"), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
-		for _, path := range []string{`\\host\share\app.js`, `..\assets\app.js`, `app.js::$DATA`} {
+		for _, path := range []string{`\\host\share\app.js`, `..\assets\app.js`, `C:app.js`, filepath.Join(assets, "app.js")} {
 			paths = append(paths, "/assets/"+url.PathEscape(path))
 		}
 	}
