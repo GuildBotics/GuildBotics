@@ -14,6 +14,7 @@ import (
 	"guildbotics/go/internal/environment/envtest"
 	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/api"
+	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/wire"
 )
 
@@ -102,6 +103,120 @@ func TestPatrolSkipsBusyPullWithTwoAssignedTickets(t *testing.T) {
 		t.Fatalf("started %s, wanted %s", got.WorkIdentity, next)
 	}
 	stopScheduler(t, f, true)
+}
+
+func TestPatrolResumesTicketAfterItsPullMergesWithoutAReport(t *testing.T) {
+	for _, name := range []string{"before the checks run", "during an interrupted checks run", "during interrupted work on a pull with two tickets"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			type turn struct {
+				wire.CommandFactsJson
+				entry environment.Entry
+				end   chan error
+			}
+			starts := make(chan turn)
+			f, clock, tick := scheduledFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+				facts, err := envtest.Facts(e)
+				if err != nil {
+					return wire.CommandReplyJson{}, err
+				}
+				current := turn{facts, e, make(chan error)}
+				select {
+				case starts <- current:
+				case <-ctx.Done():
+					return wire.CommandReplyJson{}, ctx.Err()
+				}
+				select {
+				case err = <-current.end:
+				case <-ctx.Done():
+					err = ctx.Err()
+				}
+				return wire.CommandReplyJson{}, err
+			}, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['* * * * *']}]\n")
+			w := pullPatrolFixture(t, f, nil)
+			path := w.RepoPath() + "/tickets"
+			checks := branviltest.NewRunner(w, "checks")
+			w.Land("pipeline", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("check")}}, checks)
+			ticket := readyFixtureTicket(t, w.Server, path, "Several parts")
+			links := []branvil.LinkInput{{URL: ticket}}
+			twoTickets := name == "during interrupted work on a pull with two tickets"
+			if twoTickets {
+				other := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Other", "assignee": member, "lane": "new"})
+				links = append(links, branvil.LinkInput{URL: other.S("url")})
+			}
+			// Runs must not predate the assignment.
+			clock.Advance(time.Until(clock.Now()).Abs() + time.Hour)
+			f.RunService(t)
+			next := func(want string) turn {
+				t.Helper()
+				var got turn
+				until(t, "the patrol starts a run", func() bool {
+					clock.Advance(time.Minute)
+					tick()
+					select {
+					case got = <-starts:
+						return true
+					default:
+						return false
+					}
+				})
+				if got.WorkIdentity != want {
+					t.Fatalf("started %s, wanted %s", got.WorkIdentity, want)
+				}
+				return got
+			}
+			say := func(run turn, body string, args ...string) {
+				t.Helper()
+				if err := hostMember(t.Context(), run.entry, body, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			first := next(ticket)
+			author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
+			defer author.Close()
+			w.PushChange("part", "part.txt", "part")
+			pull := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "part", Title: "Part", Tickets: links})).View
+			if twoTickets {
+				checks.Drain("success")
+				say(first, "One part is ready.", "ticket", "comment", "--url", ticket)
+				say(first, "One part is ready.", "task", "complete", "--status", "done", "--work-remains")
+				w.Want(201, "POST", w.PullPath(pull.Number)+"/comments", w.Rowan, map[string]any{"body": "Please revise."})
+			} else {
+				say(first, "Waiting for checks.", "checks", "await")
+				checks.Drain("success")
+			}
+			first.end <- nil
+			finished(t, f, first.RunID)
+			merge := func() {
+				t.Helper()
+				w.Want(200, "POST", w.PullPath(pull.Number)+"/merge", w.Owner,
+					map[string]any{"expected_head": pull.HeadSHA, "expected_base": pull.BaseSHA})
+			}
+			if name == "before the checks run" {
+				merge()
+			} else {
+				working := ticket
+				if twoTickets {
+					working = pull.URL
+				}
+				run := next(working)
+				if twoTickets {
+					must(author.CommentPull(t.Context(), pull.URL, "Revised.", nil))
+				}
+				merge()
+				// The working ticket would come first if the run did not hold it.
+				next(readyFixtureTicket(t, w.Server, path, "Independent"))
+				run.end <- &commands.PlacementFailure{Code: commands.RunnerInterrupted, ErrorType: "InterruptedError",
+					Say: commands.Said("cli.server.member_runner_interrupted"), Deferred: true}
+				if record := finished(t, f, run.RunID); record.Status != observability.Interrupted {
+					t.Fatalf("run ended %s", record.Status)
+				}
+			}
+			next(ticket)
+			stopScheduler(t, f, true)
+		})
+	}
 }
 
 func TestPatrolDuringCLIRateLimit(t *testing.T) {
