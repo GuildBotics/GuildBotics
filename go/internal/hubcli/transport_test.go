@@ -619,3 +619,28 @@ func TestCLIServiceWaitsForWorkBeyondRequestTimeout(t *testing.T) {
 		})
 	}
 }
+
+func TestRunnerUsesTheRequestedWorkDirectory(t *testing.T) {
+	t.Parallel()
+	peer := newCLIPeer(t, func(_ http.ResponseWriter, r *http.Request) { t.Error(r.URL.Path) })
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/v1/me" || r.Header.Get("Authorization") != "Bearer fixture" {
+			t.Error(r.URL.Path)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"kind":"runner"}`)
+	}))
+	defer service.Close()
+	work := filepath.Join(peer.env.Home, "busy")
+	lock, err := base.TryLock(filepath.Join(work, "runner.lock"))
+	if err != nil || lock == nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	env := peer.env.With("GUILDBOTICS_RUNNER_TOKEN", "fixture", "GUILDBOTICS_RUNNER_URL", "invalid")
+	cmd := basetest.Command(t, "guildbotics", env, "runner", "--url", service.URL, "--work-dir", work)
+	if out, err := cmd.CombinedOutput(); err == nil || !bytes.Contains(out, []byte(work)) {
+		t.Fatalf("%v: %s", err, out)
+	}
+}

@@ -5,26 +5,12 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config/keychain"
 	"guildbotics/go/internal/protocol"
 )
-
-func TestALockedKeychainIsReportedAndOtherFailuresMeanNoCredential(t *testing.T) {
-	for _, language := range []string{"en", "ja"} {
-		_, err := consentClient(t.Context(), t.TempDir(), 1, language, "cli.server.role_missing", func() (string, bool, error) { return "", false, keychain.ErrLocked })
-		expected := base.T(language, "cli.server.keychain_locked")
-		if err == nil || err.Error() != expected || strings.Contains(expected, "cli.server.") || expected == base.T(language, "cli.server.unreachable") {
-			t.Fatalf("%s: %v", language, err)
-		}
-	}
-	if _, err := consentClient(t.Context(), t.TempDir(), 1, "en", "cli.server.role_missing", func() (string, bool, error) { return "", false, keychain.ErrUnavailable }); err == nil || err.Error() != base.T("en", "cli.server.unreachable") {
-		t.Fatal(err)
-	}
-}
 
 // `guildbotics open` on a joined machine without the owner or member role
 // (no consent credential) asks for the owner role, the only one the screens
@@ -77,3 +63,30 @@ func (i readOnlyItem) Read() (string, bool, error) { return i.read() }
 func (readOnlyItem) Create(string) error           { panic("written") }
 func (readOnlyItem) Set(string) error              { panic("written") }
 func (readOnlyItem) Delete() error                 { panic("written") }
+
+func keychainMachine(t *testing.T, failure error) Machine {
+	t.Helper()
+	home := t.TempDir()
+	env := map[string]string{base.UserHomeEnv(): home, base.HomeEnv: filepath.Join(home, ".guildbotics"), "LANGUAGE": "ja", protocol.PortEnv: "8765"}
+	return Machine{
+		Env:          Environment{Cwd: home, Lookup: func(name string) (string, bool) { v, ok := env[name]; return v, ok }},
+		runnerTarget: &runnerTarget{os: "darwin"},
+		Keychain: func(string, string) keychain.Item {
+			return readOnlyItem{func() (string, bool, error) { return "", false, failure }}
+		},
+	}
+}
+
+func TestOpenReportsKeychainFailures(t *testing.T) {
+	for _, tc := range []struct {
+		failure error
+		key     string
+	}{
+		{keychain.ErrLocked, "cli.server.keychain_locked"},
+		{keychain.ErrUnavailable, "cli.server.unreachable"},
+	} {
+		if _, err := EntryLink(t.Context(), keychainMachine(t, tc.failure)); err == nil || err.Error() != base.T("ja", tc.key) {
+			t.Errorf("%v: %v", tc.failure, err)
+		}
+	}
+}
