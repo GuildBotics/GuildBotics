@@ -220,6 +220,43 @@ func TestAnInspectingCommandIsToldWhereToLook(t *testing.T) {
 	}
 }
 
+// A writable command's builds keep their results for the member's later
+// commands, on a disk no other member's commands have.
+func TestEachMembersWritableCommandsKeepABuildCacheOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	var given environment.Entry
+	f, _ := runFixture(t, func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		given = entry
+		return wire.CommandReplyJson{}, nil
+	})
+	addAgent(t, f, helper, "Helper", true)
+	replaceFixtureFile(t, configPath(f, "commands/write.md"), "---\nbrain: none\n---\n")
+	cache := func(person string) string {
+		t.Helper()
+		if response := f.Call(t, "POST", runPath, map[string]any{"command": "write", "person": person}); response.Status != http.StatusOK {
+			t.Fatalf("%d %s", response.Status, response.Body)
+		}
+		env := given.Process.Env
+		i := slices.IndexFunc(given.Boot.Mounts, func(m vm.Mount) bool { return m.Guest == env["GOCACHE"] })
+		if i < 0 || !strings.HasPrefix(env["GOPATH"], env["GOCACHE"]+"/") {
+			t.Fatalf("no build cache at %q, GOPATH %q: %+v", env["GOCACHE"], env["GOPATH"], given.Boot.Mounts)
+		}
+		mount := given.Boot.Mounts[i]
+		if mount.Folder == "" || mount.Host != "" || mount.Readonly {
+			t.Errorf("the build cache %+v", mount)
+		}
+		// GuildBotics attaches it for the builds; work does not happen there.
+		if open, told := must(envtest.Facts(given)).Mounts[mount.Guest]; !told || open {
+			t.Errorf("the build cache is told %v, open %v", told, open)
+		}
+		return mount.Folder
+	}
+	first := cache(member)
+	if again, other := cache(member), cache(helper); again != first || other == first {
+		t.Errorf("the members build in %s, then %s, and %s", first, again, other)
+	}
+}
+
 // A definition that is a link, or a member's commands as a whole, runs neither
 // what it leads to nor the next one in the order: the run says which link to
 // replace.
