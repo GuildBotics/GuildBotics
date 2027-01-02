@@ -1335,7 +1335,7 @@ func TestScheduledFailuresNotifyOnceUntilSuccess(t *testing.T) {
 		if succeed.Load() {
 			return wire.CommandReplyJson{}, nil
 		}
-		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "private reason with fixture-secret"}}, nil
+		return wire.CommandReplyJson{Failure: &wire.CommandReplyJsonFailure{Type: "ValueError", Message: "private reason with fixture-secret and private-argument"}}, nil
 	}, "routine: false\n", `task_schedules:
   - {command: broken limit=private-argument, schedules: ['1,3,5,7 * * * *']}
   - {command: report topic=private-argument, schedules: ['1,3,5,7 * * * *']}
@@ -1371,6 +1371,10 @@ func TestScheduledFailuresNotifyOnceUntilSuccess(t *testing.T) {
 			name := strings.Fields(row.WorkKind)[0]
 			kind := "command_error"
 			if name == "report" {
+				event := must(observability.NewRecorder(nil).Diagnostics(f.Workspace()).Event(row.RunID, "command.failed"))
+				if payload, _ := event["payload"].(map[string]any); payload["message"] != "private reason with *** and ***" {
+					t.Fatal(payload)
+				}
 				kind = "internal_error"
 			}
 			link := host.Service.BaseURL + "/workspaces/testing/diagnostics?tab=executions&trace_id=" + row.RunID

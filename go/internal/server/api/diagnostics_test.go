@@ -291,7 +291,7 @@ func TestDiagnosticDebugFlagsAreDeviceLocalAndChangeWithWorkspace(t *testing.T) 
 	}
 }
 
-type cliLimit struct{ tool, at, reset string }
+type cliLimit struct{ tool, model, at, reset string }
 
 func seedCLILimits(t *testing.T, f *servertest.Fixture, at string, limits map[string]cliLimit) {
 	t.Helper()
@@ -306,7 +306,7 @@ func seedCLILimits(t *testing.T, f *servertest.Fixture, at string, limits map[st
 			if _, err := runs.Start(w, run, mask); err != nil {
 				return err
 			}
-			if _, err := runs.Append(w, run, map[string]any{"kind": "evidence", "evidence_type": "cli_rate_limited", "payload": map[string]any{"tool": attrs.tool, "retry_after_at": attrs.reset}}, attrs.at, mask); err != nil {
+			if _, err := runs.Append(w, run, map[string]any{"kind": "evidence", "evidence_type": "cli_rate_limited", "payload": map[string]any{"tool": attrs.tool, "model": attrs.model, "retry_after_at": attrs.reset}}, attrs.at, mask); err != nil {
 				return err
 			}
 			if _, err := runs.Finish(w, id, observability.RunFinish{State: observability.Failed, Now: attrs.at}, mask); err != nil {
