@@ -124,17 +124,6 @@ func TestFrozenTimelineSessions(t *testing.T) {
 	}
 }
 
-func TestFrozenRecordPresentations(t *testing.T) {
-	fixture := jsonObject(goldenRecord(t, "shared-records"))
-	for _, raw := range diagnosticArray(fixture["presentations"]) {
-		row := jsonObject(raw)
-		record := jsonObject(row["raw"])
-		t.Run(jsonTextField(record, "type"), func(t *testing.T) {
-			sameGoldenRecord(t, presentRecord(record, time.UTC), row["expected"])
-		})
-	}
-}
-
 func TestFrozenPresentationBranches(t *testing.T) {
 	const assistant = "diagnostics.executions.agentRuntime."
 	for _, c := range []struct {

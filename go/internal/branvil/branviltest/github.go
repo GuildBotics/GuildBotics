@@ -7,11 +7,13 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,6 +45,8 @@ type GitHub struct {
 	creates                               int
 	createReached, createRelease          chan struct{}
 	maintained                            []string
+	tags                                  map[string]string
+	releases                              []*Release
 }
 
 func NewGitHub(t testing.TB) *GitHub {
@@ -273,6 +277,22 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 			write(200, map[string]string{"slug": "fixture"})
 			return
 		}
+		if g.tags != nil {
+			var scope map[string]any
+			want := map[string]any{"repositories": []any{"demo"}, "permissions": map[string]any{"contents": "write"}}
+			if json.NewDecoder(r.Body).Decode(&scope) != nil || !reflect.DeepEqual(scope, want) {
+				g.t.Error("unexpected publication credential scope")
+				write(403, nil)
+				return
+			}
+			if status, _ := g.checks["installation_status"].(int); status != 0 {
+				if status < 0 {
+					panic(http.ErrAbortHandler)
+				}
+				write(status, nil)
+				return
+			}
+		}
 		g.issued++
 		name := fmt.Sprintf("fixture-installation-%d", g.issued)
 		g.tokens[name] = "fixture[bot]"
@@ -297,6 +317,14 @@ func (g *GitHub) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	repo, endpoint := strings.Join(parts[:2], "/"), parts[2]
+	if g.tags != nil && (strings.HasPrefix(endpoint, "releases") || strings.HasPrefix(endpoint, "git/ref/tags/") || endpoint == "git/refs") {
+		if repo != GitHubRepo || login != "fixture[bot]" {
+			write(403, nil)
+			return
+		}
+		g.serveRelease(w, r, endpoint, write)
+		return
+	}
 	if endpoint == "pulls" {
 		if r.Method == http.MethodGet {
 			_, head, _ := strings.Cut(r.URL.Query().Get("head"), ":")
@@ -445,4 +473,159 @@ func (g *GitHub) OpenPull(branch, login string) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.pulls[GitHubRepo] = append(g.pulls[GitHubRepo], map[string]any{"number": len(g.pulls[GitHubRepo]) + 1, "state": "open", "branch": branch, "user": map[string]string{"login": login}})
+}
+
+// Release holds the GitHub draft and its single manifest upload.
+type Release struct {
+	ID         int              `json:"id"`
+	Tag        string           `json:"tag_name"`
+	Body       string           `json:"body"`
+	Draft      bool             `json:"draft"`
+	Prerelease bool             `json:"prerelease"`
+	Latest     string           `json:"make_latest"`
+	Assets     []map[string]any `json:"assets"`
+	Manifest   string           `json:"-"`
+	SHA        string           `json:"-"`
+}
+
+func (g *GitHub) ReleaseApp(key *rsa.PublicKey) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.appKey, g.tags = key, map[string]string{}
+}
+
+func (g *GitHub) Release(tag string) Release {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, release := range g.releases {
+		if release.Tag == tag {
+			return *release
+		}
+	}
+	return Release{SHA: g.tags[tag]}
+}
+
+// EditRelease changes content on the fake host between publication attempts.
+func (g *GitHub) EditRelease(tag string, edit func(*Release)) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, release := range g.releases {
+		if release.Tag == tag {
+			edit(release)
+			g.tags[tag] = release.SHA
+			return
+		}
+	}
+	g.t.Fatalf("missing release %s", tag)
+}
+
+func (g *GitHub) serveRelease(w http.ResponseWriter, r *http.Request, endpoint string, write func(int, any)) {
+	ref := func(sha string) {
+		write(200, map[string]any{"object": map[string]string{"sha": sha, "type": "commit"}})
+	}
+	if tag, ok := strings.CutPrefix(endpoint, "git/ref/tags/"); ok && r.Method == "GET" {
+		if sha := g.tags[tag]; sha != "" {
+			ref(sha)
+		} else {
+			write(404, nil)
+		}
+		return
+	}
+	switch r.Method + " " + endpoint {
+	case "POST git/refs":
+		var in struct{ Ref, SHA string }
+		if json.NewDecoder(r.Body).Decode(&in) != nil || !strings.HasPrefix(in.Ref, "refs/tags/") {
+			write(400, nil)
+			return
+		}
+		tag := strings.TrimPrefix(in.Ref, "refs/tags/")
+		if g.tags[tag] != "" {
+			g.t.Error("duplicate tag")
+			write(422, nil)
+			return
+		}
+		g.tags[tag] = in.SHA
+		ref(in.SHA)
+		return
+	case "GET releases":
+		write(200, g.releases)
+		return
+	case "POST releases":
+		var item Release
+		if json.NewDecoder(r.Body).Decode(&item) != nil || !item.Draft || g.tags[item.Tag] == "" || item.Prerelease != strings.HasPrefix(item.Tag, "preview/") {
+			g.t.Error("invalid release draft")
+			write(400, nil)
+			return
+		}
+		for _, existing := range g.releases {
+			if existing.Tag == item.Tag {
+				g.t.Error("duplicate draft")
+				write(422, nil)
+				return
+			}
+		}
+		item.ID, item.SHA = len(g.releases)+1, g.tags[item.Tag]
+		g.releases = append(g.releases, &item)
+		write(201, item)
+		return
+	}
+	for _, item := range g.releases {
+		path := "releases/" + strconv.Itoa(item.ID)
+		asset := "releases/assets/" + strconv.Itoa(100+item.ID)
+		switch r.Method + " " + endpoint {
+		case "GET releases/tags/" + item.Tag:
+			if item.Draft {
+				write(404, nil)
+				return
+			}
+			write(200, item)
+		case "GET " + path:
+			write(200, item)
+		case "POST " + path + "/assets":
+			raw, err := io.ReadAll(r.Body)
+			if err != nil || !item.Draft || len(item.Assets) != 0 || r.URL.Query().Get("name") != "manifest.json" {
+				g.t.Error("invalid or duplicate asset upload")
+				write(422, nil)
+				return
+			}
+			file := map[string]any{"id": 100 + item.ID, "name": "manifest.json", "state": "uploaded", "digest": fmt.Sprintf("sha256:%x", sha256.Sum256(raw))}
+			item.Assets = []map[string]any{file}
+			fault := g.checks["upload_failure"]
+			delete(g.checks, "upload_failure")
+			if fault == "starter" {
+				file["state"], file["size"], file["digest"] = "starter", 0, ""
+				write(502, nil)
+				return
+			}
+			item.Manifest = string(raw)
+			if fault == "lost" {
+				panic(http.ErrAbortHandler)
+			}
+			write(201, file)
+		case "DELETE " + asset:
+			if !item.Draft || len(item.Assets) != 1 || item.Assets[0]["state"] != "starter" {
+				g.t.Error("removed a complete asset")
+				write(403, nil)
+				return
+			}
+			item.Assets = nil
+			w.WriteHeader(204)
+		case "GET " + asset:
+			_, _ = io.WriteString(w, item.Manifest)
+			if g.checks["change_after_download"] == true {
+				item.Manifest = "{}"
+			}
+		case "PATCH " + path:
+			if !item.Draft || item.Manifest == "" || json.NewDecoder(r.Body).Decode(item) != nil || item.Draft {
+				g.t.Error("invalid or duplicate publication")
+				write(422, nil)
+				return
+			}
+			write(200, item)
+		default:
+			continue
+		}
+		return
+	}
+	write(404, nil)
 }

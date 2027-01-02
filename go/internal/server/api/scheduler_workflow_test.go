@@ -384,6 +384,30 @@ func attachPatrolWorld(t *testing.T, f *servertest.Fixture, w *branviltest.World
 		"language: en\nservices:\n  ticket_service: {name: branvil}\n  code_hosting_service: {name: branvil}\n")
 }
 
+func TestPatrolRecordsFailedSelectionWhenRunHistoryIsUnreadable(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		t.Error("a failed selection started a command")
+		return wire.CommandReplyJson{}, nil
+	})
+	patrolFixture(t, f)
+	setRoutine(t, f, patrol, 1)
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/state/task-runs/broken/result.json"), "{")
+	f.RunService(t)
+	waitForScheduler(t, f, "report selection failure", func(state map[string]any) bool {
+		return state["cycle_failure_count"] == float64(1)
+	})
+	list := f.Call(t, "GET", api.Prefix+"/diagnostics/traces?source=routine&command="+patrol, nil).JSON(t)
+	traces := diagnosticRows(t, list["traces"])
+	if len(traces) != 1 || diagnosticFields(t, traces[0])["status"] != "failed" {
+		t.Fatalf("selection traces: %v", traces)
+	}
+	records := diagnosticTrace(t, f, diagnosticFields(t, traces[0])["trace_id"].(string))
+	if len(records) == 0 || records[0]["type"] != "command.started" || records[len(records)-1]["type"] != "command.failed" {
+		t.Fatalf("selection failure: %v", records)
+	}
+}
+
 func TestSchedulerReviewLimit(t *testing.T) {
 	for _, repair := range []bool{false, true} {
 		t.Run(fmt.Sprintf("repair=%t", repair), func(t *testing.T) {
@@ -394,8 +418,15 @@ func TestSchedulerReviewLimit(t *testing.T) {
 }
 
 func testReviewLimit(t *testing.T, repair bool) {
-	starts := make(patrolStarts, 1)
-	f, _ := runFixture(t, starts.guest)
+	starts := make(patrolStarts)
+	var guests atomic.Int32
+	f, _ := runFixture(t, func(ctx context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		guests.Add(1)
+		if repair {
+			return starts.guest(ctx, entry)
+		}
+		return wire.CommandReplyJson{}, nil
+	})
 	var w *branviltest.World
 	input := branvil.NewPull{Head: "fix", Title: "Review limit"}
 	if repair {
@@ -437,11 +468,20 @@ func testReviewLimit(t *testing.T, repair bool) {
 		page := must(agent.Read(t.Context(), branvil.PullRequestComments, url, nil, ""))
 		if got.Draft && len(page.Items) > 0 {
 			var comment branvil.CommentView
-			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil || !strings.Contains(string(*comment.Meta), `"reason":"review_limit"`) {
+			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil {
 				t.Fatal("no review limit notice")
 			}
+			status, ok := base.WorkflowStatusFromPayload(*comment.Meta)
+			if !ok || status.Reason() != base.ReasonReviewLimit {
+				t.Fatal("missing review limit reason")
+			}
 			wantStopComment(t, calls, comment.URL, comment.Body)
-			if len(starts) != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
+			stopScheduler(t, f, false)
+			records := diagnosticTrace(t, f, status.Fields().RunID)
+			if len(records) == 0 || records[0]["type"] != "review_limit.started" || records[len(records)-1]["type"] != "review_limit.finished" {
+				t.Fatalf("review limit trace: %v", records)
+			}
+			if guests.Load() != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
 				t.Fatal("a guest ran for the review limit")
 			}
 			return
