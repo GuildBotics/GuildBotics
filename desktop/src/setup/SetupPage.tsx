@@ -742,6 +742,7 @@ export function SetupPage({
               onSave={saveNow}
               terms={terms}
               savedChat={projectConfig.data?.services?.chat_service?.name}
+              hasProject={hasExistingProject}
             />
           ) : null}
           {activeSection === "verification" ? (
@@ -1078,6 +1079,7 @@ function IntegrationsSection({
   onSave,
   terms,
   savedChat,
+  hasProject,
 }: {
   form: ProjectForm;
   feedback?: SaveFeedback;
@@ -1086,6 +1088,7 @@ function IntegrationsSection({
   onSave: () => Promise<ConfigRevisions | null>;
   terms: ServiceTerms;
   savedChat?: string;
+  hasProject: boolean;
 }) {
   const { t } = useTranslation();
   const services = form.values.services;
@@ -1105,6 +1108,8 @@ function IntegrationsSection({
           ]}
           value={services.chat_service?.name === "slack" ? "slack" : ""}
           allowDeselect={false}
+          // Slack may be saved already. Until that is read, it cannot be chosen.
+          disabled={hasProject && !persisted}
           onChange={(name) => {
             const next = { ...services };
             if (name === "slack") {

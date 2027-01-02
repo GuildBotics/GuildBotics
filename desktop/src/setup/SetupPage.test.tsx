@@ -1,5 +1,5 @@
 import { Notifications } from "@mantine/notifications";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link } from "react-router";
 import { describe, expect, it, vi } from "vitest";
@@ -535,6 +535,22 @@ describe("SetupPage", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.click(termsButton(title)!);
     expect((await readTerms(user, title)).links).toEqual(links);
+  });
+
+  it("offers Slack once the saved settings are read, and opens no terms if it is saved", async () => {
+    const user = userEvent.setup();
+    routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
+    const release = hold(paths.project);
+    renderSetupPage("/setup?section=integrations");
+    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    await waitFor(() => expect(requests(paths.project)).toHaveLength(1));
+    await user.click(chat);
+    expect(screen.queryByRole("option", { name: "Slack" })).not.toBeInTheDocument();
+    await act(async () => release());
+
+    await waitFor(() => expect(chat).toHaveValue("Slack"));
+    await chooseSlack(user);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("opens the Slack terms again only after Slack was removed and saved", async () => {
