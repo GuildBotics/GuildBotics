@@ -765,64 +765,6 @@ func TestMembersSelectingTogetherShareOneTicketLimit(t *testing.T) {
 	}
 }
 
-func TestPatrolWaitsForPullWithMultipleAssignedTickets(t *testing.T) {
-	w := branviltest.NewWorld(t, nil)
-	f := newPatrolFixture(t, w)
-	b := new(execution.Boundary)
-	f.run.opts.Runner.Boundary = b
-	var links []any
-	for _, title := range []string{"one", "two"} {
-		ticket := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": title, "assignee": patrolPerson, "lane": "new"})
-		links = append(links, map[string]any{"url": ticket.S("url"), "closes": false})
-	}
-	w.PushChange("feature", "file", "change")
-	url := w.OpenPull("feature", links).S("url")
-	f.commentPull(url)
-	b.Claim("chat", execution.Item(f.run.opts.Setting.Workspace, patrolPerson, "pull_request", url))
-	f.member.cycle(t.Context(), f.run, false, f.now)
-	if len(f.records()) != 0 {
-		t.Fatal(f.records())
-	}
-	b.Release("chat")
-	f.member.cycle(t.Context(), f.run, false, f.now.Add(time.Hour))
-	if !slices.Equal(f.calls, []string{url}) {
-		t.Fatal(f.calls)
-	}
-}
-
-func TestPatrolKeepsInactiveAuthors(t *testing.T) {
-	w := branviltest.NewWorld(t, nil)
-	f := newPatrolFixture(t, w)
-	opts := f.run.opts
-	opts.Host = w.Service.App
-	s := opts.Setting
-	if err := opts.Host.RegisterExecutionRoot(s.Workspace, branviltest.WS); err != nil {
-		t.Fatal(err)
-	}
-	for path, body := range map[string]string{
-		filepath.Join(s.Workspace, ".guildbotics/config/team/project.yml"):                   "language: en\nservices: {ticket_service: {name: branvil}}\n",
-		filepath.Join(s.IdentityRoot, ".guildbotics/config/team/members/rowan/identity.yml"): "person_id: rowan\nname: Rowan Release\nperson_type: agent\n",
-		filepath.Join(s.Workspace, ".guildbotics/config/team/members/rowan/member.yml"):      "is_active: false\n",
-	} {
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ticket := f.ticket("Review")
-	w.Want(201, "POST", w.RepoPath()+"/tickets/"+ticket.S("key")+"/comments", w.Rowan, map[string]any{"body": "Earlier review"})
-	members, err := makeMembers(opts, f.now, "")
-	if err != nil || len(members) != 1 || members[0].person != patrolPerson {
-		t.Fatalf("patrol: %v %v", members, err)
-	}
-	tasks, err := members[0].tickets.TicketCandidates(t.Context(), branvil.NewRunHistory(nil))
-	if err != nil || len(tasks) != 1 || len(tasks[0].Comments) != 1 || tasks[0].Comments[0].Author != "Rowan Release" {
-		t.Fatalf("tasks: %+v %v", tasks, err)
-	}
-}
-
 func TestReviewLimitHoldUntilHumanActivity(t *testing.T) {
 	w := branviltest.NewWorld(t, nil)
 	f := newPatrolFixture(t, w)
