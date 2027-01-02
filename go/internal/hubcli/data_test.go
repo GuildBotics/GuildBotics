@@ -719,7 +719,15 @@ func TestHubDataMovesTheUnsentNoticesOfRepairs(t *testing.T) {
 }
 
 func TestBackupHoldsTheIdentityLockOnlyWhileCopying(t *testing.T) {
-	identity, workspace, dest := t.TempDir(), t.TempDir(), t.TempDir()
+	p := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, "{}")
+	})
+	identity, workspace, dest := t.TempDir(), t.TempDir(), filepath.Join(p.env.Home, "archive")
+	raw, err := json.Marshal([]string{workspace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(p.data, "workspaces.json"), string(raw), 0600)
 	marker := filepath.Join(".guildbotics", "config", "marker")
 	writeFixture(t, filepath.Join(identity, marker), "record", 0o600)
 	// Hold the second root so the copy cannot finish after the first root.
@@ -727,11 +735,14 @@ func TestBackupHoldsTheIdentityLockOnlyWhileCopying(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- copyLocked([]string{identity, workspace}, dest) }()
+	cmd := basetest.Command(t, "guildbotics", p.env.With(base.IdentityRootEnv, identity), "server", "hub-data", "backup", "--to", dest)
+	if err := cmd.Start(); err != nil {
+		block.Release()
+		t.Fatal(err)
+	}
 	defer func() {
 		block.Release()
-		if err := <-done; err != nil {
+		if err := cmd.Wait(); err != nil {
 			t.Error(err)
 		}
 		if held, err := base.AcquireIdentityLock(identity, 0); err != nil {
