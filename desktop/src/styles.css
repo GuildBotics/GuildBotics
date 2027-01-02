@@ -909,7 +909,7 @@ a.reference-badge:hover .mantine-Badge-label {
 /* The first column holds the mark's 22px and the row's padding. */
 .notice-list {
   column-gap: 10px;
-  grid-template-columns: 34px minmax(0, 1fr) max-content;
+  grid-template-columns: 34px max-content minmax(0, 1fr) max-content;
 }
 
 :is(.release-list, .test-failure-list, .notice-list) > [role="row"],
@@ -918,7 +918,9 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-cols,
-:is(.test-failure-list, .notice-list) > :is(.list-header, .list-row) {
+.test-failure-list > :is(.list-header, .list-row),
+.notice-list > [role="row"] {
+  display: grid;
   grid-template-columns: subgrid;
 }
 
@@ -942,13 +944,19 @@ a.reference-badge:hover .mantine-Badge-label {
   outline-offset: -2px;
 }
 
-/* Starts where the notice's title does, past the mark and the unseen dot. */
+/* Its column is as wide as the longest kind. */
+.notice-list .mantine-Badge-root {
+  max-width: none;
+}
+
+/* Starts where the notice's title does. */
 .notice-text {
   background: var(--color-bg-panel);
   border: 1px solid var(--color-border-subtle);
   border-radius: 6px;
   font-size: var(--mantine-font-size-sm);
-  margin: 0 12px 8px 57px;
+  grid-column: 3 / -1;
+  margin: 0 12px 8px 0;
   overflow-wrap: anywhere;
   padding: 10px;
   white-space: pre-wrap;
@@ -975,8 +983,7 @@ a.reference-badge:hover .mantine-Badge-label {
   inset: 0;
 }
 
-:is(.release-cols, .notice-list) button,
-.notice-list .attention-dot,
+.release-cols button,
 .release-cols a[target="_blank"],
 .release-cols .person-description,
 .release-tag-label {

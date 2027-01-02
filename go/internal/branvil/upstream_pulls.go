@@ -881,6 +881,7 @@ func (a *App) notifyUpstreamMerge(ctx context.Context, repo *Repo, number uint64
 			return err
 		}
 		if err := a.Notify(ctx, OwnerNotice{
+			Kind:      NoticeMergeReady,
 			Key:       fmt.Sprintf("merge_ready:%s:%d:%s", repo.ID, number, view.HeadSHA),
 			Workspace: workspaceOf(repo.Path),
 			Title:     base.T(lang, "integrations.branvil.api.merge_ready", "number", strconv.FormatUint(number, 10), "repo", repo.Path, "title", p.Title),

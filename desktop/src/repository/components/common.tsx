@@ -149,15 +149,35 @@ export function Notice({ children }: { children: ReactNode }) {
   );
 }
 
-/** A moment in the reader's language; `date` shows only its day. */
+/** As much of a moment as tells it apart now: the time, yesterday, the day of a year, or the years. */
+function briefly(d: Date, lang: string) {
+  const now = new Date();
+  const isDaysAgo = (days: number) =>
+    d.toDateString() ===
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - days).toDateString();
+  if (isDaysAgo(0)) return d.toLocaleTimeString(lang, { hour: "numeric", minute: "2-digit" });
+  if (isDaysAgo(1)) return new Intl.RelativeTimeFormat(lang, { numeric: "auto" }).format(-1, "day");
+  const anniversary = new Date(now.getFullYear(), d.getMonth(), d.getDate());
+  const years = now.getFullYear() - d.getFullYear() - (anniversary > now ? 1 : 0);
+  return years > 0
+    ? new Intl.RelativeTimeFormat(lang).format(-years, "year")
+    : d.toLocaleDateString(lang, { month: "numeric", day: "numeric" });
+}
+
+/**
+ * A moment in the reader's language; `date` shows only its day, and `brief` only what tells it
+ * apart now, for a narrow column of a list that shows the whole elsewhere.
+ */
 export function Time({
   value,
   date,
   timeOnly,
+  brief,
 }: {
   value: string | null | undefined;
   date?: boolean;
   timeOnly?: boolean;
+  brief?: boolean;
 }) {
   const { i18n } = useTranslation();
   const lang = i18n.language;
@@ -167,7 +187,9 @@ export function Time({
     ? d.toLocaleDateString(lang, { year: "numeric", month: "2-digit", day: "2-digit" })
     : timeOnly
       ? d.toLocaleTimeString(lang)
-      : d.toLocaleString(lang);
+      : brief
+        ? briefly(d, lang)
+        : d.toLocaleString(lang);
   return (
     <time dateTime={value} title={value}>
       {Number.isNaN(d.getTime()) ? value : shown}

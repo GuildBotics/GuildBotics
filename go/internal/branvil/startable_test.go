@@ -69,7 +69,7 @@ func TestClosingTheLastDependencyOfInteractiveWorkTellsTheOwnerOnce(t *testing.T
 	if strings.Contains(text, name(first)) {
 		t.Errorf("the notice names a dependency closed before:\n%s", text)
 	}
-	if n := sameNotice(t, w, text); !strings.Contains(n.S("title"), name(talk)) || n.S("url") != talk.S("url") {
+	if n := sameNotice(t, w, "startable", text); !strings.Contains(n.S("title"), name(talk)) || n.S("url") != talk.S("url") {
 		t.Errorf("the notice of one ticket: %v", n)
 	}
 
@@ -86,7 +86,7 @@ func TestClosingTheLastDependencyOfInteractiveWorkTellsTheOwnerOnce(t *testing.T
 	})
 	w.Want(200, "POST", landPath(w, 1)+"/merge", w.Owner, mergeInputFor(w.OK(landPath(w, 1), w.Owner)))
 	text = want(name(child), child.S("url"), name(one), name(two), name(other), other.S("url"))
-	if n := sameNotice(t, w, text); n.S("title") != "2 interactive tickets can go ahead" || n.S("url") != "" {
+	if n := sameNotice(t, w, "startable", text); n.S("title") != "2 interactive tickets can go ahead" || n.S("url") != "" {
 		t.Errorf("the notice of two tickets: %v", n)
 	}
 

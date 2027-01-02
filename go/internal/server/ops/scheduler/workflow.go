@@ -445,7 +445,11 @@ func (m *member) notify(ctx context.Context, r *running, task *branvil.Task, exe
 			body = append(body, base.T(language, key, "body", string(preview)))
 		}
 	}
-	delivered := m.tellOwner(ctx, r, mask, branvil.OwnerNotice{Title: title, URL: url, Body: strings.Join(body, "\n")})
+	kind := branvil.NoticeStopped
+	if n.reason == string(observability.Asking) {
+		kind = branvil.NoticeQuestion
+	}
+	delivered := m.tellOwner(ctx, r, mask, branvil.OwnerNotice{Kind: kind, Title: title, URL: url, Body: strings.Join(body, "\n")})
 	trace, err := observability.ResumeTrace(r.opts.Setting.Recorder.Diagnostics(r.opts.Setting.Workspace), n.source, n.id)
 	if err == nil {
 		trace.Event("work_stop.notified", map[string]any{"run_id": n.id, "reason": n.reason, "url": url, "comment_url": n.comment, "delivered": delivered})

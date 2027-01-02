@@ -131,7 +131,7 @@ func TestGitHubAutolandRetriesFailedNoticeAndSkipsManualPublication(t *testing.T
 	if calls.Load() < 2 || !w.OK("/admin/webhook", w.Owner).Null("problem") {
 		t.Fatal("the failed notice was not retried successfully")
 	}
-	if got := shownNotices(w, "acme"); len(got) != 1 || got[0].S("url") != w.OK(path, w.Mira).S("url") || got[0].S("body") != w.OK(path, w.Mira).S("upstream", "url") {
+	if got := shownNotices(w, "acme"); len(got) != 1 || got[0].S("kind") != "merge_ready" || got[0].S("url") != w.OK(path, w.Mira).S("url") || got[0].S("body") != w.OK(path, w.Mira).S("upstream", "url") {
 		t.Fatalf("a retried notice is shown as %v", got)
 	}
 	sent := calls.Load()

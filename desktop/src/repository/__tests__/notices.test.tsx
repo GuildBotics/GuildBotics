@@ -10,6 +10,7 @@ const page = (items: unknown[], next_cursor: string | null = null) =>
 const notice = (id: number, patch: Partial<Notice> = {}): Notice => ({
   id,
   hub: false,
+  kind: "question",
   title: `Notice ${id}`,
   url: "",
   body: "",
@@ -18,7 +19,10 @@ const notice = (id: number, patch: Partial<Notice> = {}): Notice => ({
 });
 
 beforeEach(installChangeSource);
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 /** The notices of a server where the owner has seen those up to `seen`, two to a page. */
 function serve(notices: Notice[], seen = 0) {
@@ -76,7 +80,7 @@ const open = async () => {
   act(() => TestChangeSource.current!.open());
 };
 
-it("lists the newest first, and opens the subject from the row and the whole text from its mark", async () => {
+it("lists the newest first, and opens the whole text with its links under the row", async () => {
   const user = userEvent.setup();
   const run = "/workspaces/acme/diagnostics?tab=executions&trace_id=run-1";
   serve(
@@ -96,21 +100,57 @@ it("lists the newest first, and opens the subject from the row and the whole tex
   await waitFor(() => expect(titles()).toEqual(["Notice 3", "Notice 2", "Notice 1"]));
   expect(screen.queryByRole("button", { name: "Load more notifications" })).toBeNull();
 
-  expect(within(await row("Notice 3")).getByRole("link")).toHaveAttribute("href", run);
-  // Without a subject there is nothing to press but the mark.
-  expect(within(await row("Notice 2")).queryByRole("link")).toBeNull();
-  expect(within(await row("Notice 1")).getByRole("link")).toHaveAttribute(
-    "href",
-    "/workspaces/acme/repos/demo/tickets/7",
-  );
-
-  await user.click(screen.getByRole("button", { name: "Whole text of “Notice 3”" }));
+  const mark = screen.getByRole("button", { name: "Whole text of “Notice 3”" });
+  await user.click(screen.getByText("Notice 3"));
+  expect(mark).toHaveAttribute("aria-expanded", "true");
   expect(window.location.pathname).toBe("/workspaces/acme/notifications");
+  expect(screen.getByRole("link", { name: window.location.origin + run })).toHaveAttribute(
+    "href",
+    run,
+  );
   const link = screen.getByRole("link", { name: "https://example.com/a" });
   expect(link).toHaveAttribute("href", "https://example.com/a");
   expect(link.parentElement!.textContent).toBe(
     `Notice 3\n${window.location.origin}${run}\nFirst line\nSee https://example.com/a, then retry.`,
   );
+  await user.click(screen.getByText("Notice 3", { selector: ".list-line" }));
+  expect(mark).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("link", { name: "https://example.com/a" })).toBeNull();
+});
+
+it("names the kind, and shortens the time by how long ago it was", async () => {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2027, 0, 2, 17, 0) });
+  const user = userEvent.setup();
+  const at = (...day: [number, number, number, number, number]) => ({
+    created_at: new Date(...day).toISOString(),
+  });
+  serve([
+    notice(6, { kind: "merge_ready", ...at(2027, 0, 2, 14, 32) }),
+    notice(5, { kind: "hub_update", hub: true, ...at(2027, 0, 1, 23, 59) }),
+    notice(4, { kind: "", ...at(2026, 11, 31, 9, 0) }),
+    notice(3, at(2026, 0, 3, 9, 0)),
+    notice(2, at(2026, 0, 2, 18, 0)),
+    notice(1, at(2025, 0, 2, 9, 0)),
+  ]);
+  await open();
+  for (const count of [4, 6]) {
+    await user.click(screen.getByRole("button", { name: "Load more notifications" }));
+    await waitFor(() => expect(titles()).toHaveLength(count));
+  }
+  const cells = (title: string) =>
+    within(screen.getByRole("row", { name: new RegExp(title) }))
+      .getAllByRole("cell")
+      .map((cell) => cell.textContent);
+  expect([6, 5, 4, 3, 2, 1].map((id) => cells(`Notice ${id}`).slice(1))).toEqual([
+    ["Ready to merge", "Notice 6", "2:32 PM"],
+    ["Hub update", "Notice 5", "yesterday"],
+    ["", "Notice 4", "12/31"],
+    ["Question", "Notice 3", "1/3"],
+    ["Question", "Notice 2", "1 year ago"],
+    ["Question", "Notice 1", "2 years ago"],
+  ]);
+  await user.click(screen.getByText("Notice 2"));
+  expect(screen.getByText("1/2/2026, 6:00:00 PM")).toBeInTheDocument();
 });
 
 it("marks the entry on another screen, and keeps the dots of the rows until the screen is left", async () => {

@@ -379,14 +379,6 @@ export function App() {
               </div>
             ) : (
               <nav className="nav" aria-label={repositoryT("nav.main")}>
-                {visibleWorkspace && hosted && (
-                  <NotificationsNavLink
-                    workspace={visibleWorkspace}
-                    to={href.notifications(visibleWorkspace)}
-                    icon={<Bell size={18} />}
-                    label={labels.notifications}
-                  />
-                )}
                 {configured || visibleWorkspace ? (
                   <>
                     <Heading order={5}>{t("app.groups.status")}</Heading>
@@ -441,6 +433,14 @@ export function App() {
                   </>
                 )}
                 <Heading order={5}>{t("app.groups.operations")}</Heading>
+                {visibleWorkspace && hosted && (
+                  <NotificationsNavLink
+                    workspace={visibleWorkspace}
+                    to={href.notifications(visibleWorkspace)}
+                    icon={<Bell size={18} />}
+                    label={labels.notifications}
+                  />
+                )}
                 <GuardedNavLink
                   to={scope + "/service"}
                   icon={<Activity size={18} />}

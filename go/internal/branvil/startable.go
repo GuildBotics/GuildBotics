@@ -98,7 +98,7 @@ func startableNotice(language string, tickets []startable) OwnerNotice {
 	name := func(t TicketRef) string { return t.Repository + "#" + t.Key + " " + t.Title }
 	first, several := tickets[0].ticket, len(tickets) > 1
 	// Dependencies are of the same workspace.
-	n := OwnerNotice{Workspace: workspaceOf(first.Repository), URL: first.URL,
+	n := OwnerNotice{Kind: NoticeStartable, Workspace: workspaceOf(first.Repository), URL: first.URL,
 		Title: base.T(language, "integrations.branvil.api.startable_one", "ticket", name(first))}
 	if several {
 		n.URL, n.Title = "", base.T(language, "integrations.branvil.api.startable_many", "count", strconv.Itoa(len(tickets)))

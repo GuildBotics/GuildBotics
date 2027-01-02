@@ -249,13 +249,13 @@ describe("workspace navigation", () => {
         .getAllByRole("link")
         .map((link) => link.textContent.trim()),
     ).toEqual([
-      "Notifications",
       "Members",
       "Machines",
       "Ticket management",
       "Timeline",
       "Repositories",
       "Notes",
+      "Notifications",
       "Automation",
       "Logs",
       "Settings",

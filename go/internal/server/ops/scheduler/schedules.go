@@ -183,6 +183,7 @@ func (m *member) notifyWorkerStop(ctx context.Context, r *running) {
 	}
 	mask, _ := r.opts.Runner.NotificationMask(r.opts.Setting, nil)
 	m.tellOwner(ctx, r, mask, branvil.OwnerNotice{
+		Kind:  branvil.NoticeAutomation,
 		Title: base.T(r.ownerLanguage(), "drivers.task_scheduler.worker_stopped", "name", m.name, "count", strconv.Itoa(int(r.settings.ErrorLimit)))})
 }
 
@@ -234,7 +235,7 @@ func (m *member) scheduledResult(ctx context.Context, r *running, name string, s
 	mask, _ := r.opts.Runner.NotificationMask(r.opts.Setting, started)
 	// False is a failure the owner has on the screen but not yet on the webhook.
 	_, kept := m.failedCommands[key]
-	m.failedCommands[key] = m.tellOwner(ctx, r, mask, branvil.OwnerNotice{
+	m.failedCommands[key] = m.tellOwner(ctx, r, mask, branvil.OwnerNotice{Kind: branvil.NoticeAutomation,
 		Key: "scheduled_failure:" + r.opts.Setting.Workspace + ":" + m.person + ":" + key, Again: !kept, Title: title, URL: link})
 }
 

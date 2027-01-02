@@ -282,6 +282,16 @@ export interface Notice {
   id: number;
   /** About the Hub rather than the workspace. */
   hub: boolean;
+  /** Empty on a notice kept before kinds were. */
+  kind:
+    | ""
+    | "question"
+    | "stopped"
+    | "merge_ready"
+    | "startable"
+    | "verification"
+    | "automation"
+    | "hub_update";
   title: string;
   /** Empty when it has no one page to open. */
   url: string;

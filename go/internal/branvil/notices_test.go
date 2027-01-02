@@ -20,8 +20,8 @@ func shownNotices(w *branviltest.World, workspace string) []branviltest.J {
 }
 
 // sameNotice is the notice of the screen whose headline, link and rest are
-// the message the webhook received, which the screen shows once.
-func sameNotice(t *testing.T, w *branviltest.World, text string) branviltest.J {
+// the message the webhook received, which the screen shows once, of the kind.
+func sameNotice(t *testing.T, w *branviltest.World, kind, text string) branviltest.J {
 	t.Helper()
 	shown := slices.DeleteFunc(shownNotices(w, "acme"), func(n branviltest.J) bool {
 		parts := slices.DeleteFunc([]string{n.S("title"), n.S("url"), n.S("body")}, func(s string) bool { return s == "" })
@@ -32,6 +32,9 @@ func sameNotice(t *testing.T, w *branviltest.World, text string) branviltest.J {
 	}
 	if title := shown[0].S("title"); title == "" || strings.Contains(title, "\n") || strings.Contains(title, "://") {
 		t.Errorf("headline %q", title)
+	}
+	if got := shown[0].S("kind"); got != kind {
+		t.Errorf("kind %q, want %q", got, kind)
 	}
 	return shown[0]
 }
@@ -141,7 +144,7 @@ func TestTheHubKeepsTheNoticesOfItsMaintenanceOnce(t *testing.T) {
 			}
 		}
 	}
-	if got := shownNotices(w, "acme"); calls.Load() != 3 || len(got) != 3 || !got[0].B("hub") ||
+	if got := shownNotices(w, "acme"); calls.Load() != 3 || len(got) != 3 || !got[0].B("hub") || got[0].S("kind") != "hub_update" ||
 		got[0].S("title") != "Updates stopped" || got[0].S("body") != "Disk is full." {
 		t.Errorf("%d sent, shown %v", calls.Load(), got)
 	}
