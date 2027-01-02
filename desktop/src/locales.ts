@@ -698,6 +698,7 @@ export const resources = {
           none: "Not used",
           chat: "Chat",
         },
+        showServiceTerms: "Show terms: {{title}}",
         title: "First setup",
         createWorkspaceFirst:
           "First create a workspace to store your project settings. Enter a name and click Create to continue setup.",
@@ -1971,6 +1972,7 @@ export const resources = {
           none: "使わない",
           chat: "チャット",
         },
+        showServiceTerms: "{{title}}の表示",
         title: "はじめに",
         createWorkspaceFirst:
           "まず、プロジェクトの設定を保存するワークスペースを作ります。名前を入力して「作成」を押すと、初期設定に進みます。",

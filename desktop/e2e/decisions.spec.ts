@@ -1,7 +1,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { readStackContext, test } from "./stack-context";
-import { expect } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+
+async function closeJevTerms(page: Page) {
+  const terms = page.getByRole("dialog", { name: "Jev terms", exact: true });
+  await terms.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(terms).toHaveCount(0);
+}
 
 // Credentials use the isolated stack's fake keychain. Assignment persistence
 // and the section save go through the real API. No model call is needed.
@@ -38,6 +44,7 @@ test("uses the common brain assignment for chat judgment and restores it after r
   const row = card;
   await row.getByRole("combobox").nth(0).click();
   await page.getByRole("option", { name: "Jev", exact: true }).click();
+  await closeJevTerms(page);
   await expect(card.getByRole("combobox")).toHaveCount(1);
   await expect(
     card.getByText("Uses jev-latest (latest official release).", { exact: true }),
@@ -109,6 +116,7 @@ for (const width of [1440, 1024]) {
       await capture("warning");
       await card.getByRole("combobox").first().click();
       await page.getByRole("option", { name: "Jev", exact: true }).click();
+      await closeJevTerms(page);
       await expect(card.getByRole("alert")).toBeVisible();
       await expect(card.getByLabel("Jev API key", { exact: true })).toBeVisible();
       await capture("failure");

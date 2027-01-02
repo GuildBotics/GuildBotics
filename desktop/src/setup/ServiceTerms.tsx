@@ -1,27 +1,28 @@
+import { Button, Modal } from "@mantine/core";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import terms from "../../../guildbotics/templates/locales/intelligences/service_terms.json";
-import { InfoCallout } from "../ui/formParts";
 import { Guidance } from "./Guidance";
 
 const apis = ["openai", "anthropic", "gemini"] as const;
 type Api = (typeof apis)[number];
-type Service = "jev" | "slack";
+/** A service with terms, as the settings name it. */
+type Service = Api | "jev" | "slack";
 type Worded = { en: string; ja: string };
-declare const __TERMS_CHECKED__: Record<Api | Service, string>;
+declare const __TERMS_CHECKED__: Record<Service, string>;
 
-export function ServiceTerms(
-  props: { service: Service } | { service: "models"; providers: (string | undefined)[] },
-) {
+const withTerms = (names: (string | undefined)[]) =>
+  ([...apis, "jev", "slack"] as const).filter((service) => names.includes(service));
+
+/** The terms of one service, or of several model APIs together. */
+function useWording(services: Service[]) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ja" ? "ja" : "en";
   const word = (text: Worded) => text[language];
-  const { service } = props;
-  const selected =
-    props.service === "models" ? apis.filter((api) => props.providers.includes(api)) : [];
-  if (service === "models" && !selected.length) return null;
+  const selected = apis.filter((api) => services.includes(api));
   const shared = terms.models;
-  const entry = terms[service];
+  const entry = terms[services.find((name) => name === "jev" || name === "slack") ?? "models"];
   const single = selected.length === 1 ? terms[selected[0]] : undefined;
   const product = single?.product ?? word(shared.product);
   const provider = single?.provider ?? word(shared.provider);
@@ -33,10 +34,7 @@ export function ServiceTerms(
       .replaceAll("{company}", space + provider + space)
       .replaceAll("{provider}", provider + space)
       .replaceAll("{recipient}", single ? provider + space : word(shared.recipient));
-  const dates =
-    service === "models"
-      ? selected.map((api) => __TERMS_CHECKED__[api])
-      : [__TERMS_CHECKED__[service]];
+  const dates = services.map((service) => __TERMS_CHECKED__[service]);
   const date =
     new Set(dates).size === 1
       ? dates[0]
@@ -50,13 +48,106 @@ export function ServiceTerms(
   basic.push(word(shared.review), render(entry.scope));
   const details = [shared.limit, ...entry.details];
   if (selected.includes("gemini")) details.push(...terms.gemini.details);
+  return {
+    // It tells which ones these are, also where the text speaks of them together.
+    title: word(entry.title).replace(
+      "{product}",
+      selected.map((api) => terms[api].product).join(" / "),
+    ),
+    basic: basic.join("\n\n"),
+    checked: word(shared.checked) + " " + date,
+    details: details.map(render).join("\n\n"),
+  };
+}
+
+function TermsDialog({
+  services,
+  opened,
+  onClose,
+}: {
+  services: Service[];
+  opened: boolean;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const { title, ...guidance } = useWording(services);
   return (
-    <InfoCallout title={render(entry.title)}>
-      <Guidance
-        basic={basic.join("\n\n")}
-        checked={word(shared.checked) + " " + date}
-        details={details.map(render).join("\n\n")}
+    <Modal
+      opened={opened}
+      onClose={onClose}
+      title={title}
+      size="xl"
+      closeButtonProps={{ "aria-label": t("setup.intelligence.environment.termsClose") }}
+    >
+      <Guidance {...guidance} />
+    </Modal>
+  );
+}
+
+/**
+ * The dialog with the terms of the services a screen chooses among. It opens by
+ * itself for a service the saved settings do not use, once until the next save.
+ */
+export function useServiceTerms() {
+  const [services, setServices] = useState<Service[]>([]);
+  const [opened, setOpened] = useState(false);
+  const shown = useRef(new Set<Service>());
+  const closed = useRef<() => void>(undefined);
+
+  /** Resolves once the dialog is closed. */
+  const show = (names: (string | undefined)[]) => {
+    const next = withTerms(names);
+    for (const service of next) shown.current.add(service);
+    setServices(next);
+    setOpened(true);
+    return new Promise<void>((resolve) => {
+      closed.current = resolve;
+    });
+  };
+  return {
+    show,
+    /** Shows the terms of a service being chosen, unless it is saved or was shown. */
+    choose: async (name: string, saved: (string | undefined)[] = []) => {
+      const unread = withTerms([name]).filter(
+        (service) => !saved.includes(service) && !shown.current.has(service),
+      );
+      if (unread.length) await show(unread);
+    },
+    /** From here on the saved settings tell what is in use. */
+    settle: () => shown.current.clear(),
+    dialog: (
+      <TermsDialog
+        services={services}
+        opened={opened}
+        onClose={() => {
+          setOpened(false);
+          closed.current?.();
+        }}
       />
-    </InfoCallout>
+    ),
+  };
+}
+
+export type ServiceTerms = ReturnType<typeof useServiceTerms>;
+
+export function ServiceTermsButton({
+  services,
+  terms: { show },
+}: {
+  services: (string | undefined)[];
+  terms: ServiceTerms;
+}) {
+  const { t } = useTranslation();
+  const { title } = useWording(withTerms(services));
+  if (!withTerms(services).length) return null;
+  return (
+    <Button
+      size="compact-xs"
+      variant="default"
+      style={{ alignSelf: "flex-start" }}
+      onClick={() => void show(services)}
+    >
+      {t("setup.showServiceTerms", { title })}
+    </Button>
   );
 }

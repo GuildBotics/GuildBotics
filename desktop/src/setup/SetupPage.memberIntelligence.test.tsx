@@ -1,4 +1,4 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 
@@ -14,16 +14,20 @@ import {
   answerOnce,
   configWriteResponse,
   environmentStatus,
+  hold,
   memberConfigDetail,
   mockSetupPageApi,
   paths,
   projectConfig,
+  readTerms,
   refusal,
   renderSetupPage,
   requests,
   routes,
+  saveSection,
   t,
   teamIntelligenceConfig,
+  termsButton,
   writes,
 } from "../test/setupPage";
 import { selectedTool } from "../test/cliTerms";
@@ -416,6 +420,145 @@ describe("IntelligenceEditor (member override)", () => {
     expect(
       writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0].model_mapping?.default,
     ).toBe("models/gemini/default.yml");
+  });
+
+  it("opens the terms of what the member's saved settings do not use", async () => {
+    routes[paths.project] = json(
+      200,
+      projectConfig({ provider_api_keys: { openai: true, gemini: true, anthropic: true } }),
+    );
+    const user = userEvent.setup();
+    await openMemberIntelligenceAdvanced(user);
+    await user.click(screen.getByRole("button", { name: "Google Gemini" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Anthropic Claude" }));
+    await readTerms(user, "Anthropic API terms");
+    await user.click(screen.getAllByRole("combobox", { name: t("setup.intelligence.engine") })[0]);
+    await user.click(await screen.findByRole("option", { name: "Jev" }));
+    await readTerms(user, "Jev terms");
+    expect(termsButton("Jev terms")).toBeVisible();
+
+    // The team's settings have the terms of what an inheriting member uses.
+    expect(termsButton("OpenAI API / Anthropic API / Gemini API terms")).toBeVisible();
+    await user.click(
+      screen.getByRole("switch", { name: t("setup.intelligence.inheritTeamDefaults") }),
+    );
+    expect(termsButton("OpenAI API / Anthropic API / Gemini API terms")).not.toBeInTheDocument();
+  });
+
+  it("reads an inheriting member's settings again after the team's default is saved", async () => {
+    let team = teamIntelligenceConfig();
+    routes[paths.intelligences] = ({ search }) => {
+      const person_id = new URLSearchParams(search).get("person_id");
+      return json(200, { ...team, person_id, inherited: Boolean(person_id) });
+    };
+    routes[paths.saveProject] = () => {
+      const path = "models/gemini/default.yml";
+      const models = [{ ...team.models[0], path, provider: "gemini" }];
+      team = teamIntelligenceConfig({ model_mapping: { default: path }, models });
+      return json(200, configWriteResponse());
+    };
+    const user = userEvent.setup();
+    const { queryClient } = renderSetupPage("/setup?section=members");
+    // What was read counts as fresh for a while, as in the app.
+    queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+    const openTab = async () => {
+      await user.click(await screen.findByRole("button", { name: /^Edit / }));
+      await user.click(
+        await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }),
+      );
+    };
+    await openTab();
+    expect(await screen.findByRole("group", { name: "OpenAI" })).toHaveClass("active");
+
+    await user.click(screen.getByRole("link", { name: t("setup.nav.project") }));
+    await saveSection(user);
+    expect(await screen.findByText(t("setup.save.saved"))).toBeVisible();
+    const release = hold(paths.intelligences);
+    await user.click(screen.getByRole("link", { name: t("setup.nav.members") }));
+    await openTab();
+    // The former default is not offered as the one in use meanwhile.
+    expect(screen.queryByRole("group", { name: "OpenAI" })).not.toBeInTheDocument();
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Google Gemini" })).toHaveClass("active"),
+    );
+    await user.click(
+      screen.getByRole("switch", { name: t("setup.intelligence.inheritTeamDefaults") }),
+    );
+    await user.click(screen.getByRole("button", { name: "OpenAI" }));
+    await readTerms(user, "OpenAI API terms");
+  });
+
+  it("reads a member's settings again when the team's are saved after it was opened", async () => {
+    let team = teamIntelligenceConfig();
+    routes[paths.intelligences] = ({ search }) => {
+      const person_id = new URLSearchParams(search).get("person_id");
+      return json(200, { ...team, person_id, inherited: Boolean(person_id) });
+    };
+    routes[paths.saveProject] = () => {
+      const path = "models/gemini/default.yml";
+      const models = [{ ...team.models[0], path, provider: "gemini" }];
+      team = teamIntelligenceConfig({ model_mapping: { default: path }, models });
+      return json(200, configWriteResponse());
+    };
+    const release = hold(paths.saveProject);
+    const user = userEvent.setup();
+    renderSetupPage("/setup?section=project");
+    await saveSection(user);
+    await user.click(screen.getByRole("link", { name: t("setup.nav.members") }));
+    await user.click(await screen.findByRole("button", { name: /^Edit / }));
+    await user.click(
+      await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }),
+    );
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "OpenAI" })).toHaveClass("active"),
+    );
+    await act(async () => release());
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Google Gemini" })).toHaveClass("active"),
+    );
+  });
+
+  it("opens the terms of the member's former provider after it inherits", async () => {
+    routes[paths.project] = json(
+      200,
+      projectConfig({ provider_api_keys: { openai: true, gemini: true, anthropic: true } }),
+    );
+    const team = teamIntelligenceConfig();
+    const path = "models/anthropic/default.yml";
+    const own = teamIntelligenceConfig({
+      person_id: "alice",
+      model_mapping: { default: path },
+      models: [{ ...team.models[0], path, provider: "anthropic" }],
+    });
+    routes[paths.intelligences] = ({ search }) =>
+      json(200, new URLSearchParams(search).get("person_id") ? own : team);
+    const user = userEvent.setup();
+    await openMemberIntelligenceAdvanced(user);
+    const inherit = screen.getByRole("switch", {
+      name: t("setup.intelligence.inheritTeamDefaults"),
+    });
+    await user.click(inherit);
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "OpenAI" })).toHaveClass("active"),
+    );
+    routes[paths.intelligences] = ({ search }) => {
+      const person_id = new URLSearchParams(search).get("person_id");
+      return json(200, { ...team, person_id, inherited: Boolean(person_id) });
+    };
+    const release = hold(paths.intelligences);
+    await user.click(screen.getByRole("button", { name: t("setup.members.saveButton") }));
+    await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
+    // Its former settings are not offered as the saved ones meanwhile.
+    await waitFor(() => expect(inherit).not.toBeInTheDocument());
+    await act(async () => release());
+    await user.click(
+      await screen.findByRole("switch", { name: t("setup.intelligence.inheritTeamDefaults") }),
+    );
+    expect(screen.getByRole("button", { name: "OpenAI" })).toHaveAttribute("aria-pressed", "true");
+    await user.click(screen.getByRole("button", { name: "Anthropic Claude" }));
+    await readTerms(user, "Anthropic API terms");
   });
 
   it("keeps the default CLI slot renderable after a simple-card switch", async () => {
