@@ -55,7 +55,7 @@ const pullNumberOf = (q: Query) => (keyOf(q)[2] === "pull" ? String(keyOf(q)[3])
  * found), `repo` repository.
  * `null` means "everything".
  */
-export function predicatesFor(event: ChangeEvent, client: QueryClient): Predicate[] | null {
+function predicatesFor(event: ChangeEvent, client: QueryClient): Predicate[] | null {
   const path = event.path;
   const id = event.id ?? "";
   // Without a path it is a notice of the Hub, which every workspace shows.

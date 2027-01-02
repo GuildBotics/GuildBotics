@@ -1,4 +1,4 @@
-// The ticket updates the relations graph's drags make (unit tested).
+// The ticket updates the relations graph's drags make.
 
 import type { TicketPatch } from "../../api/endpoints";
 import { ticketRef, type Card, type Lane } from "../../api/types";
