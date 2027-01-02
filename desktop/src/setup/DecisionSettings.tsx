@@ -8,19 +8,21 @@ import { InferenceFailureNotice, useInferenceFailures } from "./InferenceFailure
 import { Refusal } from "../repository/components/common";
 import { InfoCallout } from "../ui/formParts";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
-import { ServiceTerms } from "./ServiceTerms";
+import { type ServiceTerms, ServiceTermsButton } from "./ServiceTerms";
 
 export function DecisionSettings({
   personId,
   engine,
   apiKey,
   onApiKeyChange,
+  terms,
   children,
 }: {
   personId?: string;
   engine?: "llm" | "cli" | "jev";
   apiKey: string;
   onApiKeyChange: (value: string) => void;
+  terms: ServiceTerms;
   children?: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -40,7 +42,7 @@ export function DecisionSettings({
         {children}
         {engine === "jev" && (
           <>
-            <ServiceTerms service="jev" />
+            <ServiceTermsButton services={["jev"]} terms={terms} />
             {options.isError && <Refusal>{t("decision.failed")}</Refusal>}
             {options.data?.credential_present === false && (
               <Text size="sm">{t("decision.keyMissing")}</Text>

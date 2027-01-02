@@ -4077,7 +4077,14 @@ pre {
   .fresh-row {
     grid-template-columns: 7px minmax(0, 1fr) auto;
     grid-template-rows: 1fr;
+    padding-block: 3px;
   }
+
+  /* Three lines, with the comments, fit the height of a row. */
+  .fresh-row > a > * {
+    line-height: 1.25;
+  }
+
   .fresh-row > a {
     color: inherit;
     cursor: grab;

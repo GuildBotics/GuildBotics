@@ -9,7 +9,6 @@ import { test } from "./stack-context";
 
 test.use({
   launchOptions: { ignoreDefaultArgs: ["--hide-scrollbars"] },
-  timezoneId: "UTC",
   colorScheme: "light",
 });
 

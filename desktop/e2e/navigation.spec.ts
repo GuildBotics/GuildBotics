@@ -103,7 +103,10 @@ test("a notification stays unseen in every tab until its screen is opened", asyn
   await linked.getByRole("img", { name: "Unseen" }).hover();
   await linked.getByRole("button").click();
   await expect(linked.getByRole("button")).toHaveAttribute("aria-expanded", "true");
-  await linked.getByRole("cell").nth(2).click();
+  await linked
+    .getByRole("link", { name: `Talk ${title}` })
+    .first()
+    .click();
   await expect(page).toHaveURL(new URL(talk.url).pathname);
 });
 

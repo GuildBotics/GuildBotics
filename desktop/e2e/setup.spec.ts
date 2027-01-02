@@ -30,6 +30,11 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   const ctx = readStackContext("setup");
   const projectFile = join(ctx.workspaceDir, ".guildbotics", "config", "team", "project.yml");
   const readProject = () => JSON.parse(readFileSync(projectFile, "utf-8"));
+  const closeTerms = async (name: string) => {
+    const terms = page.getByRole("dialog", { name, exact: true });
+    await terms.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(terms).toHaveCount(0);
+  };
 
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "First setup" })).toBeVisible();
@@ -77,7 +82,12 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
 
   await test.step("5. Create the initial settings and open Service", async () => {
     await page.getByRole("button", { name: "Create initial settings" }).click();
-    await expect(page.getByText("Initial settings created")).toBeVisible();
+    await closeTerms("OpenAI API terms");
+    const created = page.getByRole("alert").filter({ hasText: "Initial settings created" });
+    await expect(created).toBeVisible();
+    // It stays until closed, over the top right corner of a dialog.
+    await created.getByRole("button").click();
+    await expect(created).toHaveCount(0);
     await expect(
       page.getByRole("navigation", { name: "Settings sections" }).locator('[aria-current="page"]'),
     ).toBeVisible();
@@ -102,6 +112,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
     await page.getByRole("link", { name: "Integrations", exact: true }).click();
     await page.getByRole("combobox", { name: "Chat", exact: true }).click();
     await page.getByRole("option", { name: "Slack", exact: true }).click();
+    await closeTerms("Slack terms");
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect
       .poll(() => readProject().services)
@@ -212,6 +223,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await page.waitForTimeout(200);
   await expect(providerOption).toBeVisible();
   await providerOption.click();
+  await closeTerms("Gemini API terms");
   await slot.getByRole("button", { name: "Customize" }).click();
   await slot.getByLabel("high thinking_budget").fill("4096");
   await slot.getByLabel("low thinking_budget").fill("0");

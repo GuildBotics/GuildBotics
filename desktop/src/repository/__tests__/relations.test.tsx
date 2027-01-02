@@ -846,6 +846,30 @@ describe("relations", () => {
     expect(freshRow("9")).toContainElement(dots()[0]!);
   });
 
+  it("lists the new tickets last created or commented on first, and tells the comments of a row", async () => {
+    const edited = { updated_at: "2026-10-30T10:00:00.000Z" };
+    fakeApi(
+      routes({
+        open: [
+          ...CARDS,
+          card("7", "new", { created_at: "2026-10-15T10:00:00.000Z", ...edited }),
+          card("6", "new", { created_at: "2026-10-16T10:00:00.000Z" }),
+          card("8", "new", {
+            created_at: "2026-10-01T10:00:00.000Z",
+            labels: ["Flaky"],
+            comment_summary: { count: 3, last_at: "2026-10-20T10:00:00.000Z" },
+          }),
+        ],
+      }),
+    );
+    await shown();
+    await toggleFresh(userEvent.setup());
+    const rows = within(freshPanel()).getAllByRole("listitem");
+    expect(rows).toEqual([freshRow("8"), freshRow("6"), freshRow("7")]);
+    expect(freshRow("8")).toHaveTextContent(/acme\/demo#8 Flaky.*Comments: 3 · Last 10\/20\/2026/);
+    for (const key of ["6", "7"]) expect(freshRow(key)).not.toHaveTextContent("Comments");
+  });
+
   it("clears the dots once the new tickets were seen on another screen", async () => {
     const open = [...CARDS, card("6", "new")];
     fakeApi(routes({ open }));

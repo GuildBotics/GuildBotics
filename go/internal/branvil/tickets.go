@@ -1979,7 +1979,17 @@ type CardView struct {
 	AwaitingStart bool          `json:"awaiting_start"`
 	Seen          bool          `json:"seen"`
 	Comments      []CommentView `json:"comments"`
-	PullRequests  []LinkedPull  `json:"pull_requests"`
+	// CommentSummary is given for an open New ticket with comments, also when
+	// the comments themselves were not asked for.
+	CommentSummary *CommentSummary `json:"comment_summary"`
+	PullRequests   []LinkedPull    `json:"pull_requests"`
+}
+
+// CommentSummary is how many comments a ticket has and when the last one was
+// written.
+type CommentSummary struct {
+	Count  int    `json:"count"`
+	LastAt string `json:"last_at"`
 }
 
 // CardQuery filters a board's cards.
@@ -2116,13 +2126,19 @@ func cardView(r *store.Reader, baseURL string, repo *Repo, t *Ticket, comments b
 		}
 		card.AwaitingStart = len(work) > 0
 	}
-	if comments {
+	summarized := t.State == "open" && t.Lane == "new"
+	if comments || summarized {
 		all, err := commentsOf(r, ticketTarget(t))
 		if err != nil {
 			return nil, err
 		}
-		for i := range all {
-			card.Comments = append(card.Comments, commentView(&all[i], ticket.URL))
+		if summarized && len(all) > 0 {
+			card.CommentSummary = &CommentSummary{len(all), all[len(all)-1].CreatedAt}
+		}
+		if comments {
+			for i := range all {
+				card.Comments = append(card.Comments, commentView(&all[i], ticket.URL))
+			}
 		}
 	}
 	card.PullRequests, err = linkedPulls(r, baseURL, t, false)

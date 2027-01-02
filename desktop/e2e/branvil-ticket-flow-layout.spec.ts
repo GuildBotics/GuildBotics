@@ -145,7 +145,8 @@ async function fixture(
       url: origin + repoPage + "/tickets/" + (i + 6),
       lane: "new",
       title: i ? title.repeat(3) : "検索結果を保存する",
-      labels: ["UI"],
+      labels: i % 3 === 1 ? ["UI", "不具合", "検索", "アクセシビリティ", "後回し"] : ["UI"],
+      comment_summary: i % 3 === 1 ? { count: 12, last_at: at } : null,
     });
   }
   const repo = { path: repository, labels: ["UI"], upstream: null, default_branch: "main" };
@@ -458,6 +459,17 @@ for (const width of [1440, 1024]) {
     const rows = panel.getByRole("listitem");
     await expect(rows).toHaveCount(30);
     await screenshot(page, "many", width);
+    // A row with comments is as high as one without, and shows all of their count and date.
+    const heights = await rows.evaluateAll((all) => all.map((row) => row.clientHeight));
+    expect(new Set(heights.slice(1)).size).toBe(1);
+    const comments = rows.nth(1).getByText("コメント 12 件 · 最終 2026/11/06");
+    await expect(comments).toBeVisible();
+    expect(
+      await comments.evaluate((el) => {
+        const row = el.closest("li")!;
+        return el.scrollWidth <= el.clientWidth && row.scrollHeight <= row.clientHeight;
+      }),
+    ).toBe(true);
     await rows.last().scrollIntoViewIfNeeded();
     const add = panel.getByRole("button", { name: "チケットを追加" });
     await expect(add).toBeInViewport();

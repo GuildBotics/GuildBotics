@@ -102,10 +102,10 @@ func (a *App) TestRoutes() []Route {
 			q := TicketQuery{Q: r.get("q"), State: r.get("state"), Lane: r.get("lane"), Assignee: r.get("assignee"), Label: r.get("label")}
 			return a.listTickets(r.caller, r.path("repo"), q, page)
 		})},
-		{"GET", "/repos/{repo}/tickets/{number}/attachments", member, ok(func(r *request) (Page[TicketAttachment], error) {
+		{"GET", "/repos/{repo}/tickets/{number}/attachments", member, ok(func(r *request) (Page[ReferencedAttachment], error) {
 			page, err := r.paged("ticket-attachments", fold(r.path("repo")), r.path("number"))
 			if err != nil {
-				return Page[TicketAttachment]{}, err
+				return Page[ReferencedAttachment]{}, err
 			}
 			return a.ticketAttachments(r.caller, r.path("repo"), r.path("number"), page)
 		})},

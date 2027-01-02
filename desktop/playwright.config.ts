@@ -103,6 +103,8 @@ export default defineConfig({
   use: {
     headless: true,
     locale: "en-US",
+    // Screens show local dates: specs read the same ones on any machine.
+    timezoneId: "UTC",
     trace: "retain-on-failure",
   },
   projects: STACKS.map(({ name, testMatch, backendPort }) => ({
