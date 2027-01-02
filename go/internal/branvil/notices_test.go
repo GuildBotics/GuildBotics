@@ -1,12 +1,14 @@
 package branvil_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
@@ -142,5 +144,58 @@ func TestTheHubKeepsTheNoticesOfItsMaintenanceOnce(t *testing.T) {
 	if got := shownNotices(w, "acme"); calls.Load() != 3 || len(got) != 3 || !got[0].B("hub") ||
 		got[0].S("title") != "Updates stopped" || got[0].S("body") != "Disk is full." {
 		t.Errorf("%d sent, shown %v", calls.Load(), got)
+	}
+}
+
+// A caller that went away asks again while the webhook has yet to answer: the
+// Hub sends the notice again only if the webhook refuses it.
+func TestTheHubDecidesOnARepeatedNoticeOnceTheWebhookAnswered(t *testing.T) {
+	t.Parallel()
+	for _, status := range []int{200, 500} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			t.Parallel()
+			w := branviltest.NewWorld(t, nil)
+			arrived, answer := make(chan struct{}, 2), make(chan int, 2)
+			hook := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
+				arrived <- struct{}{}
+				if status, open := <-answer; open {
+					out.WriteHeader(status)
+				}
+			}))
+			defer hook.Close()
+			defer close(answer)
+			setGitHubWebhook(w, hook)
+			request := func(ctx context.Context) <-chan error {
+				done := make(chan error, 1)
+				go func() {
+					done <- branvil.RequestNotice(ctx, w.URL, w.Owner, "stopped", "Updates stopped", false)
+				}()
+				return done
+			}
+			ctx, leave := context.WithCancel(t.Context())
+			first := request(ctx)
+			<-arrived
+			leave()
+			if err := <-first; err == nil {
+				t.Fatal("the caller did not go away")
+			}
+			second := request(t.Context())
+			select {
+			case <-arrived:
+				t.Fatal("sent again before the webhook answered")
+			case <-time.After(200 * time.Millisecond):
+			}
+			answer <- status
+			answer <- 200
+			if err := <-second; err != nil {
+				t.Fatal(err)
+			}
+			if again := len(arrived) == 1; again != (status != 200) {
+				t.Errorf("sent again: %v", again)
+			}
+			if got := shownNotices(w, "acme"); len(got) != 1 {
+				t.Errorf("shown %v", got)
+			}
+		})
 	}
 }

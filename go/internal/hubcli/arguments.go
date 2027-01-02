@@ -62,8 +62,8 @@ type serverArguments struct {
 	} `cmd:"" hidden:""`
 	WindowsReleaseKey *struct{} `cmd:"" hidden:""`
 	HubNotify         *struct {
-		Key  string `required:""`
-		Sent bool
+		Key         string `required:""`
+		Sent, Asked bool
 	} `cmd:"" hidden:""`
 	HubMigration  *struct{} `cmd:"" hidden:""`
 	HubAutoUpdate *struct {

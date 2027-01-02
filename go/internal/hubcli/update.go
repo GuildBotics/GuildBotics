@@ -40,6 +40,8 @@ type updateState struct {
 	Failure  *base.HubUpdateStatus `json:"update_failure,omitzero"`
 	Cleanup  *updateCleanup        `json:"snapshotCleanup,omitzero"`
 	Pending  map[string]string     `json:"pendingNotices,omitempty"`
+	// Asked are the pending notices that the Hub may have sent already.
+	Asked map[string]bool `json:"askedNotices,omitempty"`
 	// Unstored are the notices that were delivered while no Hub ran to keep them.
 	Unstored map[string]string  `json:"unstoredNotices,omitempty"`
 	Notified []string           `json:"notified,omitempty"`
@@ -398,14 +400,29 @@ func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key s
 }
 
 func (h *hubUpdater) deliver(ctx context.Context, key, message string) {
-	stored, err := h.hubNotify(ctx, key, message)
+	var options []string
+	if h.state.Asked[key] {
+		options = []string{"--asked"}
+	} else {
+		// Recorded first, in case this process ends before the answer.
+		if h.state.Asked == nil {
+			h.state.Asked = make(map[string]bool)
+		}
+		h.state.Asked[key] = true
+		h.persist()
+	}
+	result, err := h.hubNotify(ctx, key, message, options...)
+	if !result.Asked {
+		delete(h.state.Asked, key)
+	}
 	if err != nil {
 		fmt.Fprintln(h.stderr, err)
+		h.persist()
 		return
 	}
 	h.state.Notified = append(h.state.Notified, key)
 	delete(h.state.Pending, key)
-	if !stored {
+	if !result.Stored {
 		if h.state.Unstored == nil {
 			h.state.Unstored = make(map[string]string)
 		}
@@ -414,17 +431,18 @@ func (h *hubUpdater) deliver(ctx context.Context, key, message string) {
 	h.persist()
 }
 
-// hubNotify reports whether the Hub kept the notice.
-func (h *hubUpdater) hubNotify(ctx context.Context, key, message string, options ...string) (bool, error) {
+// hubNotify reports what became of the notice. Of a command that ended without
+// saying so, the Hub may have sent it.
+func (h *hubUpdater) hubNotify(ctx context.Context, key, message string, options ...string) (hubNotifyResult, error) {
 	output, err := h.command(ctx, h.current, message, "", append([]string{"server", "hub-notify", "--key", key}, options...)...)
-	if err != nil {
-		return false, err
-	}
 	var result hubNotifyResult
-	if err := json.Unmarshal([]byte(output), &result); err != nil {
-		return false, base.ResponseDecodeError("", "GuildBotics server hub-notify", err)
+	if decodeErr := json.Unmarshal([]byte(output), &result); decodeErr != nil {
+		if err == nil {
+			err = base.ResponseDecodeError("", "GuildBotics server hub-notify", decodeErr)
+		}
+		return hubNotifyResult{Asked: true}, err
 	}
-	return result.Stored, nil
+	return result, err
 }
 
 // storeDelivered has the Hub, once it runs, keep what the webhook has already.

@@ -567,6 +567,36 @@ func TestHubScriptReportsAnInterruptedAttemptAndRetriesUnsentNotices(t *testing.
 	}
 }
 
+// The Hub may have sent a notice whose delivery ended without an answer, so a
+// stopped Hub leaves it waiting, also for the next process of the updater.
+func TestHubScriptKeepsANoticeOfUnknownDeliveryForTheHub(t *testing.T) {
+	h := newScriptHub(t)
+	h.operation("install", true)
+	h.remote()
+	target := h.commit("new", 10)
+	h.git("push", "origin", "main")
+	h.releases()
+	writeFixture(t, filepath.Join(h.state, "auto-update.json"),
+		`{"attempt":"`+target+`","result":"updating"}`, 0o600)
+	h.write("lose-notify", "")
+	h.operation("auto-once", true)
+	h.remove("lose-notify")
+	h.write("hub-stopped", "")
+	h.operation("auto-once", true)
+	if state := h.updateState(); len(state.Pending) != 1 || len(state.Asked) != 1 {
+		t.Fatalf("notice did not wait for the Hub: %+v", state)
+	}
+	requireHubFile(t, filepath.Join(h.root, "notifications"), false)
+	h.remove("hub-stopped")
+	h.operation("auto-once", true)
+	if state := h.updateState(); len(state.Pending) != 0 || len(state.Asked) != 0 || len(state.Unstored) != 0 {
+		t.Fatalf("notice not handed to the Hub: %+v", state)
+	}
+	if got := h.read("notifications"); strings.Count(got, "Previous automatic attempt ended without an outcome") != 1 {
+		t.Fatalf("notifications: %s", got)
+	}
+}
+
 func TestHubScriptIgnoresPriorAttemptsSupersededByAManualActivation(t *testing.T) {
 	for _, known := range []bool{true, false} {
 		t.Run(strconv.FormatBool(known), func(t *testing.T) {

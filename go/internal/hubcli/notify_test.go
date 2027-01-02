@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -47,7 +48,13 @@ func TestHubNotifyReachesTheOwnerWithAndWithoutTheHub(t *testing.T) {
 	t.Setenv("GUILDBOTICS_CODE_HOST_DATA_DIR", w.Data)
 
 	var calls atomic.Int32
-	hook := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls.Add(1) }))
+	var refuse atomic.Bool
+	hook := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		if refuse.Load() {
+			out.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
 	defer hook.Close()
 	keys := &relocationKeys{}
 	vault := branvilvault.New(identity, filepath.Dir(p.data), keys)
@@ -56,16 +63,17 @@ func TestHubNotifyReachesTheOwnerWithAndWithoutTheHub(t *testing.T) {
 	}
 	w.Want(200, "PUT", "/admin/webhook", w.Owner, map[string]any{"url": hook.URL})
 
-	notify := func(key string, sent bool) (hubNotifyResult, error) {
+	notify := func(key string, sent bool, asked ...bool) (hubNotifyResult, error) {
 		t.Helper()
 		var out bytes.Buffer
 		entry := cliEntry{language: "en", stdin: strings.NewReader("Updates stopped\nDisk is full."), stdout: &out,
 			keys: func(string, string) config.Keychain { return keys }}
 		var result hubNotifyResult
-		if err := entry.hubNotify(t.Context(), key, sent); err != nil {
-			return result, err
+		err := entry.hubNotify(t.Context(), key, sent, slices.Contains(asked, true))
+		if err := json.Unmarshal(out.Bytes(), &result); err != nil {
+			t.Fatal(err)
 		}
-		return result, json.Unmarshal(out.Bytes(), &result)
+		return result, err
 	}
 	unseen := func(want float64) {
 		t.Helper()
@@ -87,11 +95,16 @@ func TestHubNotifyReachesTheOwnerWithAndWithoutTheHub(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lock, err := protocol.HoldLock(p.data, port, "en")
-	if err != nil {
-		t.Fatal(err)
+	hold := func() *base.FileLock {
+		t.Helper()
+		lock, err := protocol.HoldLock(p.data, port, "en")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lock
 	}
-	defer lock.Release()
+	lock := hold()
+	defer func() { lock.Release() }()
 	for range 2 {
 		if result, err := notify("down", true); err != nil || !result.Stored || calls.Load() != 1 {
 			t.Fatalf("with the Hub again: %+v %v, %d sent", result, err, calls.Load())
@@ -113,4 +126,26 @@ func TestHubNotifyReachesTheOwnerWithAndWithoutTheHub(t *testing.T) {
 		t.Fatalf("asked again: %+v %v, %d sent", result, err, calls.Load())
 	}
 	unseen(3)
+
+	// A stopped Hub cannot tell either, so the webhook has to wait for it.
+	lost.Store(true)
+	if result, err := notify("lost answer, then stopped", false); err == nil || !result.Asked || calls.Load() != 4 {
+		t.Fatalf("without the Hub's answer: %+v %v, %d sent", result, err, calls.Load())
+	}
+	lost.Store(false)
+	lock.Release()
+	if result, err := notify("lost answer, then stopped", false, true); err == nil || !result.Asked || calls.Load() != 4 {
+		t.Fatalf("asked while the Hub is stopped: %+v %v, %d sent", result, err, calls.Load())
+	}
+	lock = hold()
+	if result, err := notify("lost answer, then stopped", false, true); err != nil || !result.Stored || result.Asked || calls.Load() != 4 {
+		t.Fatalf("asked with the Hub again: %+v %v, %d sent", result, err, calls.Load())
+	}
+	unseen(4)
+
+	// The webhook lacks what it refused, which needs no Hub to send again.
+	refuse.Store(true)
+	if result, err := notify("refused", false, true); err == nil || result.Asked || calls.Load() != 5 {
+		t.Fatalf("refused: %+v %v, %d sent", result, err, calls.Load())
+	}
 }

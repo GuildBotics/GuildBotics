@@ -208,8 +208,9 @@ func RequestBackup(ctx context.Context, hub, token, dest string, withoutCI, link
 
 // RequestNotice hands the live Hub a notice about itself, whose first line is
 // the title, to keep and to send to the webhook unless that has it already.
-// It fails with ErrHubUnavailable when the Hub did not take it. After any other
-// failure the Hub may have sent it, so only the Hub may be asked again.
+// It fails with ErrHubUnavailable when the Hub did not take it, and with a
+// WebhookProblem when the webhook did not. After any other failure the Hub may
+// have sent it, so only the Hub may be asked again.
 func RequestNotice(ctx context.Context, hub, token, key, message string, sent bool) error {
 	title, body, _ := strings.Cut(message, "\n")
 	// Longer than the Hub itself waits for the webhook.
@@ -223,10 +224,15 @@ func RequestNotice(ctx context.Context, hub, token, key, message string, sent bo
 		return base.ResponseDecodeError("", "Hub POST /admin/notices", err)
 	}
 	if result.Problem != "" {
-		return errors.New(result.Problem)
+		return WebhookProblem(result.Problem)
 	}
 	return nil
 }
+
+// WebhookProblem is why the webhook did not get a notice that the Hub keeps.
+type WebhookProblem string
+
+func (p WebhookProblem) Error() string { return string(p) }
 
 // HubNotify sends a notice, while there is no live Hub to keep it, using the
 // same scoped webhook as the code host.

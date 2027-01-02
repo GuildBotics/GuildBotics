@@ -294,11 +294,20 @@ case "$name" in
                 if [ -f "$FAKE_ROOT/block-go-intent-save" ]; then
                     rmdir "$HOME/Library/Application Support/GuildBotics/Hub/auto-update.json" 2>/dev/null || :
                 fi
-                [ ! -f "$FAKE_ROOT/fail-notify" ] || exit 1
+                if [ "${5:-}" = --asked ]; then asked=true; else asked=false; fi
+                # The Hub refuses the notice, or ends before it answers.
+                if [ -f "$FAKE_ROOT/fail-notify" ]; then
+                    printf '{"sent":false,"stored":false,"asked":%s}\n' "$asked"
+                    exit 1
+                fi
+                [ ! -f "$FAKE_ROOT/lose-notify" ] || exit 1
                 printf '%s\n' "${GUILDBOTICS_IDENTITY_ROOT:-}" >"$FAKE_ROOT/notify-identity-root"
                 stored=true
                 if [ -f "$FAKE_ROOT/hub-stopped" ]; then
-                    [ "${5:-}" != --sent ] || exit 1
+                    if [ -n "${5:-}" ]; then
+                        printf '{"sent":false,"stored":false,"asked":%s}\n' "$asked"
+                        exit 1
+                    fi
                     stored=false
                 fi
                 if [ "${5:-}" = --sent ]; then into=stored-notices; else into=notifications; fi

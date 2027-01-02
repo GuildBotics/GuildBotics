@@ -124,9 +124,17 @@ func markNoticeSent(w *store.Writer, n notice) error {
 
 // deliverNotice sends a kept notice to the webhook and records that it has it.
 func (a *App) deliverNotice(ctx context.Context, n *notice) error {
-	if err := a.sendWebhook(ctx, noticeMessage(n.Title, n.URL, n.Body)); err != nil || !n.Unsent {
+	if err := a.sendNotice(ctx, n); err != nil || !n.Unsent {
 		return err
 	}
+	return a.recordSent(n)
+}
+
+func (a *App) sendNotice(ctx context.Context, n *notice) error {
+	return a.sendWebhook(ctx, noticeMessage(n.Title, n.URL, n.Body))
+}
+
+func (a *App) recordSent(n *notice) error {
 	return a.Store.Write(func(w *store.Writer) error { return markNoticeSent(w, *n) })
 }
 
@@ -310,17 +318,23 @@ func (a *App) takeHubNotice(ctx context.Context, c *caller, input hubNotice) (hu
 		return hubNoticeResult{}, err
 	}
 	var result hubNoticeResult
+	unlock, err := a.hubNotices.lock(ctx, input.Key)
+	if err != nil {
+		return result, err
+	}
+	defer unlock()
 	// Neither a caller that goes away nor a stopping Hub leaves a delivery
 	// unrecorded, which would be repeated.
-	err := a.Finish(ctx, func(ctx context.Context) error {
+	err = a.Finish(ctx, func(ctx context.Context) error {
 		unsent, err := a.keepNotice(OwnerNotice{Key: input.Key, Title: input.Title, Body: input.Body}, true, input.Sent)
 		if err != nil || unsent == nil {
 			return err
 		}
-		if err := a.deliverNotice(ctx, unsent); err != nil {
+		if err := a.sendNotice(ctx, unsent); err != nil {
 			result.Problem = err.Error()
+			return nil
 		}
-		return nil
+		return a.recordSent(unsent)
 	})
 	return result, err
 }
