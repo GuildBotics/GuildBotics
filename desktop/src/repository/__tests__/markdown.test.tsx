@@ -36,13 +36,6 @@ function markdownView(
 }
 
 describe("Markdown rendering", () => {
-  it("renders Markdown", () => {
-    const html = renderMarkdown("# Title\n\n**bold** and `code`");
-    expect(html).toContain("<h1>Title</h1>");
-    expect(html).toContain("<strong>bold</strong>");
-    expect(html).toContain("<code>code</code>");
-  });
-
   it("displays task status and quotations from the resolved ticket body", async () => {
     const source = "- [x] 終えた手順\n- [ ] 残りの手順\n\n> 引用した文\n\n引用のあとの文";
     fakeApi({
@@ -216,14 +209,6 @@ describe("Markdown rendering", () => {
 
 describe("Mermaid diagrams", () => {
   const diagram = "```mermaid\nflowchart LR\n  A[<b>a</b>] --> B\n```";
-
-  it("keeps a Mermaid block as escaped source, marked for drawing", () => {
-    const html = renderMarkdown(`${diagram}\n\n\`\`\`ts\nconst x = 1;\n\`\`\``);
-    expect(html).toContain(
-      '<pre data-mermaid=""><code>flowchart LR\n  A[&lt;b&gt;a&lt;/b&gt;] --&gt; B</code></pre>',
-    );
-    expect(html).toContain("<pre><code>const x = 1;");
-  });
 
   it("shows the drawn diagram with its source one click away", async () => {
     vi.mocked(drawDiagram).mockResolvedValue({

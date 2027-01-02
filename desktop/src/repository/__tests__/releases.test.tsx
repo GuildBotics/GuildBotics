@@ -1,8 +1,8 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
 import type { Releases, VerificationCommit } from "../api/types";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, renderAppWithEvents, SESSION } from "../test/fakeApi";
 import { choose } from "../test/mantine";
 
 const NEWEST = "d".repeat(40);
@@ -65,6 +65,79 @@ const releaseButton = (title: string) => {
   const row = within(list).getByText(title).closest('[role="row"]')! as HTMLElement;
   return within(row).queryByRole("button", { name: /^(Release|リリースする)$/ });
 };
+
+it("moves a commit out of the candidates when another screen releases it", async () => {
+  const fake = fakeApi({
+    ...shell,
+    "GET /api/v1/repos/acme/demo/releases": [
+      json(200, releases()),
+      json(
+        200,
+        releases({
+          points: [],
+          releases: [
+            {
+              name: "release/2026-11-26-1",
+              sha: NEWEST,
+              title: "Released",
+              author: "Test",
+              authored_at: "2026-11-26",
+            },
+          ],
+        }),
+      ),
+    ],
+    "GET /api/v1/repos/acme/demo/verification/commits": [
+      page([commit(NEWEST, "Newest")]),
+      page([]),
+    ],
+  });
+  const notify = renderAppWithEvents("/workspaces/acme/repos/demo/releases");
+  await screen.findByText("Newest");
+  notify({ kind: "release", path: "acme/demo" });
+  await screen.findByText("Released");
+  await waitFor(() => expect(screen.queryByText("Newest")).not.toBeInTheDocument());
+  expect(fake.calls("GET", "/api/v1/repos/acme/demo/releases")).toHaveLength(2);
+});
+
+it("refreshes commit checks without reloading the commit, even during the first read", async () => {
+  const path = `/api/v1/repos/acme/demo/commits/${POINT}`;
+  let answer!: (value: ReturnType<typeof json>) => void;
+  const checks = (mark: string) =>
+    json(200, {
+      sha: POINT,
+      checks: [],
+      checks_expected: true,
+      run_registered: false,
+      verification: { mark: null, covered_by: { sha: NEWEST, mark } },
+    });
+  const fake = fakeApi({
+    ...shell,
+    [`GET ${path}`]: json(200, { ...commit(POINT, "Covered"), message: "Covered", parents: [] }),
+    [`GET ${path}/checks`]: [
+      () =>
+        new Promise<ReturnType<typeof json>>((resolve) => {
+          answer = resolve;
+        }),
+      checks("verifying"),
+      checks("verified"),
+      checks("failed"),
+    ],
+  });
+  const notify = renderAppWithEvents(`/workspaces/acme/repos/demo/commits/${POINT}`, "ja");
+  await waitFor(() => expect(fake.calls("GET", `${path}/checks`)).toHaveLength(1));
+  notify({ kind: "check", path: "acme/demo", id: NEWEST });
+  await act(async () =>
+    answer(json(200, { sha: POINT, checks: [], verification: { mark: "waiting" } })),
+  );
+  const region = within(await screen.findByRole("region", { name: "チェック" }));
+  await region.findByText("確認中");
+  notify({ kind: "verification", path: "acme/demo" });
+  await region.findByText("確認済み");
+  notify({ kind: "repo", path: "acme/demo" });
+  await region.findByText("失敗");
+  expect(fake.calls("GET", path)).toHaveLength(1);
+});
 
 describe("releases page", () => {
   it.each([

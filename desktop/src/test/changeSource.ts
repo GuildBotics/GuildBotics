@@ -35,13 +35,14 @@ export class TestChangeSource extends EventTarget {
 export function installChangeSource() {
   TestChangeSource.current = undefined;
   vi.stubGlobal("EventSource", TestChangeSource);
+  const locks = {
+    request: async (_name: string, _options: unknown, granted: () => Promise<void>) => granted(),
+  };
+  // Navigator getters require the original instance as their receiver.
   vi.stubGlobal(
     "navigator",
-    Object.assign(Object.create(navigator), {
-      locks: {
-        request: async (_name: string, _options: unknown, granted: () => Promise<void>) =>
-          granted(),
-      },
+    new Proxy(navigator, {
+      get: (target, key) => (key === "locks" ? locks : Reflect.get(target, key)),
     }),
   );
 }

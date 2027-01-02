@@ -34,7 +34,7 @@ import { StateBadge } from "../../components/common";
 import { useChecks } from "../../query/hooks";
 import { baseFailureForPull, BaseFailureDetails } from "./Checks";
 
-export type CheckState =
+type CheckState =
   | "checking"
   | "check.missing"
   | "check.running"
@@ -46,7 +46,7 @@ const satisfied = (state: CheckState) =>
   state === "check.success" || state === "check.pathsSkipped" || state === "check.postMergeSkipped";
 
 /** Each required check on this head, as check_landable reads it: real success or a service path selection. */
-export function useRequiredChecks(
+function useRequiredChecks(
   pull: PullRequest,
   required: string[],
   load = true,
@@ -73,9 +73,9 @@ export function useRequiredChecks(
   });
 }
 
-export type Stop = "conditions" | "host" | "merge" | "base";
-export type Mark = "now" | "turn" | "failed";
-export function whereabouts(
+type Stop = "conditions" | "host" | "merge" | "base";
+type Mark = "now" | "turn" | "failed";
+function whereabouts(
   pull: PullRequest,
   repo: Repository,
   personNeeded: boolean,

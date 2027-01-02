@@ -132,7 +132,7 @@ describe("pull request pagination", () => {
           landing: null,
         }));
         demo[30] = { ...demo[30]!, title: "Needle" };
-        fakeApi({
+        const fake = fakeApi({
           ...shell,
           "GET /api/v1/repos": page([repository("acme/demo")]),
           "GET /api/v1/repos/acme/demo/pulls": (req) => {
@@ -167,6 +167,13 @@ describe("pull request pagination", () => {
           }),
         );
         await screen.findByText("Needle");
+        const next = fake.calls("GET", "/api/v1/repos/acme/demo/pulls").at(-1)!;
+        expect(Object.fromEntries(new URLSearchParams(next.search))).toMatchObject({
+          state,
+          sort: "readiness",
+          cursor: "older",
+          limit: "30",
+        });
         expect(search).toHaveValue("Needle");
         expect(screen.queryByText(partial)).not.toBeInTheDocument();
         await user.clear(search);

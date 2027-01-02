@@ -1,7 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, renderAppWithEvents, SESSION } from "../test/fakeApi";
 import { choose } from "../test/mantine";
 import { applyChange, LOST_AFTER_MS } from "../query/events";
 import { landing, pull } from "./fixtures";
@@ -1090,6 +1090,57 @@ describe("pages", () => {
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo");
     await user.click(within(row).getByText("Fix login"));
     expect(window.location.pathname).toBe("/workspaces/acme/repos/demo/pulls/3");
+  });
+
+  it("summarizes reviewers on a closed PR and follows the server's outdated flag", async () => {
+    const pr = pull({
+      state: "closed",
+      landing: null,
+      review_states: [
+        { member: "pat", requested: false, verdict: "approve", outdated: false },
+        { member: "lee", requested: false, verdict: "request_changes", outdated: false },
+        { member: "tay", requested: false, verdict: "comment", outdated: true },
+        { member: "kim", requested: true, verdict: "approve", outdated: true },
+        { member: "sam", requested: true, verdict: null, outdated: false },
+      ],
+    });
+    const updated = { ...pr, head_sha: "d".repeat(40), title: "New revision" };
+    const fake = fakeApi({
+      ...SHELL,
+      "GET /api/v1/repos": page([repo("acme/demo")]),
+      "GET /api/v1/repos/acme/demo/pulls": [
+        page([]),
+        page([pr]),
+        page([updated]),
+        page([
+          {
+            ...updated,
+            review_states: [
+              { ...pr.review_states[0]!, outdated: true },
+              ...pr.review_states.slice(1),
+            ],
+          },
+        ]),
+      ],
+    });
+    const notify = renderAppWithEvents("/workspaces/acme/repos/demo");
+    await screen.findByText("No open pull requests.");
+    await choose(userEvent.setup(), "State", "State: Closed");
+    const row = within(await screen.findByRole("row", { name: "acme/demo !3 Fix login" }));
+    expect(row.getByRole("img", { name: "pat · Approved" })).toHaveAttribute("tabindex", "0");
+    expect(row.getByRole("img", { name: "lee · Changes requested" })).toBeVisible();
+    expect(row.getByRole("img", { name: "tay · Commented (older revision)" })).toBeVisible();
+    expect(
+      row.getByRole("img", { name: "kim · Requested again, sam · Requested" }),
+    ).toHaveTextContent("+2");
+    expect(row.queryByRole("button")).not.toBeInTheDocument();
+    expect(row.queryByRole("link")).not.toBeInTheDocument();
+    notify({ kind: "upstream", path: "acme/demo" });
+    await row.findByText("New revision");
+    expect(row.getByRole("img", { name: "pat · Approved" })).toBeVisible();
+    notify({ kind: "pull", path: "acme/demo", id: "3" });
+    expect(await row.findByRole("img", { name: "pat · Approved (older revision)" })).toBeVisible();
+    expect(fake.calls("GET", "/api/v1/repos/acme/demo/pulls/3/activity")).toHaveLength(0);
   });
 
   it("warns only when CI cannot run or an upstream cannot be followed, and a dismissed warning stays away", async () => {

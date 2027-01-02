@@ -3,7 +3,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { dictionaries } from "../test/words";
-import { apiError, fakeApi, json, renderApp, SESSION } from "../test/fakeApi";
+import { apiError, fakeApi, json, renderApp, renderAppWithEvents, SESSION } from "../test/fakeApi";
 import { fill } from "../../test/fill";
 import { choose, pickFromMenu } from "../test/mantine";
 import { ticketNamed } from "../views/ticket/Relations";
@@ -47,6 +47,44 @@ describe("ticket view", () => {
     await screen.findByText("Title of 1");
     expect(screen.queryByText("修復") !== null).toBe(repair);
   });
+  it("refreshes ticket details and linked PRs only on relevant changes", async () => {
+    const fake = fakeApi(
+      ticketRoutes({
+        [`GET ${TICKET}`]: [
+          json(200, card("1", "ready")),
+          json(200, card("1", "ready", { title: "New title" })),
+        ],
+        [`GET ${TICKET}/pulls`]: [
+          EMPTY,
+          EMPTY,
+          json(200, {
+            items: [
+              {
+                url: `${window.location.origin}/workspaces/acme/repos/web/pulls/3`,
+                label: "!3",
+                title: "Fix login",
+                state: "open",
+                merged: false,
+              },
+            ],
+            next_cursor: null,
+          }),
+        ],
+      }),
+    );
+    const notify = renderAppWithEvents("/workspaces/acme/repos/demo/tickets/1");
+    await screen.findByText("Title of 1");
+    notify({ kind: "ticket", path: "acme/demo", id: "2" });
+    notify({ kind: "repo", path: "acme/demo" });
+    expect(fake.calls("GET", TICKET)).toHaveLength(1);
+    notify({ kind: "ticket", path: "ACME/Demo", id: "1" });
+    await screen.findByText("New title");
+    expect(fake.calls("GET", `${TICKET}/comments`)).toHaveLength(2);
+    notify({ kind: "pull", path: "acme/web", id: "3" });
+    expect(await screen.findByText("acme/web !3 Fix login")).toBeVisible();
+    expect(fake.calls("GET", TICKET)).toHaveLength(2);
+  });
+
   it("shows the system avatar for the author of a repair ticket", async () => {
     fakeApi(
       ticketRoutes({
