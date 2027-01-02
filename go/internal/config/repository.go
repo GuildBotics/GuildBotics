@@ -227,6 +227,13 @@ func (v View) ReadDir(name string) ([]fs.DirEntry, error) {
 	return entries, err
 }
 
+type invalidUTF8 struct{}
+
+func (invalidUTF8) Error() string { return base.T("", "runtime.decode.invalid_utf8") }
+func (invalidUTF8) DecodeReason(language string) string {
+	return base.T(language, "runtime.decode.invalid_utf8")
+}
+
 // ReadConfig is the config file name; nil when there is none.
 func (v View) ReadConfig(name string) (*Snapshot, error) {
 	path, err := v.Path(name)
@@ -238,9 +245,36 @@ func (v View) ReadConfig(name string) (*Snapshot, error) {
 		return nil, err
 	}
 	if !utf8.Valid(data) {
-		return nil, &fs.PathError{Op: "read", Path: path, Err: errors.New("invalid utf-8 sequence")}
+		return nil, WrapFile(path, invalidUTF8{})
 	}
 	return &Snapshot{"config/" + name, path, BlobID(data), string(data)}, nil
+}
+
+// StrictMapping accepts an absent or blank file, but never treats a
+// non-mapping document as an empty configuration.
+func (s *Snapshot) StrictMapping() (map[string]any, error) {
+	if s == nil || strings.TrimSpace(s.Content) == "" {
+		return map[string]any{}, nil
+	}
+	value, err := ParseYAML(s.Content)
+	if err != nil {
+		return nil, WrapFile(s.Path, err)
+	}
+	mapping, ok := value.(map[string]any)
+	if !ok {
+		return nil, WrapFile(s.Path, &YAMLError{shape: true})
+	}
+	return mapping, nil
+}
+
+// CheckedMapping returns the revision and mapping from a single read.
+func (v View) CheckedMapping(name string) (*Snapshot, map[string]any, error) {
+	snapshot, err := v.ReadConfig(name)
+	if err != nil {
+		return nil, nil, WrapFile(filepath.Join(v.config, name), err)
+	}
+	mapping, err := snapshot.StrictMapping()
+	return snapshot, mapping, err
 }
 
 // ReadMapping is the YAML mapping in the file name of the configuration

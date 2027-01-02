@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/config"
 	"guildbotics/go/internal/observability"
+	"guildbotics/go/internal/server/ops/commands"
 	env "guildbotics/go/internal/server/ops/environment"
 	"guildbotics/go/internal/server/ops/execution"
 )
@@ -47,9 +49,25 @@ func (a *API) systemAlerts(w http.ResponseWriter, r *http.Request) {
 	conditions := append(a.environmentProblems(r, root), a.requesterProblems(root)...)
 	a.healthMu.Lock()
 	runtime, _ := base.ParseJSON([]byte(diagnosticJSON(a.scheduler.View())))
-	alerts := observability.ListSystemAlerts(a.recorder.Diagnostics(root), runtime, conditions, dismiss.ID)
+	store := a.recorder.Diagnostics(root)
+	alerts, err := observability.ListSystemAlerts(store, runtime, conditions, dismiss.ID)
 	a.healthMu.Unlock()
-	reply(w, 200, alerts)
+	if err != nil {
+		lang := language(r)
+		reason := base.DecodeReason(lang, err)
+		if errors.Is(err, observability.ErrAlertState) {
+			reason = base.T(lang, "app_api.errors.alert_state_invalid")
+		}
+		const code = "alert_state_unreadable"
+		message := base.T(lang, "app_api.errors."+code, "path", store.AlertStatePath(), "reason", reason)
+		if dismiss.ID != "" {
+			refuse(w, r, &commands.Refusal{Status: 400, Code: code, Reason: message})
+			return
+		}
+		alerts = append([]any{map[string]any{"id": code, "code": code, "severity": "critical", "reason": message, "actions": []any{}, "dismissible": false, "occurrence_count": 1,
+			"person_id": "", "provider": "", "command": "", "trace_id": "", "opened_at": "", "updated_at": ""}}, alerts...)
+	}
+	reply(w, 200, map[string]any{"alerts": alerts})
 }
 
 // requesterProblems is why nobody can ask the team for work in the chat: the

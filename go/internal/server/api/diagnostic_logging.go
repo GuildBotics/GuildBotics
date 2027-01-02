@@ -199,14 +199,14 @@ func (a *API) runtimeDebug(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *API) pruneDiagnostics(root string) {
-	stored, err := config.ReadMapping(configDir(root), commands.TranscriptFile)
+	_, days, err := readTranscripts(root)
 	if err != nil {
 		// Transcripts kept for longer than the default must not go.
 		a.log.Warn("cannot read how long transcripts are kept; none are removed", "error", err)
 		return
 	}
 	const day = 24 * time.Hour
-	retention := time.Duration(min(transcriptRetention(stored["retention_days"]), int64((1<<63-1)/day))) * day
+	retention := time.Duration(min(days, int64((1<<63-1)/day))) * day
 	if _, err := a.recorder.Diagnostics(root).PruneTranscripts(a.now(), retention); err != nil {
 		a.log.Warn("cannot prune transcripts", "error", err)
 	}

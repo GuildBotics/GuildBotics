@@ -272,3 +272,24 @@ func TestUsageProbeOutlivesItsReaderAndDoesNotRestoreLoggedOutUsage(t *testing.T
 		t.Fatal(loggedOut)
 	}
 }
+
+func TestUnreadableAlertStatePreservesFileAndShowsCurrentProblems(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.init(t, nil)
+	f.API.DiagnosticRecords().Record(map[string]any{"kind": "event", "type": "command.failed", "command": "demo", "person_id": "alice", "timestamp": "2026-09-29T10:00:00Z"})
+	file := filepath.Join(f.Workspace(), ".guildbotics", "local", "run", "system-alerts.json")
+	for _, data := range []string{"{", `{"version":2,"alerts":[],"dismissed":[],"cursor":{"offset":0,"device":0,"inode":0,"anchor":""}}`} {
+		replaceFixtureFile(t, file, data)
+		state := f.result(t, "GET", "/system-alerts", nil, 200)
+		alert := diagnosticRow(t, state["alerts"], "code", "command_failed")
+		warning := diagnosticRow(t, state["alerts"], "code", "alert_state_unreadable")
+		if alert["dismissible"] != false || warning["dismissible"] != false || !strings.Contains(warning["reason"].(string), file) || string(fileBytes(t, file)) != data {
+			t.Fatalf("alerts: %v", state)
+		}
+		got := f.result(t, "POST", "/system-alerts/dismiss", map[string]any{"alert_id": alert["id"]}, 400)
+		if !strings.Contains(got["message"].(string), file) || string(fileBytes(t, file)) != data {
+			t.Fatalf("dismissal: %v", got)
+		}
+	}
+}

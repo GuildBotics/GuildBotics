@@ -1,6 +1,7 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 	"path/filepath"
 	"strconv"
@@ -26,24 +27,32 @@ func transcriptSizes(area base.Area, dir string) (int64, int64) {
 	return size, count
 }
 
-func transcriptRetention(value any) int64 {
-	days := int64(30)
+// The form and pruning must agree on whether a retention policy was read.
+func readTranscripts(root string) (map[string]any, int64, error) {
+	_, stored, err := config.ViewOf(configDir(root)).CheckedMapping(commands.TranscriptFile)
+	value, set := stored["retention_days"]
+	if err != nil || !set {
+		return stored, 30, err
+	}
 	switch v := value.(type) {
 	case string:
 		if n, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64); err == nil {
-			days = n
+			return stored, max(1, n), nil
 		}
 	case int64:
-		if v != 0 {
-			days = v
-		}
+		return stored, max(1, v), nil
 	case uint64:
-		if v > 0 && v <= 1<<63-1 {
-			days = int64(v)
+		if v == 0 {
+			return stored, 30, nil
+		}
+		if v <= 1<<63-1 {
+			return stored, int64(v), nil
 		}
 	}
-	return max(1, days)
+	return stored, 30, errRetentionDays
 }
+
+var errRetentionDays = errors.New("invalid retention_days")
 
 func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 	var form struct {
@@ -94,16 +103,24 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	snapshot, err := service.Repository.ReadConfig(commands.TranscriptFile)
+	// Explicitly saving the form can replace an invalid document.
+	stored, days, err := readTranscripts(root)
+	var warning string
 	if err != nil {
-		a.setupError(w, r, err)
-		return
-	}
-	var stored map[string]any
-	if snapshot != nil {
-		// Saving replaces what is not YAML, so the screen has to open.
-		value, _ := config.ParseYAML(snapshot.Content)
-		stored, _ = value.(map[string]any)
+		lang := language(r)
+		path := filepath.Join(configDir(root), commands.TranscriptFile)
+		reason := base.DecodeReason(lang, err)
+		if file, ok := errors.AsType[*config.FileError](err); ok {
+			reason = base.DecodeReason(lang, file.Err)
+		} else if errors.Is(err, errRetentionDays) {
+			reason = base.T(lang, "app_api.errors.retention_days_invalid")
+		}
+		warning = base.T(lang, "app_api.errors.transcripts_unreadable", "path", path, "reason", reason)
+		if rejected := commands.PathRefusal(400, "unsafe_host_path", err); rejected != nil {
+			rejected.Reason = warning
+			refuse(w, r, rejected)
+			return
+		}
 	}
 	detail := "standard"
 	if commands.FullTranscript(stored) {
@@ -118,7 +135,7 @@ func (a *API) transcriptSettings(w http.ResponseWriter, r *http.Request) {
 	if info, err := area.Stat(filepath.Join(run, "diagnostics.jsonl")); err == nil {
 		index = info.Size()
 	}
-	reply(w, 200, map[string]any{"detail": detail, "retention_days": transcriptRetention(stored["retention_days"]), "sessions_dir": sessions,
+	reply(w, 200, map[string]any{"detail": detail, "retention_days": days, "read_error": warning, "sessions_dir": sessions,
 		"total_size_bytes": total, "index_size_bytes": index, "index_rewrite_threshold_bytes": 8 << 20,
 		"memory_size_bytes": memory, "memory_max_size_bytes": (8 << 20) * max(1, journals),
 	})

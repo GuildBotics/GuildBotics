@@ -147,7 +147,11 @@ func TestCancelledDiagnosticDoesNotClaimCompletion(t *testing.T) {
 		t.Fatal(event)
 	}
 	alerts := func() []any {
-		return diagnosticArray(jsonObject(observability.ListSystemAlerts(store, nil, nil, ""))["alerts"])
+		alerts, err := observability.ListSystemAlerts(store, nil, nil, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return alerts
 	}
 	if got := alerts(); len(got) != 0 {
 		t.Fatalf("cancelled diagnostic raised an alert: %v", got)

@@ -447,6 +447,8 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 		{"missing", "", 60, false, 200},
 		{"own", "retention_days: 90\n", 60, true, 200},
 		{"malformed", "retention_days: [\n", 60, true, 200},
+		{"list", "- retention_days: 90\n", 60, true, 200},
+		{"invalid days", "retention_days: many\n", 60, true, 200},
 		{"directory", "", 60, true, 400},
 		{"outside", "retention_days: 1\n", 10, true, 400},
 		{"nowhere", "", 60, true, 400},
@@ -487,7 +489,13 @@ func TestOpeningAWorkspaceKeepsTranscriptsWhenTheirRetentionIsUnreadable(t *test
 			if _, err := os.Stat(old); (err == nil) != stored.kept {
 				t.Errorf("the transcript, kept %v: %v", stored.kept, err)
 			}
-			f.request(t, "GET", "/transcripts/settings", nil, stored.settings)
+			status := f.result(t, "GET", "/transcripts/settings", nil, stored.settings)
+			if stored.settings == 200 {
+				warning, _ := status["read_error"].(string)
+				if strings.Contains(warning, file) != (stored.kept && stored.name != "own") {
+					t.Errorf("settings for %s: %v", stored.name, status)
+				}
+			}
 			if stored.name == "nowhere" { // saving does not put a file in the link's place
 				f.request(t, "PUT", "/transcripts/settings", map[string]any{"detail": "standard", "retention_days": 90}, 400)
 			}

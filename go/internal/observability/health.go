@@ -4,6 +4,9 @@ package observability
 // settings.
 
 import (
+	"bytes"
+	"encoding/base64"
+	"errors"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -133,48 +136,64 @@ func sortedNames[V any](m map[string]V) []string {
 	return names
 }
 
+var ErrAlertState = errors.New("invalid system alert state")
+
+func (d Diagnostics) AlertStatePath() string {
+	return filepath.Join(filepath.Dir(d.index), "system-alerts.json")
+}
+
+// Validate the whole record before using any part of it to update the file.
+func (d Diagnostics) readAlerts() (SystemAlerts, any, error) {
+	empty := SystemAlerts{alerts: map[string]map[string]any{}, dismissed: map[string]bool{}}
+	data, _, err := d.area().ReadIfPresent(d.AlertStatePath())
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return empty, nil, err
+	}
+	state, err := base.ParseJSON(data)
+	if err != nil {
+		return empty, nil, err
+	}
+	alerts, hasAlerts := asArray(get(state, "alerts"))
+	dismissed, hasDismissed := asArray(get(state, "dismissed"))
+	cursor := get(state, "cursor")
+	anchor, ok := asString(get(cursor, "anchor"))
+	_, decodeErr := base64.StdEncoding.Strict().DecodeString(anchor)
+	if !eqU64(get(state, "version"), 3) || !hasAlerts || !hasDismissed ||
+		!ok || decodeErr != nil || !isU64(get(cursor, "offset")) || !isU64(get(cursor, "device")) || !isU64(get(cursor, "inode")) {
+		return empty, nil, ErrAlertState
+	}
+	current := SystemAlerts{alerts: map[string]map[string]any{}, dismissed: map[string]bool{}}
+	for _, item := range alerts {
+		id := str(item, "id")
+		actions, ok := asArray(get(item, "actions"))
+		if id == "" || current.alerts[id] != nil || str(item, "code") == "" || !isU64(get(item, "occurrence_count")) ||
+			!ok || slices.ContainsFunc(actions, func(action any) bool { return asText(action) == "" }) {
+			return empty, nil, ErrAlertState
+		}
+		current.alerts[id] = cloneObject(item.(map[string]any))
+	}
+	for _, item := range dismissed {
+		id := asText(item)
+		if id == "" || current.dismissed[id] {
+			return empty, nil, ErrAlertState
+		}
+		current.dismissed[id] = true
+	}
+	return current, state, nil
+}
+
 // ListSystemAlerts folds the facts recorded since the last call into the
 // saved alerts, dismisses dismiss (empty for none), and answers the alerts
 // to show. conditions are the alerts of what the caller finds wrong now,
 // such as the agent environment's problems: each is shown, unless an alert
 // of its id is, while it is given, and is never dismissed nor saved.
 // Serialization by the caller covers load, fold, dismiss and save together.
-func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]any, dismiss string) any {
-	path := filepath.Join(filepath.Dir(store.index), "system-alerts.json")
-	// A state read is one even when it reads as null, which is then of
-	// another version.
-	var state any
-	read := false
-	if data, ok := readable(store.area(), path); ok {
-		var err error
-		state, err = base.ParseJSON(data)
-		read = err == nil
+func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]any, dismiss string) ([]any, error) {
+	this, state, err := store.readAlerts()
+	if err != nil && dismiss != "" {
+		return nil, err
 	}
-	this := SystemAlerts{alerts: map[string]map[string]any{}, dismissed: map[string]bool{}}
-	var cursor any
-	if read {
-		alerts, _ := asArray(get(state, "alerts"))
-		for _, alert := range alerts {
-			if object, ok := alert.(map[string]any); ok {
-				this.alerts[str(alert, "id")] = cloneObject(object)
-			}
-		}
-		dismissed, _ := asArray(get(state, "dismissed"))
-		for _, id := range dismissed {
-			if s, ok := id.(string); ok {
-				this.dismissed[s] = true
-			}
-		}
-		if version, ok := asI64(get(state, "version")); ok && version == 3 {
-			cursor = get(state, "cursor")
-			if _, present := lookup(state, "cursor"); !present {
-				cursor = nil
-			}
-		} else {
-			_, cursor = store.recordsAfter(nil)
-		}
-	}
-	records, next := store.recordsAfter(cursor)
+	records, next := store.recordsAfter(get(state, "cursor"))
 	for _, r := range records {
 		if eqStr(get(r, "kind"), "event") {
 			this.apply(r)
@@ -259,8 +278,8 @@ func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]an
 		delete(visible, dismiss)
 	}
 	saved := map[string]any{"version": uint64(3), "cursor": next, "alerts": this.values(), "dismissed": this.dismissedList()}
-	if !read || !equal(state, saved) {
-		_ = store.area().Write(path, []byte(compact(saved)))
+	if err == nil && !equal(state, saved) {
+		err = store.area().Write(store.AlertStatePath(), []byte(compact(saved)))
 	}
 	alerts := make([]map[string]any, 0, len(visible))
 	for _, key := range sortedNames(visible) {
@@ -279,10 +298,10 @@ func ListSystemAlerts(store Diagnostics, runtime any, conditions []map[string]an
 	})
 	shown := make([]any, len(alerts))
 	for i, alert := range alerts {
-		alert["dismissible"] = !conditionIDs[str(alert, "id")]
+		alert["dismissible"] = err == nil && !conditionIDs[str(alert, "id")]
 		shown[i] = alert
 	}
-	return map[string]any{"alerts": shown}
+	return shown, err
 }
 
 func (s *SystemAlerts) values() []any {

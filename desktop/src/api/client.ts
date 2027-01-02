@@ -207,6 +207,7 @@ export type SchedulerStopRequest = {
 };
 
 export type TranscriptSettingsStatus = {
+  read_error?: string;
   detail: "standard" | "full";
   retention_days: number;
   total_size_bytes: number;
@@ -255,6 +256,7 @@ export type SystemAlert = {
   dismissible: boolean;
   id: string;
   code:
+    | "alert_state_unreadable"
     | "credential"
     | "credential_missing"
     | "credential_llm"
