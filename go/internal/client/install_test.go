@@ -199,48 +199,6 @@ func TestInstallRefusesCleanupThroughRecordsLinkedElsewhere(t *testing.T) {
 	}
 }
 
-func TestRetryFinishesAnInterruptedManagedSkillInstall(t *testing.T) {
-	directory := t.TempDir()
-	skill, sidecar := filepath.Join(directory, "SKILL.md"), filepath.Join(directory, skillMetadata)
-	if err := os.Mkdir(sidecar, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := installSkill(directory, []byte("new")); err == nil {
-		t.Fatal("the skill was written without its metadata")
-	}
-	if _, err := os.Lstat(skill); err == nil {
-		t.Fatal("the skill was written")
-	}
-	if err := os.Remove(sidecar); err != nil {
-		t.Fatal(err)
-	}
-	for _, existing := range []string{"old", "new"} {
-		if err := os.WriteFile(skill, []byte(existing), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		pending, _ := json.Marshal(map[string]string{
-			"content_hash": contentHash([]byte("old")), "pending_content_hash": contentHash([]byte("new")),
-		})
-		if err := os.WriteFile(sidecar, pending, 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if installed, err := installSkill(directory, []byte("new")); !installed || err != nil {
-			t.Fatal(installed, err)
-		}
-		var finished map[string]any
-		data, _ := os.ReadFile(sidecar)
-		if err := json.Unmarshal(data, &finished); err != nil {
-			t.Fatal(err)
-		}
-		if _, left := finished["pending_content_hash"]; finished["content_hash"] != contentHash([]byte("new")) || left {
-			t.Fatal(finished)
-		}
-	}
-	if data, _ := os.ReadFile(skill); string(data) != "new" {
-		t.Fatal(string(data))
-	}
-}
-
 func TestEveryToolInTheProvisionCatalogNamesItsUserSkillsDirectory(t *testing.T) {
 	var tools []map[string]any
 	if err := json.Unmarshal(asset("guildbotics/templates/environment/cli_provision.json"), &tools); err != nil {

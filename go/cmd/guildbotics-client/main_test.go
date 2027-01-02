@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -124,7 +127,9 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	if info, err := os.Stat(copy); err != nil || !info.IsDir() {
 		t.Fatalf("client install removed the copy at EOF: %v", err)
 	}
-	installed, err := os.ReadFile(filepath.Join(home, ".agents", "skills", "guildbotics", "SKILL.md"))
+	directory := filepath.Join(home, ".agents", "skills", "guildbotics")
+	path := filepath.Join(directory, "SKILL.md")
+	installed, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,5 +139,75 @@ func TestRelocatedClientInstallsEmbeddedSkillsAndHasOnlyClientCommands(t *testin
 	}
 	if !bytes.Equal(installed, skill) {
 		t.Fatal("the installed skill differs from the repository's")
+	}
+
+	t.Run("retry interrupted skill install", func(t *testing.T) {
+		sidecar := filepath.Join(directory, ".guildbotics-managed.json")
+		if err := errors.Join(os.Remove(path), os.Remove(sidecar), os.Mkdir(sidecar, 0o700)); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := run("install"); err == nil {
+			t.Fatal("install succeeded without writable metadata")
+		}
+		if _, err := os.Lstat(path); !os.IsNotExist(err) {
+			t.Fatalf("skill written without metadata: %v", err)
+		}
+		if err := os.Remove(sidecar); err != nil {
+			t.Fatal(err)
+		}
+		// Either write may have been the last.
+		for _, current := range [][]byte{[]byte("a"), skill} {
+			if err := os.WriteFile(path, current, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			check := pendingSkill(t, directory, skill)
+			if retry, stderr, err := run("install"); err != nil || retry != stdout {
+				t.Fatalf("retry should report the same installation: %v %s%s", err, retry, stderr)
+			}
+			if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, skill) {
+				t.Fatalf("skill not restored: %v", err)
+			}
+			check()
+		}
+	})
+	t.Run("first executable on PATH", func(t *testing.T) {
+		old := filepath.Join(workspace, "guildbotics")
+		if err := os.WriteFile(old, []byte("old"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(workspace, "home", ".guildbotics", "bin")
+		path := os.Getenv("PATH")
+		for order, warn := range map[string]bool{workspace + ":" + bin: true, bin + ":" + workspace: false} {
+			t.Setenv("PATH", order+":"+path)
+			stdout, stderr, err := run("install")
+			if err != nil || strings.Contains(stdout, old) != warn || strings.Count(stdout, filepath.Join(bin, "guildbotics")) != 1 {
+				t.Fatalf("PATH %s: %v %s%s", order, err, stdout, stderr)
+			}
+		}
+	})
+}
+
+// pendingSkill records an interrupted update from "a" to skill and returns
+// the check for its completion on the next install.
+func pendingSkill(t *testing.T, directory string, skill []byte) func() {
+	t.Helper()
+	sidecar := filepath.Join(directory, ".guildbotics-managed.json")
+	hash := fnv.New64a()
+	hash.Write(skill)
+	want := fmt.Sprintf("%016x", hash.Sum64())
+	pending := []byte(`{"content_hash":"af63dc4c8601ec8c","pending_content_hash":"` + want + `"}`)
+	if err := os.WriteFile(sidecar, pending, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		var metadata map[string]any
+		data, err := os.ReadFile(sidecar)
+		if err != nil || json.Unmarshal(data, &metadata) != nil {
+			t.Fatalf("invalid skill metadata: %q %v", data, err)
+		}
+		if _, left := metadata["pending_content_hash"]; left || metadata["content_hash"] != want {
+			t.Fatal(metadata)
+		}
 	}
 }
