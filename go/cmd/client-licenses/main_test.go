@@ -186,7 +186,16 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 
 	// Damaged texts: a client built with them contains them too.
 	wants = nil
-	dir := inventoryCopy(t, func(*licenses.Inventory) {})
+	// A path can have the right digest and still not be the license.
+	notBuilt := []byte("A text the client was built without\n")
+	const link = "71430174df61.txt"
+	dir := inventoryCopy(t, func(i *licenses.Inventory) {
+		component(t, i, "github.com/zalando/go-keyring").Texts = []string{link, licenses.TextName(notBuilt)}
+		component(t, i, "option-ext").Systems = []string{"linux"}
+	})
+	want("the crates are not those update resolved")
+	write(t, filepath.Join(dir, "texts", link), "../LICENSE-MIT\n")
+	want("texts/" + link + " has no license text")
 	inventory, err := licenses.Load(os.DirFS(dir))
 	if err != nil {
 		t.Fatal(err)
@@ -218,37 +227,14 @@ func TestABuiltClientIsCheckedAgainstItsNotices(t *testing.T) {
 	if err := errors.Join(os.Remove(filepath.Join(dir, "texts", removed)), os.WriteFile(filepath.Join(dir, "texts", licenses.TextName(other)), other, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	notBuilt := []byte("A text the client was built without\n")
 	want("the client does not contain texts/" + licenses.TextName(notBuilt))
-	component(t, &inventory, "github.com/zalando/go-keyring").Texts = []string{licenses.TextName(notBuilt)}
 	if err := os.WriteFile(filepath.Join(dir, "texts", licenses.TextName(notBuilt)), notBuilt, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	err = check(built, embedded, inventory, os.DirFS(dir), io.Discard)
+	err = run([]string{"check", client}, dir, io.Discard)
 	for _, want := range wants {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("no problem has %q:\n%v", want, err)
-		}
-	}
-}
-
-// Most crates leave no trace in a client.
-func TestACrateLostOrChangedByHandIsNoticed(t *testing.T) {
-	for name, change := range map[string]func(*licenses.Inventory){
-		"lost":            func(i *licenses.Inventory) { remove(i, "option-ext") },
-		"another version": func(i *licenses.Inventory) { component(t, i, "option-ext").Version = "0.1.0" },
-		"fewer systems":   func(i *licenses.Inventory) { component(t, i, "option-ext").Systems = []string{"linux"} },
-	} {
-		inventory, err := licenses.Load(licenses.Files())
-		if err != nil {
-			t.Fatal(err)
-		}
-		if problems := invalid(inventory); len(problems) != 0 {
-			t.Fatal(problems)
-		}
-		change(&inventory)
-		if len(invalid(inventory)) != 1 {
-			t.Errorf("%s: %v", name, invalid(inventory))
 		}
 	}
 }
@@ -336,16 +322,22 @@ case "$*" in *windows*) echo "windows-only v1.0.0" ;; esac
 		write(t, filepath.Join(dir, "LICENSE-MIT"), text)
 		write(t, filepath.Join(dir, "tests/LICENSE"), "Of the tests\n")
 	}
-	dir := inventoryCopy(t, func(i *licenses.Inventory) {
-		i.Components = slices.DeleteFunc(i.Components, func(c licenses.Component) bool { return c.Kind != "crate" })
-	})
-	inventory, err := licenses.Load(os.DirFS(dir))
-	if err != nil {
-		t.Fatal(err)
+	dir := inventoryCopy(t, func(*licenses.Inventory) {})
+	// A small local client keeps the Go dependency scan offline.
+	root := t.TempDir()
+	write(t, filepath.Join(root, "go.mod"), `module example.org/client
+
+go 1.24
+
+require github.com/superradcompany/microsandbox/sdk/go v1.0.0
+replace github.com/superradcompany/microsandbox/sdk/go => .
+`)
+	for _, command := range []string{"guildbotics-client", "runner-supervisor"} {
+		write(t, filepath.Join(root, "go/cmd", command, "main.go"), "package main\nfunc main() {}\n")
 	}
-	// The Go modules are the subject of the test above, and take long to read.
-	u := newUpdater(inventory, dir)
-	if err := errors.Join(u.crates(source), u.write()); err != nil {
+	t.Chdir(root)
+	t.Setenv("GOPROXY", "off")
+	if err := run([]string{"update", source}, dir, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	updated, err := licenses.Load(os.DirFS(dir))
@@ -362,14 +354,15 @@ case "$*" in *windows*) echo "windows-only v1.0.0" ;; esac
 		"windows-only": {"", "https://crates.io/crates/windows-only/1.0.0", []string{"windows"}},
 	} {
 		c := component(t, &updated, name)
-		if c.License != want.license || c.Source != want.source || !slices.Equal(c.Systems, want.systems) || len(c.Texts) != 1 {
+		if c.Version != "1.0.0" || c.License != want.license || c.Source != want.source || !slices.Equal(c.Systems, want.systems) || len(c.Texts) != 1 {
 			t.Errorf("%+v", c)
 		} else if got, err := os.ReadFile(filepath.Join(dir, "texts", c.Texts[0])); err != nil || string(got) != text {
 			t.Errorf("%s: %q %v", name, got, err)
 		}
 	}
-	if problems := invalid(updated); len(problems) != 0 {
-		t.Error(problems)
+	// Digest of the three name, version and system rows above.
+	if updated.NativeSDK != "v1.0.0" || updated.ResolvedCrates != "2ee312f5693f" {
+		t.Errorf("SDK %q, crates %q", updated.NativeSDK, updated.ResolvedCrates)
 	}
 	if slices.ContainsFunc(updated.Components, func(c licenses.Component) bool { return c.Name == "tokio" }) {
 		t.Error("a crate the library no longer has is still listed")
