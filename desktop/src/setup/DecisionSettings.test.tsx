@@ -94,7 +94,7 @@ it("shows why Jev refused the latest call until a call succeeds", async () => {
   ).not.toBeInTheDocument();
 });
 
-const jevTerms = t("setup.serviceTerms.showOf", { title: "Jev terms" });
+const jevTerms = t("setup.showServiceTerms", { title: "Jev terms" });
 
 it("shows credential input for the draft Jev selection without action buttons", async () => {
   decisionApi(true);

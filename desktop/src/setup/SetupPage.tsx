@@ -407,6 +407,9 @@ export function SetupPage({
       queryClient.invalidateQueries({ queryKey: ["config"] });
       queryClient.invalidateQueries({ queryKey: ["team"] });
       queryClient.invalidateQueries({ queryKey: ["project-config"] });
+      // It names the default provider and tool too. The section on screen is left
+      // out: it reads them after its other half, whose draft a failure must keep.
+      queryClient.invalidateQueries({ queryKey: ["intelligence-config"], type: "inactive" });
     },
   });
 
@@ -713,6 +716,7 @@ export function SetupPage({
               storedProviderKeys={storedProviderKeys}
               providers={llmProviders.data ?? []}
               terms={terms}
+              savedProvider={projectConfig.data?.llm_api_type}
             />
           ) : null}
           {activeSection === "environment" &&
@@ -1129,9 +1133,11 @@ function IntelligenceSection({
   storedProviderKeys,
   providers,
   terms,
+  savedProvider,
 }: {
   form: ProjectForm;
   terms: ServiceTerms;
+  savedProvider?: string;
   openAdvanced: boolean;
   feedback?: SaveFeedback;
   persisted: boolean;
@@ -1169,6 +1175,13 @@ function IntelligenceSection({
     models?.models
       .filter((model) => additionalPaths.has(model.path))
       .map((model) => model.provider) ?? [];
+  const selectProvider = async (provider: string) => {
+    form.setFieldValue("llmApiType", provider);
+    // A saved slot may use it already, which is known only once they are read.
+    const config = saved.data ?? (persisted ? (await saved.refetch()).data : undefined);
+    if (form.getValues().llmApiType === provider)
+      await terms.choose(provider, servicesIn(config, savedProvider));
+  };
   // One Save button covers both basic settings and the advanced draft.
   const saveAdvanced = useRef<AdvancedSave | null>(null);
   const [savingSection, setSavingSection] = useState(false);
@@ -1253,10 +1266,7 @@ function IntelligenceSection({
               isAvailable={(provider) =>
                 isProviderKeyAvailable(provider, form.values, storedProviderKeys)
               }
-              onSelect={(provider) => {
-                form.setFieldValue("llmApiType", provider);
-                void terms.choose(provider, servicesIn(saved.data));
-              }}
+              onSelect={(provider) => void selectProvider(provider)}
               renderExtra={(option) => (
                 <Popover position="bottom" withArrow shadow="md" trapFocus>
                   <Popover.Target>
@@ -1337,6 +1347,7 @@ function IntelligenceSection({
               providers={providers}
               onEditing={setEditing}
               teamTerms={terms}
+              savedTeamProvider={savedProvider}
               teamLlmApiType={form.values.llmApiType}
               teamCliAgent={form.values.cliAgent}
             />
@@ -1852,11 +1863,15 @@ function DefaultCliAgentCards({
   );
 }
 
-/** The model APIs a configuration names, and Jev if it judges with it. */
-const servicesIn = (config?: IntelligenceConfig) => [
-  ...Object.values(config?.model_mapping ?? {}).map(
-    (path) => config?.models.find((model) => model.path === path)?.provider,
-  ),
+/**
+ * The model APIs a saved configuration names, and Jev if it judges with it. The
+ * team's default is saved with the project, and is taken from there.
+ */
+const servicesIn = (config?: IntelligenceConfig, teamDefault?: string) => [
+  teamDefault,
+  ...Object.entries(config?.model_mapping ?? {})
+    .filter(([slot]) => !teamDefault || slot !== "default")
+    .map(([, path]) => config?.models.find((model) => model.path === path)?.provider),
   config?.brain_mapping.find((item) => item.name === "chat_decision")?.engine,
 ];
 
@@ -1872,6 +1887,7 @@ function IntelligenceEditor({
   onRegisterSave,
   onEditing,
   teamTerms,
+  savedTeamProvider,
   teamLlmApiType,
   teamCliAgent,
   onLoadFailed,
@@ -1891,6 +1907,7 @@ function IntelligenceEditor({
   onEditing?: (config: IntelligenceConfig | undefined) => void;
   /** The team's editor shares the terms dialog of the settings around it. */
   teamTerms?: ServiceTerms;
+  savedTeamProvider?: string;
   teamLlmApiType?: string;
   teamCliAgent?: string;
   onLoadFailed?: (failed: boolean) => void;
@@ -2100,7 +2117,8 @@ function IntelligenceEditor({
     EnvironmentToolStatus
   >;
 
-  const chooseService = (service: string) => void terms.choose(service, servicesIn(query.data));
+  const chooseService = (service: string) =>
+    void terms.choose(service, servicesIn(query.data, savedTeamProvider));
 
   // --- LLM Slot Helpers ---
   const handleAddLlmSlot = () => {

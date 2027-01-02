@@ -23,6 +23,7 @@ import {
   renderSetupPage,
   requests,
   routes,
+  saveSection,
   t,
   teamIntelligenceConfig,
   termsButton,
@@ -437,11 +438,51 @@ describe("IntelligenceEditor (member override)", () => {
     expect(termsButton("Jev terms")).toBeVisible();
 
     // The team's settings have the terms of what an inheriting member uses.
-    expect(termsButton("Model API terms")).toBeVisible();
+    expect(termsButton("OpenAI API / Anthropic API / Gemini API terms")).toBeVisible();
     await user.click(
       screen.getByRole("switch", { name: t("setup.intelligence.inheritTeamDefaults") }),
     );
-    expect(termsButton("Model API terms")).not.toBeInTheDocument();
+    expect(termsButton("OpenAI API / Anthropic API / Gemini API terms")).not.toBeInTheDocument();
+  });
+
+  it("reads an inheriting member's settings again after the team's default is saved", async () => {
+    let team = teamIntelligenceConfig();
+    routes[paths.intelligences] = ({ search }) => {
+      const person_id = new URLSearchParams(search).get("person_id");
+      return json(200, { ...team, person_id, inherited: Boolean(person_id) });
+    };
+    routes[paths.saveProject] = () => {
+      const path = "models/gemini/default.yml";
+      const models = [{ ...team.models[0], path, provider: "gemini" }];
+      team = teamIntelligenceConfig({ model_mapping: { default: path }, models });
+      return json(200, configWriteResponse());
+    };
+    const user = userEvent.setup();
+    const { queryClient } = renderSetupPage("/setup?section=members");
+    // What was read counts as fresh for a while, as in the app.
+    queryClient.setDefaultOptions({ queries: { retry: false, staleTime: 60_000 } });
+    const openTab = async () => {
+      await user.click(await screen.findByRole("button", { name: /^Edit / }));
+      await user.click(
+        await screen.findByRole("tab", { name: t("setup.members.tabs.intelligence") }),
+      );
+    };
+    await openTab();
+    expect(await screen.findByRole("group", { name: "OpenAI" })).toHaveClass("active");
+
+    await user.click(screen.getByRole("link", { name: t("setup.nav.project") }));
+    await saveSection(user);
+    expect(await screen.findByText(t("setup.save.saved"))).toBeVisible();
+    await user.click(screen.getByRole("link", { name: t("setup.nav.members") }));
+    await openTab();
+    await waitFor(() =>
+      expect(screen.getByRole("group", { name: "Google Gemini" })).toHaveClass("active"),
+    );
+    await user.click(
+      screen.getByRole("switch", { name: t("setup.intelligence.inheritTeamDefaults") }),
+    );
+    await user.click(screen.getByRole("button", { name: "OpenAI" }));
+    await readTerms(user, "OpenAI API terms");
   });
 
   it("keeps the default CLI slot renderable after a simple-card switch", async () => {

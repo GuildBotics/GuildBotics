@@ -49,7 +49,11 @@ function useWording(services: Service[]) {
   const details = [shared.limit, ...entry.details];
   if (selected.includes("gemini")) details.push(...terms.gemini.details);
   return {
-    title: render(entry.title),
+    // It tells which ones these are, also where the text speaks of them together.
+    title: word(entry.title).replace(
+      "{product}",
+      selected.map((api) => terms[api].product).join(" / "),
+    ),
     basic: basic.join("\n\n"),
     checked: word(shared.checked) + " " + date,
     details: details.map(render).join("\n\n"),
@@ -141,10 +145,9 @@ export function ServiceTermsButton({
       size="compact-xs"
       variant="default"
       style={{ alignSelf: "flex-start" }}
-      aria-label={t("setup.serviceTerms.showOf", { title })}
       onClick={() => void show(services)}
     >
-      {t("setup.serviceTerms.show")}
+      {t("setup.showServiceTerms", { title })}
     </Button>
   );
 }

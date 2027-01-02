@@ -574,7 +574,7 @@ export async function saveSection(user: ReturnType<typeof userEvent.setup>) {
 
 /** The button that opens the terms under this title, while the settings use them. */
 export function termsButton(title: string) {
-  return screen.queryByRole("button", { name: t("setup.serviceTerms.showOf", { title }) });
+  return screen.queryByRole("button", { name: t("setup.showServiceTerms", { title }) });
 }
 
 /** Read the open terms, and close them as a person does. */
