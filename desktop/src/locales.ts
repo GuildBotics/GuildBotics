@@ -698,6 +698,10 @@ export const resources = {
           none: "Not used",
           chat: "Chat",
         },
+        serviceTerms: {
+          show: "Show terms",
+          showOf: "Show terms: {{title}}",
+        },
         title: "First setup",
         createWorkspaceFirst:
           "First create a workspace to store your project settings. Enter a name and click Create to continue setup.",
@@ -1970,6 +1974,10 @@ export const resources = {
           subtitle: "Slack でメンバーに作業を依頼し、返答を受け取れます。",
           none: "使わない",
           chat: "チャット",
+        },
+        serviceTerms: {
+          show: "利用条件の表示",
+          showOf: "{{title}}の表示",
         },
         title: "はじめに",
         createWorkspaceFirst:

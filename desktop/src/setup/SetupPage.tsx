@@ -38,7 +38,7 @@ import { Header, Heading } from "../ui/Header";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
-import { ServiceTerms } from "./ServiceTerms";
+import { type ServiceTerms, ServiceTermsButton, useServiceTerms } from "./ServiceTerms";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
 import { ServerMachineBadge, useServerMachineLabel } from "../serverMachine";
 import {
@@ -383,6 +383,7 @@ export function SetupPage({
     ...projectQuery,
     data: projectQuery.data?.config_dir === config.data?.config_dir ? projectQuery.data : undefined,
   };
+  const terms = useServiceTerms();
   const saveMutation = useMutation({
     mutationFn: async (values: ProjectFormValues) => {
       if (hasExistingProject) {
@@ -394,6 +395,7 @@ export function SetupPage({
       return initConfig(toProjectSetupRequest(values, repositoriesAvailable));
     },
     onSuccess: (written) => {
+      terms.settle();
       // Take the revisions from the reply rather than waiting for the refetch
       // below: the screen stays open and can be saved again immediately, and a
       // save that overtakes the refetch would carry the revision it replaced.
@@ -567,6 +569,8 @@ export function SetupPage({
       return null;
     }
     const creatingInitialSetup = !hasExistingProject;
+    // The first provider is chosen without anyone choosing it.
+    if (creatingInitialSetup) await terms.choose(form.values.llmApiType);
     const initialSetupRequest = creatingInitialSetup
       ? toProjectSetupRequest(form.values, repositoriesAvailable)
       : null;
@@ -685,6 +689,7 @@ export function SetupPage({
         <RepositorySettingsPanel settings={repository} repo={repositorySettings.repo} />
       ) : (
         <Stack gap="md">
+          {terms.dialog}
           {activeSection === "project" ? (
             <ProjectSection
               form={form}
@@ -707,6 +712,7 @@ export function SetupPage({
               focusElement={focusElement}
               storedProviderKeys={storedProviderKeys}
               providers={llmProviders.data ?? []}
+              terms={terms}
             />
           ) : null}
           {activeSection === "environment" &&
@@ -729,6 +735,8 @@ export function SetupPage({
               persisted={canSaveProject}
               saving={saveMutation.isPending}
               onSave={saveNow}
+              terms={terms}
+              savedChat={projectConfig.data?.services?.chat_service?.name}
             />
           ) : null}
           {activeSection === "verification" ? (
@@ -1063,12 +1071,16 @@ function IntegrationsSection({
   persisted,
   saving,
   onSave,
+  terms,
+  savedChat,
 }: {
   form: ProjectForm;
   feedback?: SaveFeedback;
   persisted: boolean;
   saving: boolean;
   onSave: () => Promise<ConfigRevisions | null>;
+  terms: ServiceTerms;
+  savedChat?: string;
 }) {
   const { t } = useTranslation();
   const services = form.values.services;
@@ -1092,13 +1104,14 @@ function IntegrationsSection({
             const next = { ...services };
             if (name === "slack") {
               next.chat_service = { name };
+              void terms.choose(name, [savedChat]);
             } else {
               delete next.chat_service;
             }
             form.setFieldValue("services", next);
           }}
         />
-        {services.chat_service?.name === "slack" && <ServiceTerms service="slack" />}
+        <ServiceTermsButton services={[services.chat_service?.name]} terms={terms} />
       </Stack>
     </Card>
   );
@@ -1115,8 +1128,10 @@ function IntelligenceSection({
   focusElement,
   storedProviderKeys,
   providers,
+  terms,
 }: {
   form: ProjectForm;
+  terms: ServiceTerms;
   openAdvanced: boolean;
   feedback?: SaveFeedback;
   persisted: boolean;
@@ -1238,7 +1253,10 @@ function IntelligenceSection({
               isAvailable={(provider) =>
                 isProviderKeyAvailable(provider, form.values, storedProviderKeys)
               }
-              onSelect={(provider) => form.setFieldValue("llmApiType", provider)}
+              onSelect={(provider) => {
+                form.setFieldValue("llmApiType", provider);
+                void terms.choose(provider, servicesIn(saved.data));
+              }}
               renderExtra={(option) => (
                 <Popover position="bottom" withArrow shadow="md" trapFocus>
                   <Popover.Target>
@@ -1280,9 +1298,9 @@ function IntelligenceSection({
                 </Popover>
               )}
             />
-            <ServiceTerms
-              service="models"
-              providers={[form.values.llmApiType, ...additionalProviders]}
+            <ServiceTermsButton
+              services={[form.values.llmApiType, ...additionalProviders]}
+              terms={terms}
             />
           </Stack>
         </Card>
@@ -1318,6 +1336,7 @@ function IntelligenceSection({
               tools={tools}
               providers={providers}
               onEditing={setEditing}
+              teamTerms={terms}
               teamLlmApiType={form.values.llmApiType}
               teamCliAgent={form.values.cliAgent}
             />
@@ -1833,6 +1852,14 @@ function DefaultCliAgentCards({
   );
 }
 
+/** The model APIs a configuration names, and Jev if it judges with it. */
+const servicesIn = (config?: IntelligenceConfig) => [
+  ...Object.values(config?.model_mapping ?? {}).map(
+    (path) => config?.models.find((model) => model.path === path)?.provider,
+  ),
+  config?.brain_mapping.find((item) => item.name === "chat_decision")?.engine,
+];
+
 function IntelligenceEditor({
   personId,
   savePersonId,
@@ -1844,6 +1871,7 @@ function IntelligenceEditor({
   providers,
   onRegisterSave,
   onEditing,
+  teamTerms,
   teamLlmApiType,
   teamCliAgent,
   onLoadFailed,
@@ -1861,6 +1889,8 @@ function IntelligenceEditor({
   /** The enclosing section's save button drives this editor too. */
   onRegisterSave?: (advanced: AdvancedSave | null) => void;
   onEditing?: (config: IntelligenceConfig | undefined) => void;
+  /** The team's editor shares the terms dialog of the settings around it. */
+  teamTerms?: ServiceTerms;
   teamLlmApiType?: string;
   teamCliAgent?: string;
   onLoadFailed?: (failed: boolean) => void;
@@ -1874,6 +1904,8 @@ function IntelligenceEditor({
     queryFn: () => getIntelligenceConfig(personId),
     enabled,
   });
+  const memberTerms = useServiceTerms();
+  const terms = teamTerms ?? memberTerms;
   const [draftState, setDraftState] = useState<IntelligenceDraftState | null>(null);
   // Field id -> the JSON in that editor does not parse. A malformed object must
   // block saving, not be silently dropped on the way to the backend.
@@ -1891,6 +1923,7 @@ function IntelligenceEditor({
   const mutation = useMutation({
     mutationFn: updateIntelligenceConfig,
     onSuccess: (written) => {
+      terms.settle();
       // Take the revisions from the reply rather than waiting for the refetch
       // below: this editor stays open and can be saved again immediately, and a
       // save that overtakes the refetch would carry the revision it replaced.
@@ -2067,8 +2100,11 @@ function IntelligenceEditor({
     EnvironmentToolStatus
   >;
 
+  const chooseService = (service: string) => void terms.choose(service, servicesIn(query.data));
+
   // --- LLM Slot Helpers ---
   const handleAddLlmSlot = () => {
+    chooseService(DEFAULT_LLM_PROVIDER);
     updateDraft((current) => {
       let baseName = "new_llm_slot";
       let counter = 1;
@@ -2131,6 +2167,7 @@ function IntelligenceEditor({
   };
 
   const handleUpdateLlmSlotProvider = (slotKey: string, provider: string) => {
+    chooseService(provider);
     updateDraft((current) =>
       withSlotModel(current, slotKey, providerDefaultModel(provider, slotKey, providerDefaults)),
     );
@@ -2276,6 +2313,7 @@ function IntelligenceEditor({
   };
 
   const handleUpdateBrain = (name: string, updates: Partial<BrainAssignment>) => {
+    if (updates.engine === "jev") chooseService("jev");
     updateDraft((current) => {
       const updated = [...current.brain_mapping];
       const index = updated.findIndex((item) => item.name === name);
@@ -2388,6 +2426,7 @@ function IntelligenceEditor({
       engine={decisionEngine}
       apiKey={jevKey}
       onApiKeyChange={setJevKey}
+      terms={terms}
     >
       {!draft.inherited &&
         renderBrainAssignment(
@@ -2680,7 +2719,7 @@ function IntelligenceEditor({
             }
           />
           {!draft.inherited && (
-            <ServiceTerms service="models" providers={modelSlots.map(providerOf)} />
+            <ServiceTermsButton services={modelSlots.map(providerOf)} terms={terms} />
           )}
         </Stack>
       </Card>
@@ -2721,6 +2760,7 @@ function IntelligenceEditor({
           {advancedBody}
         </Stack>
       </DisclosurePanel>
+      {memberTerms.dialog}
     </Stack>
   );
 }

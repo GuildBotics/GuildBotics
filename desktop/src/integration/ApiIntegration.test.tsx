@@ -15,6 +15,7 @@ import { fill } from "../test/fill";
 import { configStatus, projectConfig, runtimeStatus, runtimeUnit } from "../test/factories";
 import { renderWithProviders } from "../test/render";
 import { selectedTool } from "../test/cliTerms";
+import { readTerms } from "../test/setupPage";
 
 const t = i18n.getFixedT("en");
 const BASE = "/-/guildbotics/api";
@@ -483,6 +484,7 @@ describe("Setup integration (real client + mock server)", () => {
     expect(chat).toHaveValue(t("setup.integrations.none"));
     await user.click(chat);
     await user.click(await screen.findByRole("option", { name: "Slack" }));
+    await readTerms(user, "Slack terms");
     await user.click(screen.getByRole("link", { name: "LLM / AI CLI tools" }));
     await user.click(
       await screen.findByRole("button", {
@@ -517,6 +519,10 @@ describe("Setup integration (real client + mock server)", () => {
 
     const createButton = await screen.findByRole("button", { name: t("setup.saveInitial") });
     await user.click(createButton);
+    // Nobody chose the provider set from the start: its terms come first.
+    await screen.findByRole("dialog", { name: "OpenAI API terms" });
+    expect(server.requestsFor("POST", "/config/init")).toHaveLength(0);
+    await readTerms(user, "OpenAI API terms");
 
     await waitFor(() => expect(server.requestsFor("POST", "/config/init")).toHaveLength(1));
     const initCall = server.requestsFor("POST", "/config/init")[0];

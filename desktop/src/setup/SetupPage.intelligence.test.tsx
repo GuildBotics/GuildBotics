@@ -18,6 +18,8 @@ import {
   LONGER_THAN_ANY_AUTOSAVE_MS,
   mockSetupPageApi,
   paths,
+  projectConfig,
+  readTerms,
   refusal,
   renderSetupPage,
   requests,
@@ -25,6 +27,7 @@ import {
   saveSection,
   t,
   teamIntelligenceConfig,
+  termsButton,
   userOnFakeClock,
   writes,
 } from "../test/setupPage";
@@ -123,20 +126,23 @@ describe("IntelligenceEditor (team default)", () => {
     config.models.push({ ...config.models[0], provider: "gemini", path });
     routes[paths.intelligences] = json(200, config);
     renderSetupPage("/setup?section=intelligence");
-    expect(await screen.findByRole("link", { name: "available regions" })).toBeVisible();
+    await waitFor(() => expect(termsButton("Model API terms")).toBeVisible());
     expect(screen.getByRole("button", { name: t("setup.intelligence.advanced") })).toHaveAttribute(
       "aria-expanded",
       "false",
     );
-    expect(
-      screen.getByText("Terms checked on OpenAI API 2026-12-28 / Gemini API 2027-01-05"),
-    ).toBeVisible();
-    expect(
-      screen.getByRole("alert", { name: "Model API terms" }).querySelectorAll("a"),
-    ).toHaveLength(5);
+    await user.click(termsButton("Model API terms")!);
+    const both = await readTerms(user, "Model API terms");
+    expect(both.text).toContain("Terms checked on OpenAI API 2026-12-28 / Gemini API 2027-01-05");
+    expect(both.links).toHaveLength(5);
 
+    // The saved settings use it already, so its terms wait for the button.
     await chooseGemini(user);
-    expect(screen.getByText("Terms checked on 2027-01-05")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(termsButton("Gemini API terms")!);
+    expect((await readTerms(user, "Gemini API terms")).text).toContain(
+      "Terms checked on 2027-01-05",
+    );
     const reads = requests(paths.intelligences).length;
     await saveSection(user);
     await waitFor(() => expect(requests(paths.saveProject)).toHaveLength(1));
@@ -498,6 +504,7 @@ describe("IntelligenceEditor (team default)", () => {
         card.queryByRole("combobox", { name: t("setup.intelligence.target") }),
       ).not.toBeInTheDocument();
       expect(card.getByText(t("decision.jevLatest"))).toBeInTheDocument();
+      expect((await readTerms(user, "Jev terms")).links).toContain("https://typesafe.ai/legal/mca");
     }
     await saveSection(user);
     await waitFor(() => expect(requests(paths.saveIntelligences)).toHaveLength(1));
@@ -686,53 +693,80 @@ describe("IntelligenceEditor (team default)", () => {
     await openTeamIntelligenceAdvanced(user);
 
     expect(await screen.findByText(/reasoning_effort = high/)).toBeInTheDocument();
-    // OpenAI alone has what every model API shares, with both links visible.
-    expect(screen.getByText(common)).toBeInTheDocument();
-    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
-    const service = screen.getByRole("link", { name: "Service-specific terms" });
-    expect(service).toBeVisible();
-    expect(service).toHaveAttribute("href", "https://openai.com/policies/service-terms/");
-
     await chooseGemini(user);
 
     expect(screen.queryByText(/reasoning_effort = high/)).not.toBeInTheDocument();
-    // Choosing it adds its terms, once for the cards and the default slot.
-    expect(screen.getByText(common)).toBeInTheDocument();
-    expect(
-      within(screen.getByRole("alert", { name: "Gemini API terms" })).getByRole("list"),
-    ).toBeVisible();
-    expect(screen.queryByRole("link", { name: "Service-specific terms" })).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "available regions" })).toHaveAttribute(
-      "href",
-      "https://ai.google.dev/gemini-api/docs/available-regions",
-    );
+  });
+
+  it("opens the terms of a default provider that is not saved yet, once", async () => {
+    const user = userEvent.setup();
+    renderSetupPage("/setup?section=intelligence");
+    await screen.findByRole("button", { name: "Google Gemini" });
+    expect(termsButton("OpenAI API terms")).toBeVisible();
+    expect(screen.queryByText(common)).not.toBeInTheDocument();
+    await chooseGemini(user);
+    const terms = await readTerms(user, "Gemini API terms");
+    expect(terms.text).toContain(common);
+    expect(terms.text).toContain(gemini);
+    expect(terms.links).toContain("https://ai.google.dev/gemini-api/docs/available-regions");
+    expect(terms.links).not.toContain("https://openai.com/policies/service-terms/");
+
+    // Neither the saved provider nor the one just read opens by itself.
+    await user.click(screen.getByRole("button", { name: "OpenAI" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Google Gemini" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(termsButton("Gemini API terms")).toBeVisible();
+  });
+
+  it("names the service on the button in Japanese too", async () => {
+    await act(() => i18n.changeLanguage("ja"));
+    try {
+      const user = userEvent.setup();
+      renderSetupPage("/setup?section=intelligence");
+      const button = await screen.findByRole("button", { name: "OpenAI API の利用条件の表示" });
+      expect(button).toHaveTextContent("利用条件の表示");
+      await user.click(button);
+      const dialog = await screen.findByRole("dialog", { name: "OpenAI API の利用条件" });
+      expect(within(dialog).getByRole("link", { name: "サービス別の条件" })).toBeVisible();
+    } finally {
+      await act(() => i18n.changeLanguage("en"));
+    }
   });
 
   it("shows a provider's terms when only a slot of its own uses it", async () => {
+    routes[paths.project] = json(
+      200,
+      projectConfig({ provider_api_keys: { openai: true, anthropic: true } }),
+    );
     const user = userEvent.setup();
     await openTeamIntelligenceAdvanced(user);
     await user.click(screen.getByRole("button", { name: t("setup.intelligence.addLlmSlot") }));
-    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
+    // It starts with the saved provider.
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     const provider = screen.getByRole("combobox", { name: t("setup.intelligence.provider") });
     await user.click(provider);
-    await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
-    expect(screen.getByText(gemini)).toBeInTheDocument();
-    expect(screen.getByText(common)).toBeInTheDocument();
-    await user.click(provider);
     await user.click(await screen.findByRole("option", { name: /Anthropic/ }));
-    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
-    expect(screen.getByText(common)).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Anthropic Commercial Terms" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "OpenAI Services Agreement" })).toBeVisible();
-    expect(screen.queryByRole("link", { name: "available regions" })).not.toBeInTheDocument();
+    // It opens with the new provider alone, the button with all in use.
+    const anthropic = "https://www.anthropic.com/legal/commercial-terms";
+    expect((await readTerms(user, "Anthropic API terms")).links).toEqual([anthropic]);
+    await user.click(termsButton("Model API terms")!);
+    const all = await readTerms(user, "Model API terms");
+    expect(all.links).toEqual([
+      "https://openai.com/policies/services-agreement/",
+      "https://openai.com/policies/service-terms/",
+      anthropic,
+    ]);
+    expect(all.text).not.toContain(gemini);
+    // What was read for the slot does not open again for the default.
+    await user.click(screen.getByRole("button", { name: "Anthropic Claude" }));
+    expect(termsButton("Anthropic API terms")).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "OpenAI" }));
     // A slot that is removed takes its terms with it.
-    await user.click(provider);
-    await user.click(await screen.findByRole("option", { name: "Google Gemini" }));
-    expect(screen.getByText(gemini)).toBeInTheDocument();
     const removal = t("setup.intelligence.removeSlot", { slot: "" }).trim();
     await user.click(screen.getByRole("button", { name: new RegExp(`^${removal}`) }));
-    expect(screen.queryByText(gemini)).not.toBeInTheDocument();
-    expect(screen.getByText(common)).toBeInTheDocument();
+    expect(termsButton("OpenAI API terms")).toBeVisible();
   });
 
   it("shows each slot's tool as this device can run it", async () => {

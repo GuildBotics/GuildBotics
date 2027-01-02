@@ -18,12 +18,14 @@ import {
   mockSetupPageApi,
   paths,
   projectConfig,
+  readTerms,
   refusal,
   renderSetupPage,
   requests,
   routes,
   t,
   teamIntelligenceConfig,
+  termsButton,
   writes,
 } from "../test/setupPage";
 import { selectedTool } from "../test/cliTerms";
@@ -416,6 +418,30 @@ describe("IntelligenceEditor (member override)", () => {
     expect(
       writes<IntelligenceConfigUpdateRequest>(paths.saveIntelligences)[0].model_mapping?.default,
     ).toBe("models/gemini/default.yml");
+  });
+
+  it("opens the terms of what the member's saved settings do not use", async () => {
+    routes[paths.project] = json(
+      200,
+      projectConfig({ provider_api_keys: { openai: true, gemini: true, anthropic: true } }),
+    );
+    const user = userEvent.setup();
+    await openMemberIntelligenceAdvanced(user);
+    await user.click(screen.getByRole("button", { name: "Google Gemini" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Anthropic Claude" }));
+    await readTerms(user, "Anthropic API terms");
+    await user.click(screen.getAllByRole("combobox", { name: t("setup.intelligence.engine") })[0]);
+    await user.click(await screen.findByRole("option", { name: "Jev" }));
+    await readTerms(user, "Jev terms");
+    expect(termsButton("Jev terms")).toBeVisible();
+
+    // The team's settings have the terms of what an inheriting member uses.
+    expect(termsButton("Model API terms")).toBeVisible();
+    await user.click(
+      screen.getByRole("switch", { name: t("setup.intelligence.inheritTeamDefaults") }),
+    );
+    expect(termsButton("Model API terms")).not.toBeInTheDocument();
   });
 
   it("keeps the default CLI slot renderable after a simple-card switch", async () => {

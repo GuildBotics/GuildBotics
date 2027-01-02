@@ -1,3 +1,4 @@
+import type { ComponentProps } from "react";
 import { MemoryRouter } from "react-router";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -8,6 +9,7 @@ import i18n from "../i18n";
 import { theme } from "../ui/theme";
 import { TestMantineProvider } from "../test/TestMantineProvider";
 import { DecisionSettings } from "./DecisionSettings";
+import { useServiceTerms } from "./ServiceTerms";
 
 const optionsRoute = "/-/guildbotics/api/intelligences/decisions/options";
 const failuresRoute = "/-/guildbotics/api/intelligences/inference-failures";
@@ -21,6 +23,15 @@ function decisionApi(credentialPresent = false, failures: unknown = { llm: {}, j
 }
 
 const t = i18n.getFixedT("en");
+function Settings(props: Omit<ComponentProps<typeof DecisionSettings>, "terms">) {
+  const terms = useServiceTerms();
+  return (
+    <>
+      <DecisionSettings {...props} terms={terms} />
+      {terms.dialog}
+    </>
+  );
+}
 function mount(engine: "llm" | "cli" | "jev" | null = "llm") {
   const onApiKeyChange = vi.fn();
   const view = render(
@@ -29,7 +40,7 @@ function mount(engine: "llm" | "cli" | "jev" | null = "llm") {
     >
       <TestMantineProvider theme={theme}>
         <MemoryRouter>
-          <DecisionSettings
+          <Settings
             personId="aiko"
             engine={engine ?? undefined}
             apiKey=""
@@ -83,7 +94,7 @@ it("shows why Jev refused the latest call until a call succeeds", async () => {
   ).not.toBeInTheDocument();
 });
 
-const jevTitle = "Jev terms";
+const jevTerms = t("setup.serviceTerms.showOf", { title: "Jev terms" });
 
 it("shows credential input for the draft Jev selection without action buttons", async () => {
   decisionApi(true);
@@ -95,7 +106,9 @@ it("shows credential input for the draft Jev selection without action buttons", 
   await userEvent.type(screen.getByLabelText(t("decision.key")), "x");
   expect(onApiKeyChange).toHaveBeenCalledWith("x");
   expect(screen.getByText(t("decision.keySaveHint"))).toBeInTheDocument();
-  expect(screen.getByText(jevTitle)).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: jevTerms }));
+  expect(screen.getByRole("dialog", { name: "Jev terms" })).toBeVisible();
   expect(screen.getByRole("link", { name: "TypeSafe Master Customer Agreement" })).toHaveAttribute(
     "href",
     "https://typesafe.ai/legal/mca",
@@ -107,7 +120,7 @@ it.each(["llm", "cli"] as const)("hides Jev credentials for the draft %s engine"
   mount(engine);
   expect(screen.queryByLabelText(t("decision.key"))).not.toBeInTheDocument();
   expect(screen.queryByText(t("decision.keyMissing"))).not.toBeInTheDocument();
-  expect(screen.queryByText(jevTitle)).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: jevTerms })).not.toBeInTheDocument();
   expect(api.calls("GET", optionsRoute)).toHaveLength(0);
 });
 

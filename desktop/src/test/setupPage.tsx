@@ -1,7 +1,7 @@
 import { Notifications, notifications } from "@mantine/notifications";
-import { screen } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, expect, vi } from "vitest";
 
 import {
   ApiRequestError,
@@ -570,6 +570,25 @@ export async function chooseSlack(user: ReturnType<typeof userEvent.setup>) {
 
 export async function saveSection(user: ReturnType<typeof userEvent.setup>) {
   await user.click(await screen.findByRole("button", { name: t("setup.save.action") }));
+}
+
+/** The button that opens the terms under this title, while the settings use them. */
+export function termsButton(title: string) {
+  return screen.queryByRole("button", { name: t("setup.serviceTerms.showOf", { title }) });
+}
+
+/** Read the open terms, and close them as a person does. */
+export async function readTerms(user: ReturnType<typeof userEvent.setup>, title: string) {
+  const dialog = await screen.findByRole("dialog", { name: title });
+  const links = within(dialog)
+    .getAllByRole<HTMLAnchorElement>("link")
+    .map((link) => link.href);
+  const text = dialog.textContent;
+  await user.click(
+    within(dialog).getByRole("button", { name: t("setup.intelligence.environment.termsClose") }),
+  );
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  return { links, text };
 }
 
 export function mockMemberProject() {

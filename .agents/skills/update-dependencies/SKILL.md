@@ -704,18 +704,19 @@ not be read is neither the same nor changed. For each change:
    effect for the contract and implementation in use. Revisit omissions and
    notices each time, without freezing the initial wording.
 7. For a guidance revision, compare the entire rendered settings in both
-   languages and the actual output of each affected `environment terms`
-   command, including text added by surrounding controls. Check the opening
-   terms links, scope, reviewed version and date, then relevant precautions,
-   with action instructions at the action. Check the order, labels, targets
-   and counts of inline links too. Exercise individual and combined providers,
-   added slots, switching and inheritance. Check the CLI tool's own `checked`
-   and `version`, and each service topic's `checked` used by the desktop
-   build. `update <topic>` accepts code and editorial changes without changing
-   the review date. Only after rereading the applicable terms, run
-   `update <topic> --terms-reviewed` for those topics separately. This records
-   today as their review date. Updating a page still records its own check.
-   Use isolated fixtures. Daily monitoring alone needs no device or live setup.
+   languages, with the dialogs that show the terms, and the actual output of
+   each affected `environment terms` command, including text added by
+   surrounding controls. Check the opening terms links, scope, reviewed version
+   and date, then relevant precautions, with action instructions at the action.
+   Check the order, labels, targets and counts of inline links too. Exercise
+   individual and combined providers, added slots, switching and inheritance.
+   Check the CLI tool's own `checked` and `version`, and each service topic's
+   `checked` used by the desktop build. `update <topic>` accepts code and
+   editorial changes without changing the review date. Only after rereading the
+   applicable terms, run `update <topic> --terms-reviewed` for those topics
+   separately. This records today as their review date. Updating a page still
+   records its own check. Use isolated fixtures. Daily monitoring alone needs no
+   device or live setup.
 8. Check the links apart from the texts, also those of the record and this
    procedure. Of the links people open, `check` finds one that was dropped or
    replaced, one that is not among the `pages` and one that only one language
