@@ -66,6 +66,47 @@ func stopScheduler(t *testing.T, f *servertest.Fixture, force bool) map[string]a
 	return r.JSON(t)
 }
 
+func TestKeepAwakeFollowsReadableSettingsAndReleasesItsHold(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		started, released := 0, 0
+		pkg := must(filepath.Abs("../../../../guildbotics"))
+		f, _ := runFixtureIn(t, servertest.New(t, servertest.Options{Package: pkg, HoldAwake: func() func() {
+			started++
+			return func() { released++ }
+		}}), pkg)
+		path := filepath.Join(f.Workspace(), ".guildbotics/local/service.yml")
+		save := func(value string) {
+			t.Helper()
+			if err := base.AtomicWrite(path, []byte("routine: false\nevent_queue: false\nkeep_awake: "+value)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		save("true")
+		f.RunService(t)
+		check := func(wantStart, wantRelease int) {
+			t.Helper()
+			synctest.Wait()
+			if started != wantStart || released != wantRelease {
+				t.Fatalf("holds started %d released %d, want %d and %d", started, released, wantStart, wantRelease)
+			}
+		}
+		check(1, 0)
+		update := func(value string, starts, releases int) {
+			t.Helper()
+			save(value)
+			time.Sleep(time.Second)
+			check(starts, releases)
+		}
+		update("true\n", 1, 0)
+		update("[broken", 1, 0)
+		update("false", 1, 1)
+		update("true", 2, 1)
+		stopScheduler(t, f, false)
+		check(2, 2)
+	})
+}
+
 func TestSchedulerRejectsStartBeforeAdmissionWithoutChangingStatus(t *testing.T) {
 	t.Parallel()
 	f, _ := runFixture(t, nil)
@@ -1008,20 +1049,34 @@ func TestSchedulerReloadsMemberSchedules(t *testing.T) {
 	if record := awaitRun(t, f, member); record.Status != observability.Succeeded {
 		t.Fatalf("removed command ended with %v", record.Status)
 	}
-	for count := 2; count <= 4; count++ {
+	runNext := func(count int) {
+		t.Helper()
 		advance()
 		until(t, "scheduled work settles", func() bool {
 			records := must(observability.OpenRunStore(f.Workspace()).Records())
 			return len(records) >= count && !slices.ContainsFunc(records, func(r observability.RunRecord) bool { return r.FinishedAt == nil })
 		})
 	}
+	for count := 2; count <= 4; count++ {
+		runNext(count)
+	}
+	// The retained rule runs once an hour, even after a reload.
+	save(keep)
+	clock.Advance(56 * time.Minute)
+	advance() // 11:04
+	runNext(5)
 	stopScheduler(t, f, false)
 	var got []string
 	for _, event := range diagnostics(t, f, "command.started") {
 		got = append(got, event["command"].(string))
 	}
-	if !slices.Equal(got, []string{"original", "keep", "add", "move"}) {
+	if !slices.Equal(got, []string{"original", "keep", "add", "move", "keep"}) {
 		t.Errorf("command starts %v", got)
+	}
+	if !slices.ContainsFunc(must(observability.OpenRunStore(f.Workspace()).Records()), func(r observability.RunRecord) bool {
+		return r.WorkKind == "keep" && r.WorkIdentity["slot"] == "2026-01-12T11:05:00"
+	}) {
+		t.Error("missing 11:05 occurrence")
 	}
 	logs := f.Call(t, "GET", api.Prefix+"/diagnostics/global", nil)
 	var warnings []string
@@ -1181,6 +1236,82 @@ func scheduledFixture(t *testing.T, guest envtest.Guest, settings, participation
 			t.Fatal("scheduler stopped taking ticks")
 		}
 	}
+}
+
+func TestSchedulerRetriesOnlyRetainedOccurrences(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		started := make(chan string, 4)
+		finish := make(chan struct{})
+		const rule = "  - {command: report, schedules: ['?(1-1) * * * *']}\n"
+		const schedules = "task_schedules:\n"
+		f, clock, tick := scheduledFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+			req, err := envtest.Request(e)
+			if err != nil {
+				return wire.CommandReplyJson{}, err
+			}
+			started <- req.Invocation.RunID
+			select {
+			case <-finish:
+			case <-ctx.Done():
+			}
+			return wire.CommandReplyJson{}, ctx.Err()
+		}, "routine: false\n", schedules+rule)
+		replaceFixtureFile(t, configPath(f, "commands/report.md"), "---\nbrain: none\n---\n")
+		path := configPath(f, "team/members/"+member+"/member.yml")
+		f.RunService(t)
+		tick()
+		step := func(minutes int) {
+			t.Helper()
+			clock.Advance(time.Duration(minutes) * time.Minute)
+			tick()
+			tick()
+		}
+		next := func(slot string) string {
+			t.Helper()
+			step(1)
+			select {
+			case id := <-started:
+				if got := must(observability.OpenRunStore(f.Workspace()).Read(id)).WorkIdentity["slot"]; got != slot {
+					t.Fatalf("slot %s, want %s", got, slot)
+				}
+				return id
+			case <-time.After(5 * time.Second):
+				t.Fatalf("missing slot %s", slot)
+				return ""
+			}
+		}
+		pauseAndResume := func(id string) {
+			t.Helper()
+			controlRun(t, f, id, "stop")
+			synctest.Wait()
+			controlRun(t, f, id, "resume")
+		}
+		const first = "2026-01-12T10:01:00"
+		id := next(first)
+		// Reload while the first occurrence runs and its next boundary advances.
+		replaceFixtureFile(t, path, "is_active: true\n"+schedules+"  - {command: later, schedules: ['0 15 * * *']}\n"+rule)
+		step(1)
+		pauseAndResume(id)
+		pauseAndResume(next(first))
+		// Removing the rule discards the queued retry.
+		replaceFixtureFile(t, path, "is_active: true\ntask_schedules: []\n")
+		step(1)
+		replaceFixtureFile(t, path, "is_active: true\n"+schedules+rule)
+		step(56) // 11:00, one minute before the next occurrence.
+		id = next("2026-01-12T11:01:00")
+		// A completion after removal must not recreate the retry either.
+		replaceFixtureFile(t, path, "is_active: true\ntask_schedules: []\n")
+		step(1)
+		pauseAndResume(id)
+		close(finish)
+		step(1)
+		synctest.Wait()
+		stopScheduler(t, f, false)
+		if len(started) != 0 || len(must(observability.OpenRunStore(f.Workspace()).Records())) != 3 {
+			t.Fatal("unexpected run after schedule removal")
+		}
+	})
 }
 
 func TestScheduledFailuresNotifyOnceUntilSuccess(t *testing.T) {

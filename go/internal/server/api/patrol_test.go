@@ -138,7 +138,7 @@ func TestScheduledPatrolRetriesRepairFeedbackAfterOtherWork(t *testing.T) {
 			return wire.CommandReplyJson{}, errors.New("repair failed")
 		}
 		return starts.guest(ctx, e)
-	}, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['* * * * *']}]\n")
+	}, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['1,2 * * * *']}]\n")
 	w, ticket := repairPatrolFixture(t, f)
 	repair = ticket.S("url")
 	author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
@@ -146,7 +146,9 @@ func TestScheduledPatrolRetriesRepairFeedbackAfterOtherWork(t *testing.T) {
 	ordinary, _ := requestFeedback(t, w, author, "ordinary")
 	fix, at := requestFeedback(t, w, author, "fix", branvil.LinkInput{URL: repair})
 	// A comment before the failure must not count as new feedback.
-	clock.Advance(at.Sub(clock.Now()) + time.Minute)
+	// Only two occurrences are due. A third start requires a retry.
+	start := time.Date(at.Year()+1, time.January, 2, 10, 0, 0, 0, time.Local)
+	clock.Advance(start.Sub(clock.Now()))
 	f.RunService(t)
 	tick()
 	for i, want := range []string{repair, ordinary.URL, repair} {

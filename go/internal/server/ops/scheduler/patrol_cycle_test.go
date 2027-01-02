@@ -691,62 +691,6 @@ func TestScheduledPatrolRetriesAfterCandidateReadOutage(t *testing.T) {
 	}
 }
 
-func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
-	for _, result := range []outcome{deferred, failedRepair} {
-		w := branviltest.NewWorld(t, nil)
-		f := newPatrolFixture(t, w)
-		f.ticket("Scheduled work")
-		f.now = time.Date(f.now.Year()+1, time.January, 2, 0, 0, 0, 0, time.UTC)
-		f.run.settings.Scheduled, f.run.settings.Routine = true, false
-		root := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/config")
-		save := func(contents string) {
-			t.Helper()
-			if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"), []byte(contents), 0o600); err != nil {
-				t.Fatal(err)
-			}
-		}
-		const patrol = "  - {command: " + TicketCommand + ", schedules: ['0 0 * * *']}\n"
-		const keep = "  - {command: keep, schedules: ['0 0 * * *']}\n"
-		save("task_schedules:\n" + patrol + "  - {command: remove, schedules: ['0 0 * * *']}\n" + keep)
-		if err := f.member.readSchedules(root, f.now.Add(-time.Minute), true); err != nil {
-			t.Fatal(err)
-		}
-		var complete func(outcome)
-		f.member.dispatch = func(_ string, _ func(context.Context) outcome, finish func(outcome)) outcome {
-			complete = finish
-			return launched
-		}
-
-		now := f.now
-		if got := f.member.cycle(t.Context(), f.run, false, f.now); got != launched {
-			t.Fatalf("schedule did not launch: %v", got)
-		}
-		finishPatrol := complete
-		save("task_schedules:\n" + keep + patrol)
-		f.now = now.Add(time.Minute)
-		if got := f.member.cycle(t.Context(), f.run, false, f.now); got != launched || len(f.member.pending) != 0 {
-			t.Fatalf("expected only the retained pending command, got %v with queue %v", got, f.member.pending)
-		}
-		if !f.member.scheduled[1].due.After(f.now) {
-			t.Fatal("schedule did not advance while the occurrence ran")
-		}
-		finishPatrol(result)
-		if len(f.member.pending) != 1 || !f.member.pending[0].at.Equal(now) || f.member.pending[0].line != TicketCommand {
-			t.Fatalf("the original schedule slot was lost after result %v: %v", result, f.member.pending)
-		}
-		// Remove both the queued retry and the command still in flight.
-		save("task_schedules: []")
-		f.now = f.now.Add(time.Minute)
-		if got := f.member.cycle(t.Context(), f.run, false, f.now); got != deferred {
-			t.Fatal("removed retry launched")
-		}
-		complete(result)
-		if len(f.member.pending) != 0 {
-			t.Fatal("removed schedule requeued on completion")
-		}
-	}
-}
-
 func TestDeferredRoutineCompletionWakesAnExhaustedPatrol(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	f.ticket("Retry when the service is back")
