@@ -710,7 +710,7 @@ export const resources = {
           "Could not switch workspaces. Check the workspace path and try again.",
         initialCreated: {
           title: "Initial settings created",
-          body: "Settings directory:\n{{configDir}}",
+          body: "Settings directory: {{configDir}}",
         },
         saveMode: {
           manual:
@@ -1985,7 +1985,7 @@ export const resources = {
           "ワークスペースを切り替えられませんでした。パスを確認してもう一度試してください。",
         initialCreated: {
           title: "初期設定を作成しました",
-          body: "設定ディレクトリ:\n{{configDir}}",
+          body: "設定ディレクトリ: {{configDir}}",
         },
         saveMode: {
           manual: "各セクションの必須項目を入力し、「初期設定を作成」を押して設定を保存します。",

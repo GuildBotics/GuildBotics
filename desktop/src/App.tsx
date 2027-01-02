@@ -191,7 +191,7 @@ const MEMORY_FOCUS_SEARCH_PARAMS = [
 export function App() {
   const { t } = useTranslation();
   const { t: repositoryT } = useTranslation("repository");
-  const { pathname, search, hash } = useLocation();
+  const { pathname, search, hash, state } = useLocation();
   const navigate = useNavigate();
   const streamLost = useContext(ChangeStreamLost);
   const hub = useHubStatus();
@@ -470,7 +470,7 @@ export function App() {
       {hosted ? <RepositoryAlertBands hubOperating={Boolean(hub.data?.operation)} /> : null}
       {configured && !waitingForWorkspace ? <SystemAlertBand key={visibleWorkspace} /> : null}
       {waitingForWorkspace ? null : workspaceRedirect ? (
-        <Navigate replace to={workspaceRedirect + search + hash} />
+        <Navigate replace to={workspaceRedirect + search + hash} state={state} />
       ) : logSettings ? (
         <Stack gap="lg">
           <Header title={labels["/diagnostics"]} />
