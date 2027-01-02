@@ -1160,9 +1160,18 @@ func TestPatrolResumesAfterDependenciesClose(t *testing.T) {
 	}
 }
 
-func TestRepairResumedFromChecksCompletesOnlyIfItsPullMerged(t *testing.T) {
-	for _, merged := range []bool{false, true} {
-		t.Run(fmt.Sprintf("merged=%t", merged), func(t *testing.T) {
+func TestRepairCompletesAfterItsPullMergesUnlessMainFailsAgain(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		before, merged, comment, red bool
+		reasons                      []string
+	}{
+		{name: "merged during the resumed run", merged: true, reasons: []string{"working_lane", "pull_request_checks"}},
+		{name: "merged before the next run", before: true, merged: true, comment: true, reasons: []string{"working_lane", "issue_comment"}},
+		{name: "closed during the resumed run", reasons: []string{"working_lane", "pull_request_checks"}},
+		{name: "main failed again after the merge", before: true, merged: true, red: true, reasons: []string{"working_lane", "issue_comment"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			var reasons []string
 			var ticket string
@@ -1181,20 +1190,23 @@ func TestRepairResumedFromChecksCompletesOnlyIfItsPullMerged(t *testing.T) {
 				if err := hostMember(ctx, e, "Progress.", "ticket", "comment", "--url", ticket); err != nil {
 					return wire.CommandReplyJson{}, err
 				}
-				if task.TriggerReason != "pull_request_checks" {
+				if len(reasons) == 1 {
 					return wire.CommandReplyJson{}, hostMember(ctx, e, "Waiting.", "checks", "await")
 				}
-				end()
+				if !tc.before {
+					end()
+				}
 				completion = hostMember(ctx, e, "Repaired.", "task", "complete", "--status", "done")
 				return wire.CommandReplyJson{}, completion
 			})
 			w := branviltest.NewWorld(t, nil)
 			w.Member(w.Owner, member, "agent")
 			runner := branviltest.NewRunner(w, "repair-fixture")
+			spare := branviltest.NewRunner(w, "spare-fixture")
 			w.Land("setup", []branviltest.File{{Path: ".guildbotics-ci.toml", Content: branviltest.RequiredPipeline("unit")}}, runner)
 			runner.Drain("success")
 			ticket = w.SeedRepair(member).S("url")
-			runner.URL = w.URL
+			runner.URL, spare.URL = w.URL, w.URL
 			attachPatrolWorld(t, f, w)
 			author := w.Service.Agent(branviltest.WS, member, "Fixture Member", nil)
 			defer author.Close()
@@ -1203,8 +1215,9 @@ func TestRepairResumedFromChecksCompletesOnlyIfItsPullMerged(t *testing.T) {
 			pull := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "fix", Title: "Fix", Tickets: []branvil.LinkInput{{URL: ticket}}})).View
 			end = func() {
 				path := w.PullPath(pull.Number)
-				if merged {
-					w.Want(200, "POST", path+"/merge", w.Owner, map[string]any{"expected_head": pull.HeadSHA, "expected_base": pull.BaseSHA})
+				if tc.merged {
+					// The ticket stays open until the squash commit is verified.
+					w.Want(200, "POST", path+"/merge", w.Owner, map[string]any{"expected_head": pull.HeadSHA, "expected_base": pull.BaseSHA, "method": "squash"})
 				} else {
 					w.Want(200, "POST", path+"/close", w.Owner, nil)
 				}
@@ -1215,11 +1228,26 @@ func TestRepairResumedFromChecksCompletesOnlyIfItsPullMerged(t *testing.T) {
 			}
 			poll()
 			runner.Drain("success")
+			if tc.before {
+				end()
+			}
+			if tc.comment {
+				w.Want(201, "POST", w.RepoPath()+"/tickets/1/comments", w.Owner, map[string]any{"body": "Thank you."})
+			}
+			if tc.red {
+				branviltest.Eventually(t, "the failure report", func() bool {
+					// Retries of a failed job go to another runner.
+					runner.Drain("failure")
+					spare.Drain("failure")
+					page := must(author.Read(t.Context(), branvil.TicketComments, ticket, nil, ""))
+					return slices.ContainsFunc(page.Items, func(raw jsontext.Value) bool { return strings.Contains(string(raw), "failed again") })
+				})
+			}
 			poll()
-			if len(reasons) != 2 || reasons[1] != "pull_request_checks" {
+			if !slices.Equal(reasons, tc.reasons) {
 				t.Fatalf("runs %v", reasons)
 			}
-			if merged && completion != nil || !merged && (completion == nil || !strings.Contains(completion.Error(), base.T("en", "capabilities.task_runs.repair_required"))) {
+			if done := tc.merged && !tc.red; done && completion != nil || !done && (completion == nil || !strings.Contains(completion.Error(), base.T("en", "capabilities.task_runs.repair_required"))) {
 				t.Fatalf("completion: %v", completion)
 			}
 		})

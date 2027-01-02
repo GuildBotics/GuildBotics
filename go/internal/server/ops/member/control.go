@@ -535,20 +535,12 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 		if err != nil {
 			return nil, err
 		}
-		// The pull request whose checks this run resumed from can merge before the run ends.
-		resumed := pull.Merged && slices.ContainsFunc(record.ProviderEvidence, func(item any) bool {
-			kind, payload := evidence(item)
-			return kind == "checks_resumed" && textAt(objectAt(payload, "target"), "url") == url
-		})
-		if pull.State != "open" && !resumed {
-			continue
-		}
-		if needsRepairPull {
-			linked, err := s.linksRepairTicket(code.LocalTicketLinks(pull))
+		if needsRepairPull && (pull.State == "open" || pull.Merged) {
+			repairs, err := s.repairs(code, pull)
 			if err != nil {
 				return nil, err
 			}
-			needsRepairPull = !linked
+			needsRepairPull = !repairs
 		}
 		if pull.State != "open" || !strings.EqualFold(pull.Author, inv.PersonID) {
 			continue
@@ -565,20 +557,34 @@ func (s *session) readiness(record observability.RunRecord, remains bool, status
 	return results, nil
 }
 
-// Unlike patrol, completion still counts a repair ticket closed by verification during the run.
-func (s *session) linksRepairTicket(links []branvil.LinkView) (bool, error) {
+// repairs reports whether pull is an open repair, or a merged one that no
+// failure reported on its ticket includes. A pull request can merge at any time
+// around a run. Unlike patrol, completion still counts a repair ticket closed
+// by verification during the run.
+func (s *session) repairs(code *branvil.Agent, pull *branvil.PullView) (bool, error) {
 	tickets, err := s.agent("ticket_service")
 	if err != nil {
 		return false, err
 	}
 	defer tickets.Close()
-	for _, link := range links {
+	for _, link := range code.LocalTicketLinks(pull) {
 		ticket, err := tickets.TicketView(s.ctx, link.URL)
 		if err != nil {
 			return false, err
 		}
-		if ticket.Repair {
+		if !ticket.Repair {
+			continue
+		}
+		if pull.State == "open" {
 			return true, nil
+		}
+		// A finished repair of other work is no evidence for this one.
+		if ticket.State != "open" && !slices.Contains([]string{link.URL, pull.URL}, s.invocation.WorkIdentity) {
+			continue
+		}
+		merged, err := code.RepairMerged(s.ctx, pull, link.URL)
+		if err != nil || merged {
+			return merged, err
 		}
 	}
 	return false, nil
