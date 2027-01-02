@@ -1210,6 +1210,7 @@ describe("Command editor screen", () => {
           { type: "command.started" },
           {
             type: "command.artifacts_unsaved",
+            timestamp: "2026-06-04T01:00:01Z",
             presentation: {
               label_key: "",
               label_fallback: "command.artifacts_unsaved",
@@ -1233,7 +1234,9 @@ describe("Command editor screen", () => {
 
     const output = await screen.findByRole("tabpanel", { name: t("commands.output") });
     expect(within(output).getByText("done")).toBeVisible();
-    expect(await screen.findByText("too large to save")).toBeVisible();
+    // The timeline in the other tab has it too, out of sight.
+    const files = (await screen.findByText(t("commands.runFiles"))).parentElement!;
+    expect(within(files).getByText("too large to save")).toBeVisible();
   });
 
   it("says why a run request failed until another run starts", async () => {
