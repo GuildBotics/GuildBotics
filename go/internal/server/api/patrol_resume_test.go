@@ -13,6 +13,7 @@ import (
 	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil"
 	"guildbotics/go/internal/branvil/branviltest"
+	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/environment"
 	"guildbotics/go/internal/environment/choicetest"
 	"guildbotics/go/internal/environment/envtest"
@@ -125,6 +126,7 @@ func TestSavedPatrolInstructions(t *testing.T) {
 	channel := chatChannel(f)
 	replaceFixtureFile(t, channel, chatMessage("M1", "M1", "Please adjust"))
 	addOwner(t, f)
+	var closedURL string
 	var batch []map[string]string
 	for reason, fields := range map[string]map[string]any{
 		"interactive": {"interactive": true, "lane": "ready"},
@@ -136,12 +138,16 @@ func TestSavedPatrolInstructions(t *testing.T) {
 		fields["title"], fields["assignee"] = reason, member
 		ticket := s.Want(201, "POST", path, owner, fields)
 		if reason == "closed" {
+			closedURL = ticket.S("url")
 			s.Want(200, "PATCH", path+"/"+ticket.S("key"), owner, map[string]any{"state": "closed"})
 		}
 		batch = append(batch, savedInput("ticket", ticket.S("url"), reason))
 	}
 	mention := s.Want(201, "POST", path, owner, map[string]any{"title": "Question", "body": "ask @" + member, "assignee": "rowan", "lane": "ready"})
-	batch = append(batch, savedInput("ticket_mention", mention.S("url"), "mention"))
+	unreachable := savedInput("ticket", closedURL, "unreachable")
+	unreachable["thread_id"] = "removed"
+	notices := batch
+	batch = append(batch, unreachable, savedInput("ticket_mention", mention.S("url"), "mention"))
 	priorPatrolRun(t, f, clock.Now(), observability.RunRecord{RunID: "prior", WorkKind: "chat", ProviderEvidence: []any{map[string]any{"type": "work_instruction", "payload": batch}}})
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
@@ -151,18 +157,34 @@ func TestSavedPatrolInstructions(t *testing.T) {
 	clock.Advance(time.Minute)
 	tick()
 	tick()
-	if len(chatLines(t, channel)) != len(batch) {
+	if len(chatLines(t, channel)) != len(notices)+1 {
 		t.Fatal("unexpected instruction reply", chatLines(t, channel))
 	}
 	if s.OK(path+"/"+mention.S("key"), owner).S("lane") != "ready" {
 		t.Fatal("mention moved ticket")
 	}
-	for _, i := range batch[:len(batch)-1] {
+	for _, i := range notices {
 		want := base.T("en", "cli.member.instruction_"+i["event_id"], "url", i["url"])
 		if got := replies(t, channel, want); len(got) != 1 || got[0]["thread_id"] != "M1" {
 			t.Fatal(want, chatLines(t, channel))
 		}
 	}
+	for _, raw := range must(observability.OpenRunStore(f.Workspace()).Read("prior")).ProviderEvidence {
+		item := raw.(map[string]any)
+		if item["type"] == "instruction_closed" {
+			marker := item["payload"].([]any)[0].(map[string]any)
+			if marker["url"] == closedURL && marker["event_id"] == "unreachable" {
+				return
+			}
+		}
+	}
+	t.Fatal("closed instruction was not retired in the source run")
+}
+
+func pausedPull(url string) map[string]string {
+	pause := savedInput("pull_request", url, "stop")
+	pause["action"], pause["position"], pause["text"] = "pause", "2020-01-01T00:00:00.000000Z 1", "stop"
+	return pause
 }
 
 func TestAwaitedPatrolPull(t *testing.T) {
@@ -207,8 +229,9 @@ func TestAwaitedPatrolPull(t *testing.T) {
 					}
 					return wire.CommandReplyJson{}, err
 				}
-				if !strings.Contains(string(inv.Payload["chat_instructions"]), "adjust order") {
-					t.Error("missing instruction")
+				var inputs []map[string]any
+				if err := json.Unmarshal(inv.Payload["chat_instructions"], &inputs); err != nil || len(inputs) != 2 || inputs[0]["text"] != "adjust order" || inputs[1]["action"] != "resume" || inputs[1]["author_id"] != "alice" {
+					t.Error("unexpected instructions", inputs, err)
 				}
 				if err := hostMember(ctx, e, "Changed", "pr", "comment", "--url", inv.Work.Identity); err != nil {
 					return wire.CommandReplyJson{}, err
@@ -238,13 +261,28 @@ func TestAwaitedPatrolPull(t *testing.T) {
 				kind, subject = "tools/update-dependencies", "prior"
 				run.WorkKind, run.WorkIdentity, run.Result.SubjectType = kind, observability.WorkIdentity{"run_id": "prior"}, kind
 			} else {
-				run.ProviderEvidence = []any{map[string]any{"type": "work_instruction", "payload": []map[string]string{savedInput(kind, subject, "C1:M2")}}}
+				input := savedInput(kind, subject, "C1:M2")
+				input["position"] = "2020-01-01T00:01:00.000000Z 2"
+				run.ProviderEvidence = []any{map[string]any{"type": "work_instruction", "payload": []map[string]string{pausedPull(subject), input}}}
+				w.Want(201, "POST", w.PullPath(pull.Number)+"/comments", w.Rowan, map[string]any{"body": "/resume"})
 			}
 			wait := must(base.NewWorkflowStatus(base.WorkflowStatusFields{Reason: base.ReasonAwaitingChecks, PersonID: member, RunID: "prior", Head: pull.HeadSHA, WorkKind: kind, WorkIdentity: subject}))
 			run.ProviderEvidence = append(run.ProviderEvidence, map[string]any{"type": "checks_awaited", "payload": map[string]any{"target": map[string]any{"url": pull.URL}, "meta": wait.Payload()}})
 			priorPatrolRun(t, f, clock.Now(), run)
 			f.RunService(t)
 			defer stopScheduler(t, f, true)
+			if origin == "chat" {
+				tick()
+				clock.Advance(time.Minute)
+				tick()
+				tick()
+				if len(must(observability.OpenRunStore(f.Workspace()).Records())) != 1 {
+					t.Fatal("non-owner resumed paused checks")
+				}
+				w.Want(201, "POST", w.PullPath(pull.Number)+"/comments", w.Owner, map[string]any{"body": "/resume"})
+				clock.Advance(time.Minute)
+				tick()
+			}
 			got := starts.next(t)
 			if got.WorkKind != kind || got.WorkIdentity != subject {
 				t.Fatalf("unexpected work: %s %s", got.WorkKind, got.WorkIdentity)
@@ -318,7 +356,16 @@ func TestSavedPatrolRateLimit(t *testing.T) {
 func TestRateStoppedTicketAndLinkedPullTakeTurns(t *testing.T) {
 	t.Parallel()
 	starts := make(patrolStarts)
-	f, clock, tick := scheduledFixture(t, starts.guest, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['* * * * *']}]\n")
+	f, clock, tick := scheduledFixture(t, func(ctx context.Context, e environment.Entry) (wire.CommandReplyJson, error) {
+		req, err := envtest.Request(e)
+		if err != nil || req.Name != patrol {
+			return wire.CommandReplyJson{}, err
+		}
+		if req.Invocation.Source == "manual" {
+			return wire.CommandReplyJson{}, fmt.Errorf("manual patrol started while pull was paused")
+		}
+		return starts.guest(ctx, e)
+	}, "routine: false\n", "task_schedules: [{command: "+patrol+", schedules: ['* * * * *']}]\n")
 	w := pullPatrolFixture(t, f, nil)
 	path := w.RepoPath() + "/tickets"
 	author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
@@ -334,13 +381,22 @@ func TestRateStoppedTicketAndLinkedPullTakeTurns(t *testing.T) {
 	}
 	const past = "2001-01-01T00:00:00Z"
 	url := stopped("resume", past).S("url")
-	stopped("unknown", "")
+	other := stopped("unknown", "").S("url")
 	stopped("later", "2099-01-01T00:00:00Z")
 	blocked := stopped("blocked", past)
-	other := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Other", "assignee": member, "lane": "new"}).S("url")
+
 	w.Want(200, "PATCH", path+"/"+blocked.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{other}})
+	w.PushChange("old", "old.txt", "old")
+	old := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "old", Title: "Paused", Tickets: []branvil.LinkInput{{URL: url}, {URL: other}}})).View
+	priorPatrolRun(t, f, clock.Now(), observability.RunRecord{RunID: "pause", WorkKind: "chat", ProviderEvidence: []any{map[string]any{"type": "work_instruction", "payload": []map[string]string{pausedPull(old.URL)}}}})
+
 	w.PushChange("topic", "file", "change")
 	pull := must(author.CreatePull(t.Context(), branviltest.Repo, branvil.NewPull{Head: "topic", Title: "Both", Tickets: []branvil.LinkInput{{URL: url}, {URL: other}}})).View
+	res := f.Call(t, "POST", runPath, map[string]any{"command": patrol, "person": member})
+	if res.Status != 200 || res.JSON(t)["trace_id"] != "" {
+		t.Fatalf("patrol with paused pull: %d %s", res.Status, res.Body)
+	}
+	w.Want(200, "POST", w.PullPath(old.Number)+"/close", w.Owner, nil)
 	f.RunService(t)
 	defer stopScheduler(t, f, true)
 	tick()
@@ -472,6 +528,9 @@ func TestDirectPatrolInstructionResumesBlockedPull(t *testing.T) {
 	if first.Result == nil || first.Result.Status != observability.Blocked {
 		t.Fatal(first.Result)
 	}
+	until(t, "first run releases its work", func() bool {
+		return len(f.Call(t, "GET", api.Prefix+"/members/status", nil).JSON(t)["active_works"].([]any)) == 0
+	})
 	clock.Advance(time.Minute)
 	tick()
 	tick()
@@ -486,5 +545,37 @@ func TestDirectPatrolInstructionResumesBlockedPull(t *testing.T) {
 	}
 	if run := finished(t, f, got["run_id"]); run.Result == nil || run.Result.Status != observability.Blocked || run.Result.SubjectURL != pull.URL {
 		t.Fatal(run.Result)
+	}
+}
+
+func TestDirectPatrolInstructionRequiresReadableLinks(t *testing.T) {
+	t.Parallel()
+	f, id := runFixture(t, nil)
+	w := pullPatrolFixture(t, f, nil)
+	author := w.Service.Agent(branviltest.WS, member, "Fixture", nil)
+	defer author.Close()
+	ticket := func(title string) branvil.LinkInput {
+		return branvil.LinkInput{URL: w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": title, "assignee": member}).S("url")}
+	}
+	pull, _ := requestFeedback(t, w, author, "linked", ticket("First"), ticket("Second"), ticket("Missing"))
+	// Simulate a missing ticket record while the pull still lists all links.
+	if err := w.Service.Store.Write(func(writer *store.Writer) error {
+		tickets, err := store.PrefixAll[branvil.Ticket](&writer.Reader, store.Tickets, nil)
+		if err != nil {
+			return err
+		}
+		for _, ticket := range tickets {
+			if ticket.Title == "Missing" {
+				_, err := writer.Del(store.Tickets, store.Key{}.S(ticket.Repo).U(ticket.Number))
+				return err
+			}
+		}
+		return fmt.Errorf("missing fixture ticket")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res := instructWork(t, f, id, "--pr-url", pull.URL, "Try again")
+	if res.ExitCode != 1 || res.Stderr == "" || len(must(observability.OpenRunStore(f.Workspace()).Records())) != 0 {
+		t.Fatal(res)
 	}
 }
