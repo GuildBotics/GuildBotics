@@ -38,6 +38,8 @@ func CheckImage(image *config.BaseImage, architecture, held, command string) Ima
 		params = append(params, "declared", strings.Join(slices.Sorted(maps.Keys(image.Digests)), ", "))
 		status.Warning = &vm.Failure{Key: imageKeys + "undeclared", Params: params}
 	case expected != held:
+		params = append(params, "digest", shortDigest(expected))
+		status.Warning = &vm.Failure{Key: imageKeys + "mismatch", Params: params}
 	}
 	return status
 }

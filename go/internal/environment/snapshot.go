@@ -394,7 +394,7 @@ func RemoveSnapshots(workspace string, remove func(path string) error) ([]string
 		return nil, unreadable(dir, err)
 	}
 	if lock == nil {
-		return nil, nil
+		return nil, buildRunning()
 	}
 	defer lock.Release()
 	entries, err := os.ReadDir(dir)
@@ -426,7 +426,7 @@ func removeEntry(dir string, entry fs.DirEntry, remove func(path string) (bool, 
 	case entry.IsDir():
 		return remove(path)
 	case entry.Type().IsRegular() &&
-		strings.HasSuffix(entry.Name(), retrySuffix):
+		(strings.HasSuffix(entry.Name(), failedSuffix) || strings.HasSuffix(entry.Name(), retrySuffix)):
 		return false, os.Remove(path)
 	}
 	return false, nil
