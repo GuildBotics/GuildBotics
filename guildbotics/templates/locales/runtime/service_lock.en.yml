@@ -41,7 +41,7 @@ en:
   restore_device_key: "Prepare this machine's device key first: on Linux run guildbotics server hub-credentials as the Hub's user; on macOS or Windows sign in to the desktop as the Hub owner."
   restore_code_host: "The backup's upstream secrets are named after another code host directory. Pass the backed-up Hub's GUILDBOTICS_CODE_HOST_DATA_DIR with --from-code-host."
   restore_account: "Set the %{provider} account of %{member} again under Accounts on code hosts."
-  restore_webhook: "Set the webhook URL again under Settings → Notifications."
+  restore_webhook: "Set the webhook URL again in Notifications under Settings → Integrations."
   restore_secret: "This machine cannot open the backup's secrets. Set %{name} again: guildbotics secrets %{scope} set %{name}"
   restore_logins: "Backups hold no AI CLI tool logins. Sign in again: guildbotics environment login <TOOL>"
   restore_ci_images: "Backups exclude CI images. Check each Linux job's image in .guildbotics-ci.toml. After starting the Hub, use Settings → Agent execution environment → Images → Add image to pull each image again or reload its archive before running CI."

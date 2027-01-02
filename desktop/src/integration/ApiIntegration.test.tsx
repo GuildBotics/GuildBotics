@@ -486,7 +486,7 @@ describe("Setup integration (real client + mock server)", () => {
 
     await fill(user, screen.getByLabelText("Project description"), "Demo project");
     await user.click(screen.getByRole("link", { name: t("setup.nav.integrations") }));
-    const chat = screen.getByRole("combobox", { name: t("setup.integrations.chat") });
+    const chat = screen.getByRole("combobox", { name: t("setup.integrations.service") });
     expect(chat).toHaveValue(t("setup.integrations.none"));
     await user.click(chat);
     await user.click(await screen.findByRole("option", { name: "Slack" }));

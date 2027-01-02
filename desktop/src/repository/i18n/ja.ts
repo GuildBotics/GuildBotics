@@ -993,10 +993,12 @@ export const ja: Record<MessageKey, string> = {
     "head の必須チェックと承認がそろい、base と衝突しなければ、作成者として自動で {{host}} に出します。マージは {{host}} で人が行います。{{host}} のチェックが成功すると、PR ごとに通知します。base との組み合わせは、マージのあとに確かめます。止めておくにはドラフトのままにしてください。",
   "settings.notifications": "通知",
   "notifications.help":
-    "通知は「通知」画面に出ます。webhook を設定すると、Slack などにも同じ内容が届きます（Slack の Incoming Webhook がそのまま受け取れます）。通知するのは、メンバーの作業が人の対応を待って止まったとき、自動再レビューの上限に達したとき、定期実行が失敗したとき、自動で取り込むリポジトリの PR がホストでマージできるようになったとき（PR ごとに 1 回）、既定ブランチの確認が失敗して修復チケットを作ったとき、対話で進めるチケットに着手できるようになったとき、Hub の更新が止まったときや手作業が要るときです。webhook の URL は資格情報として保管し、二度と表示しません。",
+    "メンバーの作業が止まったときや、定期実行が失敗したときなどの通知を、「通知」画面のほかに、選んだサービスにも送ります。すべてのワークスペースで共通の設定です。",
   "notifications.url": "Webhook の URL",
-  "notifications.urlHelp":
-    "http または https の URL です。保存すると設定済みのものを置き換えます。",
+  "notifications.urlHelp": "Slack App の「Incoming Webhooks」で発行した URL を入力します。",
+  "notifications.urlHelpSet":
+    "Slack App の「Incoming Webhooks」で発行した URL を入力します。保存済みの値は表示しません。空欄のままなら現在の URL を維持します。",
+  "notifications.urlRequired": "Webhook の URL を入力してください。",
   "notifications.problem":
     "直近の通知を送信できませんでした。Webhook の URL と通知先の稼働状況を確認してください。",
   "notifications.unavailable": "Webhook の設定を読み取れませんでした。",
@@ -1004,8 +1006,7 @@ export const ja: Record<MessageKey, string> = {
     "Webhook を保存できませんでした。URL を確かめてから、もう一度試してください。",
   "notifications.removeFailed": "Webhook を外せませんでした。もう一度試してください。",
   "notifications.set": "設定済み（{{host}}）",
-  "notifications.unset": "未設定",
-  "notifications.remove": "削除",
+  "notifications.removes": "保存すると、Webhook の URL を削除します。",
   "settings.responder": "既定の担当者",
   "settings.responderAuto": "自動",
   "settings.responderHelp":

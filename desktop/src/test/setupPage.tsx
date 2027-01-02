@@ -576,7 +576,7 @@ export function teamIntelligenceConfig(
 
 /** Saving is deliberate now, so every settings test has to press the button. */
 export async function chooseSlack(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole("combobox", { name: t("setup.integrations.chat") }));
+  await user.click(await screen.findByRole("combobox", { name: t("setup.integrations.service") }));
   await user.click(await screen.findByRole("option", { name: "Slack" }));
 }
 

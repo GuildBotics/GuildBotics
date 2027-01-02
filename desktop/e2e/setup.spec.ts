@@ -62,7 +62,7 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
 
   await test.step("3. Leave chat unused", async () => {
     await page.getByRole("link", { name: "Integrations", exact: true }).click();
-    const chat = page.getByRole("combobox", { name: "Chat", exact: true });
+    const chat = page.getByRole("combobox", { name: "Service", exact: true });
     await expect(chat).toHaveValue("Not used");
     await chat.click();
     await expect(page.getByRole("option")).toHaveText(["Not used", "Slack"]);
@@ -107,10 +107,11 @@ test("follows the first setup, saves the workspace, and opens Service", async ({
   await test.step("Enable Slack after initial setup", async () => {
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("link", { name: "Integrations", exact: true }).click();
-    await page.getByRole("combobox", { name: "Chat", exact: true }).click();
+    const chat = page.getByRole("region", { name: "Chat", exact: true });
+    await chat.getByRole("combobox", { name: "Service", exact: true }).click();
     await page.getByRole("option", { name: "Slack", exact: true }).click();
     await closeTerms("Slack terms");
-    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await chat.getByRole("button", { name: "Save", exact: true }).click();
     await expect
       .poll(() => readProject().services)
       .toEqual({

@@ -140,9 +140,9 @@ test("captures notification settings and the settings layout model", async ({ pa
   await page.route("**/api/v1/admin/webhook", (route) =>
     route.fulfill({ json: { set: true, host: "hooks.example.test", problem: "Synthetic error" } }),
   );
-  await page.goto(`${settings}/notifications`);
+  await page.goto("/workspaces/acme/setup?section=integrations");
   await expect(page.getByText("Set (hooks.example.test)")).toBeVisible();
-  await capture(page, "repository-notifications");
+  await capture(page, "integrations");
 
   await page.goto("/workspaces/acme/setup?section=environment");
   await expect(page.getByRole("rowheader", { name: "Base image" })).toBeVisible();

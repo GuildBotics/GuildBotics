@@ -308,7 +308,6 @@ test("opens the repository list and editor in the same settings layout", async (
     "Machines",
     "LLM / AI CLI tools",
     "Agent execution environment",
-    "Notifications",
     "Logs",
     "Verification",
     "Third-party licenses",
@@ -592,9 +591,35 @@ test("opens each member screen directly and manages CI images with the agent env
   await expect(page.getByRole("rowheader", { name: "Base image" })).toBeVisible();
   await expect(images.getByRole("button", { name: "Add image" })).toBeVisible();
 
-  await section("Notifications").click();
-  await expect(page.getByRole("heading", { name: "Notifications", level: 3 })).toBeVisible();
-  await expect(page.getByText("Webhook URL", { exact: true })).toBeVisible();
+  await section("Integrations").click();
+  const notifications = page.getByRole("region", { name: "Notifications", exact: true });
+  const service = notifications.getByRole("combobox", { name: "Service", exact: true });
+  await expect(service).toHaveValue("Not used");
+  await service.click();
+  await page.getByRole("option", { name: "Slack", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Slack terms" })
+    .getByRole("button", { name: "Close" })
+    .click();
+  const save = notifications.getByRole("button", { name: "Save", exact: true });
+  const host = `${`${"n".repeat(60)}.`.repeat(3)}example.test`;
+  await notifications
+    .getByLabel("Webhook URL", { exact: true })
+    .fill(`https://${host}/services/e2e`);
+  await save.click();
+  // The URL is never shown again, so its whole host has to be readable here.
+  const set = notifications.getByText(`Set (${host})`);
+  await expect(set).toBeVisible();
+  await page.setViewportSize({ width: 1024, height: 900 });
+  expect(await set.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+  await service.click();
+  await page.getByRole("option", { name: "Not used", exact: true }).click();
+  // Saving now removes the URL, and the button looks like it.
+  await expect(save).toHaveAttribute("style", /--button-color: var\(--color-danger-text\)/);
+  await save.click();
+  await expect(notifications.getByText("Saved", { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(service).toHaveValue("Not used");
 });
 
 test("keeps environment save in view while inspecting the device", async ({ page }) => {

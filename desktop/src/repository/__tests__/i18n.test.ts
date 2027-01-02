@@ -36,18 +36,11 @@ describe("i18n", () => {
       for (const key of [
         "settings.autoLandHelp",
         "settings.autoLandHelpUpstream",
-        "notifications.help",
         "landing.missing",
       ] as const) {
         expect(words[key]).not.toMatch(/gate|queue|検問|列/i);
       }
     }
-    expect(dictionaries.ja["notifications.help"]).toContain("PR ごとに 1 回");
-    expect(dictionaries.en["notifications.help"]).toContain("once per PR");
-    expect(dictionaries.ja["notifications.help"]).toContain("修復チケット");
-    expect(dictionaries.en["notifications.help"]).toContain("repair ticket");
-    expect(dictionaries.ja["notifications.help"]).toContain("作業が人の対応を待って止まった");
-    expect(dictionaries.en["notifications.help"]).toContain("member work stops");
   });
 
   it("describes automatic responders as agent PR authors in both languages", () => {
