@@ -1086,6 +1086,29 @@ describe("ticket view", () => {
     });
   });
 
+  it.each([
+    { relations: "no relation", blocks: [], offered: ["New", "Ready", "In progress", "Done"] },
+    {
+      relations: "a relation",
+      blocks: [
+        {
+          url: card("2", "ready").url,
+          repository: "acme/demo",
+          key: "2",
+          title: "Waiting",
+          state: "open" as const,
+        },
+      ],
+      offered: ["Ready", "In progress", "Done"],
+    },
+  ])("offers $offered as the progress of a ticket with $relations", async ({ blocks, offered }) => {
+    fakeApi(ticketRoutes({ [`GET ${TICKET}`]: json(200, card("1", "ready", { blocks })) }));
+    const user = userEvent.setup();
+    renderApp("/workspaces/acme/repos/demo/tickets/1");
+    await user.click(await screen.findByRole("combobox", { name: "Progress" }));
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(offered);
+  });
+
   it("says why a parent with open children is not closed as completed", async () => {
     fakeApi(
       ticketRoutes({

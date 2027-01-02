@@ -102,6 +102,10 @@ func TestCreationCommitsAssignmentModeRelationsAndLaneTogether(t *testing.T) {
 	w := branviltest.NewWorld(t, nil)
 	parent := w.Ticket("Parent")
 	blocker := w.Ticket("Blocker")
+	// Ready already, so that only the created ticket takes the lane's start.
+	for _, t := range []branviltest.J{parent, blocker} {
+		w.Want(200, "PUT", pathOf(w, t)+"/board", w.Mira, map[string]any{"lane": "ready"})
+	}
 	for _, interactive := range []bool{false, true} {
 		for _, relation := range []string{"none", "parent", "blocker", "both"} {
 			withParent := relation == "parent" || relation == "both"

@@ -1110,7 +1110,6 @@ func TestPatrolNotifiesOnlyForDependenciesOutsidePatrol(t *testing.T) {
 			if manual {
 				for _, fields := range []map[string]any{
 					{"title": "Interactive", "interactive": true, "lane": "ready", "assignee": member},
-					{"title": "Unscheduled", "lane": "new", "assignee": member},
 					{"title": "Unassigned", "lane": "ready"},
 				} {
 					d := s.Want(201, "POST", path, branviltest.OwnerToken, fields)

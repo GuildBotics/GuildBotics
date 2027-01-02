@@ -351,12 +351,74 @@ func resolveTicketURL(r *store.Reader, baseURL, url string) (repo *Repo, t *Tick
 	return repo, t, true, err
 }
 
-func writeTicket(w *store.Writer, old, t *Ticket) error {
-	var oldIndex []ixEntry
-	if old != nil {
-		oldIndex = ticketIndex(old)
+// hasRelations is whether t has a parent, a child, a blocker or a ticket it
+// blocks, open or closed.
+func hasRelations(r *store.Reader, t *Ticket) (bool, error) {
+	if t.Parent != nil || len(t.BlockedBy) > 0 {
+		return true, nil
 	}
-	return putIndexed(w, store.Tickets, itemKey(t.Repo, t.Number), oldIndex, t, ticketIndex(t))
+	children, err1 := referrers(r, idOf(t), "parent")
+	blocks, err2 := referrers(r, idOf(t), "blocked_by")
+	return len(children)+len(blocks) > 0, errors.Join(err1, err2)
+}
+
+// named are the tickets t itself names: its blockers and its parent.
+func named(t *Ticket) []ItemID {
+	ids := slices.Clone(t.BlockedBy)
+	if t.Parent != nil {
+		ids = append(ids, *t.Parent)
+	}
+	return ids
+}
+
+// writeTicket writes t over old (nil: a new ticket). An open ticket with
+// relations is never new: t and the tickets it newly names become ready.
+// The write is refused when one of those is in an archived repository.
+func writeTicket(w *store.Writer, old, t *Ticket) error {
+	r := &w.Reader
+	if t.State == "open" && t.Lane == "new" {
+		related, err := hasRelations(r, t)
+		if err != nil {
+			return err
+		}
+		if related {
+			placed, err := place(r, t, "ready", nil, nil)
+			if err != nil {
+				return err
+			}
+			*t = *placed
+		}
+	}
+	var oldIndex []ixEntry
+	var known []ItemID
+	if old != nil {
+		oldIndex, known = ticketIndex(old), named(old)
+	}
+	if err := putIndexed(w, store.Tickets, itemKey(t.Repo, t.Number), oldIndex, t, ticketIndex(t)); err != nil {
+		return err
+	}
+	for _, id := range named(t) {
+		if slices.Contains(known, id) {
+			continue
+		}
+		other, err := ticketByID(r, id)
+		if err != nil {
+			return err
+		}
+		if other.State != "open" || other.Lane != "new" {
+			continue
+		}
+		if _, err := writableByID(r, other.Repo); err != nil {
+			return err
+		}
+		next := cloneTicket(other)
+		next.Revision++
+		next.UpdatedAt = t.UpdatedAt
+		if err := writeTicket(w, other, next); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // NewTicket is a ticket to create.
@@ -366,7 +428,8 @@ type NewTicket struct {
 	Labels       []string `json:"labels,omitzero"`
 	DefineLabels []string `json:"define_labels,omitzero"`
 	// Lane is the open lane of its workspace's board the ticket goes to the
-	// start of: new, ready or in_progress.
+	// start of: new (the default), ready or in_progress. New becomes ready
+	// with a parent or blockers.
 	Lane        *string  `json:"lane"`
 	Interactive bool     `json:"interactive,omitzero"`
 	Assignee    *string  `json:"assignee"`
@@ -437,14 +500,11 @@ func (a *App) createTicket(c *caller, repoPath string, input NewTicket) (*Ticket
 		return nil, err
 	}
 	lane := "new"
-	switch {
-	case input.Lane != nil:
+	if input.Lane != nil {
 		if !slices.Contains([]string{"new", "ready", "in_progress"}, *input.Lane) {
 			return nil, errInvalid("unknown variant `%s`, expected one of `new`, `ready`, `in_progress`", *input.Lane)
 		}
 		lane = *input.Lane
-	case input.Parent != nil || len(input.BlockedBy) > 0:
-		lane = "ready"
 	}
 	var upstreamIssue *string
 	if input.UpstreamIssue != nil {
@@ -1065,7 +1125,9 @@ func (a *App) updateTicket(c *caller, repoPath, key string, patch TicketPatch) (
 	if len(patch.DefineLabels) > 0 {
 		a.Events.PublishAs("repo", after.Repository, "", actor)
 	}
-	if after.Lane == "ready" && (after.Lane != out.before.Lane || after.Rank != out.before.Rank) {
+	// A new relation can move the other ticket on the board too.
+	if patch.Parent.Value != nil || len(patch.AddBlockedBy) > 0 ||
+		after.Lane == "ready" && (after.Lane != out.before.Lane || after.Rank != out.before.Rank) {
 		a.Events.PublishAs("board", workspaceOf(after.Repository), "", actor)
 	}
 	if after.Repair && out.result.StateChanged {
@@ -1198,35 +1260,8 @@ func (a *App) moveTicket(c *caller, repoPath, key string, input TicketMove) (*Ti
 		}
 		t.Revision++
 		t.UpdatedAt = now()
-		if _, err := w.Del(store.Tickets, itemKey(old.Repo, old.Number)); err != nil {
-			return nil, err
-		}
-		if err := reindex(w, ticketIndex(old), nil); err != nil {
-			return nil, err
-		}
-		if err := writeTicket(w, nil, t); err != nil {
-			return nil, err
-		}
-		if err := w.Put(store.TicketMoves, itemKey(old.Repo, old.Number), newID); err != nil {
-			return nil, err
-		}
-		oldTarget, target := ticketTarget(old), ticketTarget(t)
-		comments, err := commentsOf(r, oldTarget)
-		if err != nil {
-			return nil, err
-		}
-		for i := range comments {
-			c := &comments[i]
-			if err := deleteComment(w, c, oldTarget.commentKey(c.Seq)); err != nil {
-				return nil, err
-			}
-			key := target.commentKey(c.Seq)
-			if err := putIndexed(w, store.Comments, key, nil, c, commentIndex(c, key)); err != nil {
-				return nil, err
-			}
-		}
 		// The tickets that name it as their parent or blocker name it anew.
-		// Their own content stays, and so do their revisions.
+		// Their own content stays, and so do their revisions and lanes.
 		for _, kind := range []string{"parent", "blocked_by"} {
 			ids, err := referrers(r, oldID, kind)
 			if err != nil {
@@ -1246,9 +1281,33 @@ func (a *App) moveTicket(c *caller, repoPath, key string, input TicketMove) (*Ti
 						renamed.BlockedBy[i] = newID
 					}
 				}
-				if err := writeTicket(w, other, renamed); err != nil {
+				if err := putIndexed(w, store.Tickets, itemKey(id.Repo, id.Number), ticketIndex(other), renamed, ticketIndex(renamed)); err != nil {
 					return nil, err
 				}
+			}
+		}
+		if _, err := w.Del(store.Tickets, itemKey(old.Repo, old.Number)); err != nil {
+			return nil, err
+		}
+		if err := writeTicket(w, old, t); err != nil {
+			return nil, err
+		}
+		if err := w.Put(store.TicketMoves, itemKey(old.Repo, old.Number), newID); err != nil {
+			return nil, err
+		}
+		oldTarget, target := ticketTarget(old), ticketTarget(t)
+		comments, err := commentsOf(r, oldTarget)
+		if err != nil {
+			return nil, err
+		}
+		for i := range comments {
+			c := &comments[i]
+			if err := deleteComment(w, c, oldTarget.commentKey(c.Seq)); err != nil {
+				return nil, err
+			}
+			key := target.commentKey(c.Seq)
+			if err := putIndexed(w, store.Comments, key, nil, c, commentIndex(c, key)); err != nil {
+				return nil, err
 			}
 		}
 		var pullPaths [][2]string
@@ -1522,6 +1581,12 @@ func (a *App) putOnBoard(c *caller, repoPath, key string, p Placement) (*TicketV
 			if open, err := anyOpen(r, old.BlockedBy); err != nil || open {
 				return nil, cmpErr(err, newError(http.StatusConflict, "blocked",
 					fmt.Sprintf("Ticket %s is blocked by open tickets; close them before starting it.", key)))
+			}
+		}
+		if p.Lane == "new" && old.Lane != "new" {
+			if related, err := hasRelations(r, old); err != nil || related {
+				return nil, cmpErr(err, errConflictCode("ticket_related",
+					"Ticket %s has a parent, children or dependencies; remove them before moving it to new.", key))
 			}
 		}
 		t, err := place(r, old, p.Lane, p.Before, p.After)

@@ -73,7 +73,7 @@ en:
     required: "%{reason} Run guildbotics member chat updates --person %{person}, read its result, and reconsider the operation before retrying."
   inactive_agent: "Agent %{person} is inactive in this workspace."
   ticket_assignee: "No ticket-service account for roster member %{person}."
-  ticket_assignment_lane: "Changing the ticket assignee or progress, except taking up an unassigned New ticket with --lane ready --assignee <yourself>,"
+  ticket_assignment_lane: "Changing the ticket assignee or progress, except taking up an unassigned New or Ready ticket with --lane ready --assignee <yourself>,"
   ticket_update_interactive_only: "Changing ticket progress to In progress or assigning it without --lane ready requires an interactive session."
   ticket_interactive: "Changing the ticket interactive mode"
   ticket_create: "Creating a ticket, except with --lane new and no --assignee or with --lane ready --assignee <yourself>,"

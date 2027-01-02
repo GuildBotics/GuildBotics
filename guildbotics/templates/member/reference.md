@@ -54,14 +54,14 @@ Follow this when your work turns up another problem, an open question, or a chec
 **1. Choose.** Take the first line that applies.
 
 1. It needs the owner, or a fact that only your ticket's author knows, and your work cannot finish without it: ask that person in a comment and stop for the answer. File nothing now. After the answer, file only the separate work that it starts.
-2. It needs the owner, and your work can finish without it: file the question as New and carry on. Link your ticket in its body only, because a parent or prerequisite keeps a New ticket out of the owner's unseen tickets.
+2. It needs the owner, and your work can finish without it: file the question as New and carry on. Link your ticket in its body only, because a parent or prerequisite makes it Ready instead of New, and the owner's new tickets panel and unseen mark show only New tickets.
 3. The fix falls within your ticket's completion criteria, or your work has no ticket, cannot finish without the fix, and patrol can make it: fix it in the same PR. A required check that fails for an unrelated cause falls within the criteria only on a repair ticket.
 4. What your ticket asks for is already done without any change of yours: comment the evidence and close your ticket.
 5. There is nothing to decide or do about it: comment without calling the owner.
 6. Your work cannot finish without it: file it as Ready, add it to your ticket as a prerequisite, comment why, and stop for the prerequisite. If it checks your own unmerged work, it uses that work's branch and is not blocked by your ticket.
 7. Otherwise: file it as New and carry on.
 
-New is `--lane new` without `--assignee`. Nobody starts it until someone takes it up. Ready is `--lane ready --assignee <yourself>`. Neither needs approval. Any other placement needs `--human-approved`.
+New is `--lane new` without `--assignee`. With a parent or prerequisite, such a ticket becomes Ready without an assignee. A New ticket you name as its parent or prerequisite also becomes Ready. It keeps its assignee, so patrol may pick it up. Without an assignee, nobody starts a ticket until someone takes it up. Ready is `--lane ready --assignee <yourself>`. Neither needs approval. Any other placement needs `--human-approved`.
 
 It needs the owner only when one of these holds. Decide everything else yourself.
 
@@ -76,7 +76,7 @@ Before you stop, finish the work that does not depend on it. To stop for an answ
 
 Close your own ticket only as line 4 says, or when it is a prerequisite you filed or took up and its completion criteria are met without a PR, so that the waiting ticket resumes. Otherwise leave it open when you finish, because the merge of your PR or a human closes it.
 
-**2. Search before filing.** Search the tracker you will file in with `ticket read --resource tracker_tickets --subject <workspace/repo> --params '{"text":"<terms>","state":"all"}'`, using several short term sets (component or command plus symptom, synonyms, English and Japanese) and following every continuation. A failed or incomplete search is not no matches. If an open ticket has the same cause, comment the new findings there and use that ticket instead of filing, also as your prerequisite. If it is still New and unassigned, take it up with `ticket update --lane ready --assignee <yourself>` when line 6 applies, or when line 7 applies and patrol can complete it. Cite closed matches as related, and state when duplicates could not be ruled out.
+**2. Search before filing.** Search the tracker you will file in with `ticket read --resource tracker_tickets --subject <workspace/repo> --params '{"text":"<terms>","state":"all"}'`, using several short term sets (component or command plus symptom, synonyms, English and Japanese) and following every continuation. A failed or incomplete search is not no matches. If an open ticket has the same cause, comment the new findings there and use that ticket instead of filing, also as your prerequisite. If it is New or Ready and has no assignee, take it up with `ticket update --lane ready --assignee <yourself>` when line 6 applies, or when line 7 applies and patrol can complete it. Cite closed matches as related, and state when duplicates could not be ruled out.
 
 **3. File.** Decide each setting from the completion criteria and the related tickets you found.
 
@@ -85,7 +85,7 @@ Close your own ticket only as line 4 says, or when it is a prerequisite you file
 - For example, when you file an implementation that needs device observations, file the interactive pre-check too and block the implementation on it. When its verification needs the resulting build, file a separate interactive verification ticket blocked by the implementation. A successor cannot be a child of its blocker because the parent waits for its children. Keep isolated work outside interactive ancestry so it remains eligible for patrol.
 - Set `--parent <url>` when splitting out or detailing part of that ticket's work, except for a question to the owner and for isolated work of an interactive ticket. When the only connection is a similar case or the incident that prompted the request, link it in the body only.
 - On the successor, repeat `--blocked-by <url>` once per prerequisite that must finish before work can start. Check for cycles and duplicates. Parallel work, preferred order and parentage alone do not qualify.
-- Use one `ticket create` per ticket with all settings so patrol never sees an intermediate state. Always pass `--lane`, because a parent or blocker otherwise sets Ready. When a human in an interactive session asks you to start implementing now and no prerequisite is open, use `--interactive --assignee <yourself> --lane in_progress --human-approved`.
+- Use one `ticket create` per ticket with all settings so patrol never sees an intermediate state. Always pass `--lane`, because filing without it needs approval. When a human in an interactive session asks you to start implementing now and no prerequisite is open, use `--interactive --assignee <yourself> --lane in_progress --human-approved`.
 
 Write a body that a member without your context can act on. Verify each ticket you filed or took up and report its link, progress, assignee, own and inherited interactive mode, parent and prerequisites with links and reasons.
 

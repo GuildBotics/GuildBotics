@@ -65,9 +65,6 @@ func (a *Agent) CreateTicket(ctx context.Context, tracker string, input NewTicke
 	if err := a.related(links); err != nil {
 		return Written[*TicketView]{}, err
 	}
-	if input.Lane == nil && (input.Parent != nil || len(input.BlockedBy) != 0) {
-		input.Lane = ptr("ready")
-	}
 	input.UpstreamIssue = nil
 	return agentCall(ctx, a, "tickets_create_ticket", func(c *caller) (Written[*TicketView], error) {
 		v, err := a.app.createTicket(c, tracker, input)

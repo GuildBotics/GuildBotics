@@ -1,6 +1,6 @@
 // Pure layout logic of the relations graph (unit tested).
 
-import { ticketRef, type Card, type Lane, type TicketRef } from "../../api/types";
+import { ticketRef, type Card, type Lane, type Ticket, type TicketRef } from "../../api/types";
 import { hasFilter, matchesFilter, type CardFilter } from "../board/ordering";
 
 // Cards are identified by their ticketRef and arrive in board order (lane order, then rank).
@@ -43,8 +43,12 @@ export interface Graph {
 }
 
 /** Whether a ticket has a parent, a child, or a dependency, shown or not: only one without is new. */
-export const hasRelations = (c: Card) =>
+export const hasRelations = (c: Ticket) =>
   !!c.parent || c.children.length + c.blocked_by.length + c.blocks.length > 0;
+
+/** The lanes a ticket's menu offers: its own, and those it can move to (not New while it has relations). */
+export const lanesFor = (ticket: Ticket, lanes: readonly Lane[]): Lane[] =>
+  lanes.filter((lane) => lane !== "new" || ticket.lane === "new" || !hasRelations(ticket));
 
 export const isFresh = (c: Card) => c.state === "open" && c.lane === "new" && !hasRelations(c);
 

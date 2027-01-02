@@ -305,6 +305,7 @@ export const ja: Record<MessageKey, string> = {
   "ticket.relationMissing": "指定したチケットが見つかりません。",
   "ticket.childrenOpen": "子チケットがすべてクローズされるまで、完了としてクローズできません。",
   "ticket.blocked": "依存先がすべてクローズされるまで、作業中に移動できません。",
+  "ticket.related": "親、子、依存先、依存元をすべて外すまで、新規に移動できません。",
 
   "comment.new": "新しいコメント",
   "comment.link": "このコメントへのリンク",
