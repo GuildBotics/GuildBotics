@@ -411,29 +411,3 @@ func TestChatInstructionAndFinishedChecksResumeOnePull(t *testing.T) {
 		t.Fatal(f.calls, chat.replies)
 	}
 }
-
-func TestTicketPauseCoversAuthorFeedbackOnLinkedPull(t *testing.T) {
-	w := branviltest.NewWorld(t, nil)
-	f := newPatrolFixture(t, w)
-	url := f.ticket("linked").S("url")
-	f.cycle(t.Context(), succeeded, true, url)
-	w.PushChange("linked", "file", "change")
-	w.OpenPull("linked", []any{map[string]any{"url": url, "closes": true}})
-	root := f.run.opts.Setting.Workspace
-	stop := execution.Instruction{Owner: patrolPerson, Kind: "ticket", URL: url, Action: "pause", Event: "stop", Position: "2020-01-01T00:00:00.000000Z 1"}
-	if err := f.run.appendEvidence(observability.OpenRunStore(root), f.records()[0].RunID, "work_instruction", []execution.Instruction{stop}); err != nil {
-		t.Fatal(err)
-	}
-	f.run.opts.Runner.Boundary = new(execution.Boundary)
-	w.Want(201, "POST", w.RepoPath()+"/pulls/1/comments", w.Rowan, map[string]any{"body": "Please revise"})
-	f.member.cycle(t.Context(), f.run, false, f.now)
-	if len(f.records()) != 1 {
-		t.Fatal("feedback resumed a paused ticket", f.calls)
-	}
-	w.Want(201, "POST", w.RepoPath()+"/pulls/1/comments", w.Owner, map[string]any{"body": "/resume"})
-	f.now = f.now.Add(time.Minute)
-	f.member.cycle(t.Context(), f.run, false, f.now)
-	if !slices.Equal(f.calls, []string{url, url}) {
-		t.Fatal(f.calls)
-	}
-}

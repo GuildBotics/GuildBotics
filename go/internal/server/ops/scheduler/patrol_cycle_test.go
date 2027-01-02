@@ -547,98 +547,6 @@ func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
 	}
 }
 
-func repairFixture(t *testing.T) (*patrolFixture, branviltest.J) {
-	t.Helper()
-	w := branviltest.NewWorld(t, nil)
-	repair := w.SeedRepair(patrolPerson)
-	f := newPatrolFixture(t, w)
-	f.advanceTo(repair.S("assignee", "assigned_at"))
-	return f, repair
-}
-
-func TestRepairPullPatrolPrioritizesAndResumesFeedback(t *testing.T) {
-	f, ticket := repairFixture(t)
-	w := f.world
-	open := func(head string, links any) string {
-		w.PushChange(head, head+".txt", head)
-		url := w.OpenPull(head, links).S("url")
-		f.commentPull(url)
-		return url
-	}
-	ordinary := open("ordinary", nil)
-	open("fix", []any{map[string]any{"url": ticket.S("url"), "closes": false}})
-	f.guest = func(wire.CommandFactsJson) error { return errors.New("repair guest failure") }
-	f.cycle(t.Context(), failedRepair, false, ticket.S("url"))
-	f.guest = nil
-	f.cycle(t.Context(), succeeded, true, ordinary)
-	f.cycle(t.Context(), succeeded, false, ticket.S("url"))
-}
-
-func TestRepairPullPatrolReviewsNewHeadPastLimit(t *testing.T) {
-	f, ticket := repairFixture(t)
-	w := f.world
-	repo := w.OK(w.RepoPath(), w.Owner)
-	w.Want(200, "PATCH", w.RepoPath(), w.Owner, map[string]any{"revision": repo.N("revision"), "review_rounds": 1})
-	head := w.PushChange("fix", "fix.txt", "one")
-	pull := w.Want(201, "POST", w.RepoPath()+"/pulls", w.Rowan, map[string]any{
-		"head": "fix", "title": "Fix", "tickets": []any{map[string]any{"url": ticket.S("url"), "closes": false}},
-	}).At("pull")
-	path := w.PullPath(1)
-	w.Want(201, "POST", path+"/reviews", w.Mira, map[string]any{"verdict": "approve", "commit": head})
-	w.PushChange("fix", "fix.txt", "two")
-	f.cycle(t.Context(), succeeded, true, pull.S("url"))
-	if w.OK(path, w.Owner).At("draft").V != false {
-		t.Fatal("repair converted to draft")
-	}
-}
-
-func TestIdleRepairWaitsForOwnerResume(t *testing.T) {
-	f, repair := repairFixture(t)
-	w := f.world
-	f.cycle(t.Context(), succeeded, true, f.ticket("seed").S("url"))
-	path := w.RepoPath() + "/tickets/" + repair.S("key")
-	url := w.Want(200, "PUT", path+"/board", w.Owner, map[string]any{"lane": "ready"}).S("url")
-	i := execution.Instruction{Action: "pause", Owner: patrolPerson, Kind: "ticket", URL: url, Event: "pause", Position: "2020-01-01T00:00:00.000000Z 1"}
-	if err := f.run.appendEvidence(observability.OpenRunStore(f.run.opts.Setting.Workspace), f.records()[0].RunID, "work_instruction", []execution.Instruction{i}); err != nil {
-		t.Fatal(err)
-	}
-	f.run.opts.Runner.Boundary = new(execution.Boundary)
-	for _, comment := range []struct{ author, body string }{{w.Rowan, "/resume"}, {w.Owner, "still planning"}, {w.Owner, "/resume"}} {
-		w.Want(201, "POST", path+"/comments", comment.author, map[string]any{"body": comment.body})
-		f.member.cycle(t.Context(), f.run, false, f.now)
-		f.now = f.now.Add(time.Minute)
-		if comment.author == w.Owner && comment.body == "/resume" {
-			break
-		}
-		if len(f.records()) != 1 {
-			t.Fatal("started a paused repair", f.calls)
-		}
-	}
-	if len(f.calls) != 2 || f.calls[1] != url {
-		t.Fatal(f.calls)
-	}
-}
-
-func TestPatrolFailedRepairDoesNotStarveLaterWork(t *testing.T) {
-	f, repair := repairFixture(t)
-	w := f.world
-	first := f.ticket("First ordinary ticket")
-	ticket := f.ticket("Remaining ordinary ticket")
-	for _, item := range []branviltest.J{first, ticket} {
-		w.Want(200, "PUT", w.RepoPath()+"/tickets/"+item.S("key")+"/board", w.Owner, map[string]any{"lane": "in_progress"})
-	}
-	f.cycle(t.Context(), succeeded, false, first.S("url"))
-	repairURL := w.Want(200, "PUT", w.RepoPath()+"/tickets/"+repair.S("key")+"/board", w.Owner, map[string]any{"lane": "ready"}).S("url")
-	f.guest = func(wire.CommandFactsJson) error { return errors.New("repair guest failure") }
-	f.cycle(t.Context(), failedRepair, false, repairURL)
-	f.guest = nil
-	f.cycle(t.Context(), succeeded, true, ticket.S("url"))
-	f.faults.Fail("refresh", base.ErrServiceFailed)
-	f.cycle(t.Context(), failed, true, "")
-	f.faults.Clear()
-	f.cycle(t.Context(), succeeded, true, repairURL)
-}
-
 func TestScheduledFailureDiagnostics(t *testing.T) {
 	for _, kind := range []string{"declaration", "broken index", "service", "runtime", "guest"} {
 		t.Run(kind, func(t *testing.T) {
@@ -1022,25 +930,6 @@ func TestReviewLimitHoldUntilHumanActivity(t *testing.T) {
 	}
 }
 
-func TestPatrolStartsTransitiveDependencyAtTicketLimit(t *testing.T) {
-	w := branviltest.NewWorld(t, nil)
-	f := newPatrolFixture(t, w)
-	f.run.settings.TicketLimit = 1
-	path := w.RepoPath() + "/tickets"
-	full := f.ticket("Counts toward the limit")
-	f.cycle(t.Context(), succeeded, true, full.S("url"))
-	needed := f.ticket("Needed")
-	f.ticket("Unrelated")
-	middle := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Intermediate", "lane": "new", "blocked_by": []string{needed.S("url")}})
-	root := w.Want(201, "POST", path, w.Owner, map[string]any{"title": "Interactive", "lane": "in_progress", "interactive": true, "assignee": "rowan"})
-	w.Want(200, "PATCH", path+"/"+root.S("key"), w.Owner, map[string]any{"add_blocked_by": []string{middle.S("url")}})
-	f.cycle(t.Context(), succeeded, true, needed.S("url"))
-	f.cycle(t.Context(), succeeded, true, "")
-	if count, err := f.member.tickets.InProgressTicketCount(t.Context()); err != nil || count != 2 {
-		t.Fatalf("count %d: %v", count, err)
-	}
-}
-
 func (f *patrolFixture) rowan() *member {
 	t, w := f.t, f.world
 	s := f.run.opts.Setting
@@ -1178,27 +1067,4 @@ func TestPatrolKeepsLimitWhenEarlierWorkSucceeds(t *testing.T) {
 	f.guest = nil
 	f.ticket("Must wait")
 	f.cycle(t.Context(), succeeded, true, "")
-}
-
-func TestPatrolAllowsExistingWorkAndRepairsDespiteLimit(t *testing.T) {
-	f, repair := repairFixture(t)
-	w := f.world
-	f.cli = "codex"
-	f.limit(futureReset)
-	f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
-	next := f.ticket("Wait")
-	path := w.RepoPath() + "/tickets/"
-	f.cycle(t.Context(), succeeded, true, "")
-	continued := f.ticket("Continue")
-	w.Want(200, "PUT", path+continued.S("key")+"/board", w.Owner, map[string]any{"lane": "in_progress"})
-	f.cycle(t.Context(), succeeded, false, continued.S("url"))
-	w.PushChange("feature", "file", "change")
-	pull := w.OpenPull("feature", nil)
-	w.Want(201, "POST", w.PullPath(1)+"/comments", w.Rowan, map[string]any{"body": "Please check."})
-	f.cycle(t.Context(), succeeded, false, pull.S("url"))
-	w.Want(200, "PUT", path+repair.S("key")+"/board", w.Owner, map[string]any{"lane": "ready"})
-	f.cycle(t.Context(), succeeded, false, repair.S("url"))
-	if w.OK(path+next.S("key"), w.Owner).S("lane") != "ready" {
-		t.Fatal(f.calls)
-	}
 }

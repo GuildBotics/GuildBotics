@@ -291,6 +291,35 @@ func TestDiagnosticDebugFlagsAreDeviceLocalAndChangeWithWorkspace(t *testing.T) 
 	}
 }
 
+type cliLimit struct{ tool, at, reset string }
+
+func seedCLILimits(t *testing.T, f *servertest.Fixture, at string, limits map[string]cliLimit) {
+	t.Helper()
+	root := f.Workspace()
+	runs := observability.OpenRunStore(root)
+	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), root)
+	mask := observability.Redactor{}
+	err := writes.Transaction(func(w *base.Writer) error {
+		for id, attrs := range limits {
+			run := observability.RunRecord{RunID: id, WorkKind: "manual", ExecutionMode: observability.UserInitiated,
+				MemberID: "mira", DeviceID: "device", Source: "manual", StartedAt: at, Status: observability.Running}
+			if _, err := runs.Start(w, run, mask); err != nil {
+				return err
+			}
+			if _, err := runs.Append(w, run, map[string]any{"kind": "evidence", "evidence_type": "cli_rate_limited", "payload": map[string]any{"tool": attrs.tool, "retry_after_at": attrs.reset}}, attrs.at, mask); err != nil {
+				return err
+			}
+			if _, err := runs.Finish(w, id, observability.RunFinish{State: observability.Failed, Now: attrs.at}, mask); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestMemberStatusSharesTicketLimitsUntilUsageRecovers(t *testing.T) {
 	now := time.Date(2026, 9, 29, 10, 0, 0, 0, time.UTC)
 	entered := make(chan string, 1)
@@ -312,35 +341,13 @@ func TestMemberStatusSharesTicketLimitsUntilUsageRecovers(t *testing.T) {
 	server, path := patrolFixture(t, f.Fixture)
 	setRoutine(t, f.Fixture, patrol, 3)
 	ticket := readyFixtureTicket(t, server, path, "Wait for usage")
-	root := f.Workspace()
-	runs := observability.OpenRunStore(root)
-	writes := base.NewSharedWrites(filepath.Join(f.Root, "identity"), root)
-	mask := observability.Redactor{}
 	future := now.Add(8 * time.Minute).Format(time.RFC3339)
 	at := now.Add(-48 * time.Hour).Format(time.RFC3339)
-	err := writes.Transaction(func(w *base.Writer) error {
-		for id, attrs := range map[string]map[string]string{
-			"stopped": {"tool": "codex", "at": at, "retry_after_at": future},
-			"unknown": {"tool": "claude", "at": now.Add(-time.Minute).Format(time.RFC3339)},
-			"old":     {"at": at, "retry_after_at": future},
-		} {
-			run := observability.RunRecord{RunID: id, WorkKind: "manual", ExecutionMode: observability.UserInitiated,
-				MemberID: "mira", DeviceID: "device", Source: "manual", StartedAt: at, Status: observability.Running}
-			if _, err := runs.Start(w, run, mask); err != nil {
-				return err
-			}
-			if _, err := runs.Append(w, run, map[string]any{"kind": "evidence", "evidence_type": "cli_rate_limited", "payload": map[string]any{"tool": attrs["tool"], "retry_after_at": attrs["retry_after_at"]}}, attrs["at"], mask); err != nil {
-				return err
-			}
-			if _, err := runs.Finish(w, id, observability.RunFinish{State: observability.Failed, Now: attrs["at"]}, mask); err != nil {
-				return err
-			}
-		}
-		return nil
+	seedCLILimits(t, f.Fixture, at, map[string]cliLimit{
+		"stopped": {tool: "codex", at: at, reset: future},
+		"unknown": {tool: "claude", at: now.Add(-time.Minute).Format(time.RFC3339)},
+		"old":     {at: at, reset: future},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
 	check := func(want map[string]any) {
 		t.Helper()
 		status := f.result(t, "GET", "/members/status", nil, 200)
