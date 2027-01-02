@@ -65,7 +65,7 @@ func (a *App) sweepLanding(ctx context.Context, path string, previews bool) {
 				}
 			}
 			if repo.PublishPreviews && !repo.Archived && ctx.Err() == nil {
-				if err := a.advancePreview(ctx, repo.ID, time.Now(), a.previewHistory); err != nil && ctx.Err() == nil {
+				if err := a.advancePreview(ctx, repo.ID); err != nil && ctx.Err() == nil {
 					slog.Warn("preview publication", "repository", repo.Path, "error", err)
 				}
 			}

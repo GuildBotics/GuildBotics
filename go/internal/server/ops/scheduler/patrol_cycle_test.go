@@ -70,7 +70,7 @@ func newPatrolFixture(t *testing.T, w *branviltest.World) *patrolFixture {
 	if err := os.MkdirAll(filepath.Join(environment.SnapshotsDir(ws), recipe.Name("")), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	f := &patrolFixture{t: t, world: w, status: observability.Done, now: time.Now().UTC().Truncate(time.Minute).Add(time.Minute)}
+	f := &patrolFixture{t: t, world: w, status: observability.Done, now: time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)}
 	if _, err := workspace.EnsureWorkspaceIdentity(identity, ws, f.now); err != nil {
 		t.Fatal(err)
 	}
@@ -154,8 +154,38 @@ func (f *patrolFixture) runGuest(ctx context.Context, entry environment.Entry) (
 
 func (f *patrolFixture) ticket(title string) branviltest.J {
 	f.t.Helper()
-	return f.world.Want(201, "POST", f.world.RepoPath()+"/tickets", f.world.Owner,
-		map[string]any{"title": title, "assignee": patrolPerson, "lane": "ready"})
+	return f.readyTicket(title, patrolPerson)
+}
+
+func (f *patrolFixture) readyTicket(title, person string) branviltest.J {
+	f.t.Helper()
+	ticket := f.world.Want(201, "POST", f.world.RepoPath()+"/tickets", f.world.Owner,
+		map[string]any{"title": title, "assignee": person, "lane": "ready"})
+	f.advanceTo(ticket.S("assignee", "assigned_at"))
+	return ticket
+}
+
+func (f *patrolFixture) commentPull(url string) {
+	f.t.Helper()
+	reviewer := f.world.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
+	defer reviewer.Close()
+	comment, err := reviewer.CommentPull(f.t.Context(), url, "Please check.", nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.advanceTo(comment.View.CreatedAt)
+}
+
+// Runs must not predate their assignment or the feedback they handle.
+func (f *patrolFixture) advanceTo(timestamp string) {
+	f.t.Helper()
+	at, ok := base.ParseTimestamp(timestamp)
+	if !ok {
+		f.t.Fatalf("invalid Branvil timestamp %q", timestamp)
+	}
+	if at.After(f.now) {
+		f.now = at
+	}
 }
 
 func (f *patrolFixture) cycle(ctx context.Context, want outcome, exhausted bool, selected string) {
@@ -187,11 +217,7 @@ func TestPatrolRunsTicketAtNextPollAfterPullRefreshFails(t *testing.T) {
 	ticket := f.ticket("Ticket after pull").S("url")
 	w.PushChange("feature", "feature.txt", "feature")
 	pull := w.OpenPull("feature", nil)
-	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	t.Cleanup(reviewer.Close)
-	if _, err := reviewer.CommentPull(t.Context(), pull.S("url"), "Please check.", nil); err != nil {
-		t.Fatal(err)
-	}
+	f.commentPull(pull.S("url"))
 	f.faults.Fail("refresh_pull_request", base.ErrServiceUnsupported)
 	if got := f.member.cycle(t.Context(), f.run, false, f.now); got != failed || len(f.records()) != 0 {
 		t.Fatalf("failed pull refresh = %v, runs = %v", got, f.records())
@@ -290,7 +316,6 @@ func TestPatrolTakesTurnsBetweenResumedTicketAndItsPull(t *testing.T) {
 			stopped := f.ticket("Stopped")
 			ticket := stopped.S("url")
 			if name == "dependency closed" {
-				f.now, _ = base.ParseTimestamp(stopped.S("assignee", "assigned_at"))
 				f.status = observability.Blocked
 				f.cycle(t.Context(), succeeded, true, ticket)
 				f.status = observability.Done
@@ -461,18 +486,9 @@ func TestPatrolRunHistoryFailureDuringRefreshOnlyConsumesThatCandidate(t *testin
 func TestPatrolCancellationLeavesTheCandidateAvailable(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	second := f.ticket("Second ticket")
-	firstTicket := f.ticket("First ticket")
-	first := firstTicket.S("url")
-	// Make a new comment eligible after the failed run without advancing a wall clock.
-	assigned, ok := base.ParseTimestamp(firstTicket.S("assignee", "assigned_at"))
-	if !ok {
-		t.Fatal("first ticket has no assignment timestamp")
-	}
-	clock := f.run.opts.Setting.Now
-	f.run.opts.Setting.Now = func() time.Time { return assigned }
+	first := f.ticket("First ticket").S("url")
 	f.guest = func(wire.CommandFactsJson) error { return errors.New("guest failure") }
 	f.cycle(t.Context(), failed, false, first)
-	f.run.opts.Setting.Now = clock
 	reviewer := f.world.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
 	t.Cleanup(reviewer.Close)
 	if _, err := reviewer.CommentTicket(t.Context(), first, "New details for the next attempt.", nil); err != nil {
@@ -535,20 +551,18 @@ func repairFixture(t *testing.T) (*patrolFixture, branviltest.J) {
 	t.Helper()
 	w := branviltest.NewWorld(t, nil)
 	repair := w.SeedRepair(patrolPerson)
-	return newPatrolFixture(t, w), repair
+	f := newPatrolFixture(t, w)
+	f.advanceTo(repair.S("assignee", "assigned_at"))
+	return f, repair
 }
 
 func TestRepairPullPatrolPrioritizesAndResumesFeedback(t *testing.T) {
 	f, ticket := repairFixture(t)
 	w := f.world
-	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	defer reviewer.Close()
 	open := func(head string, links any) string {
 		w.PushChange(head, head+".txt", head)
 		url := w.OpenPull(head, links).S("url")
-		if _, err := reviewer.CommentPull(t.Context(), url, "Please check.", nil); err != nil {
-			t.Fatal(err)
-		}
+		f.commentPull(url)
 		return url
 	}
 	ordinary := open("ordinary", nil)
@@ -733,15 +747,6 @@ func TestScheduledPatrolRetriesAfterCandidateReadOutage(t *testing.T) {
 			w := branviltest.NewWorld(t, nil)
 			f := newPatrolFixture(t, w)
 			f.run.settings.Scheduled, f.run.settings.Routine = true, false
-			f.now = time.Date(2026, time.January, 2, 0, 0, 0, 0, time.Local)
-			root := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/config")
-			if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"),
-				[]byte("task_schedules: [{command: "+TicketCommand+", schedules: ['0 0 * * *']}]\n"), 0o600); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.member.readSchedules(root, wallTime(f.now.Add(-time.Minute)), true); err != nil {
-				t.Fatal(err)
-			}
 			var target string
 			if phase == "ticket_view" {
 				f.run.settings.TicketLimit = 1
@@ -752,11 +757,16 @@ func TestScheduledPatrolRetriesAfterCandidateReadOutage(t *testing.T) {
 			} else {
 				w.PushChange("feature", "file", "change")
 				target = w.OpenPull("feature", nil).S("url")
-				reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-				defer reviewer.Close()
-				if _, err := reviewer.CommentPull(t.Context(), target, "Please check.", nil); err != nil {
-					t.Fatal(err)
-				}
+				f.commentPull(target)
+			}
+			f.now = time.Date(f.now.Year()+1, time.January, 2, 0, 0, 0, 0, time.Local)
+			root := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/config")
+			if err := os.WriteFile(filepath.Join(root, "team/members", patrolPerson, "member.yml"),
+				[]byte("task_schedules: [{command: "+TicketCommand+", schedules: ['0 0 * * *']}]\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.member.readSchedules(root, wallTime(f.now.Add(-time.Minute)), true); err != nil {
+				t.Fatal(err)
 			}
 			f.faults.Fail(phase, base.ErrServiceUnavailable)
 			f.member.cycle(t.Context(), f.run, false, f.now)
@@ -777,7 +787,8 @@ func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
 	for _, result := range []outcome{deferred, failedRepair} {
 		w := branviltest.NewWorld(t, nil)
 		f := newPatrolFixture(t, w)
-		f.now = time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
+		f.ticket("Scheduled work")
+		f.now = time.Date(f.now.Year()+1, time.January, 2, 0, 0, 0, 0, time.UTC)
 		f.run.settings.Scheduled, f.run.settings.Routine = true, false
 		root := filepath.Join(f.run.opts.Setting.Workspace, ".guildbotics/config")
 		save := func(contents string) {
@@ -792,7 +803,6 @@ func TestScheduledCompletionRetriesItsOwnOccurrence(t *testing.T) {
 		if err := f.member.readSchedules(root, f.now.Add(-time.Minute), true); err != nil {
 			t.Fatal(err)
 		}
-		f.ticket("Scheduled work")
 		var complete func(outcome)
 		f.member.dispatch = func(_ string, _ func(context.Context) outcome, finish func(outcome)) outcome {
 			complete = finish
@@ -855,8 +865,7 @@ func TestMembersSelectingTogetherShareOneTicketLimit(t *testing.T) {
 	s := f.run.opts.Setting
 	rowan := f.rowan()
 	first := f.ticket("First")
-	second := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner,
-		map[string]any{"title": "Second", "assignee": "rowan", "lane": "ready"})
+	second := f.readyTicket("Second", "rowan")
 	path := func(ticket branviltest.J) string { return w.RepoPath() + "/tickets/" + ticket.S("key") }
 
 	// Both members choose a ticket before either run starts.
@@ -916,11 +925,7 @@ func TestPatrolWaitsForPullWithMultipleAssignedTickets(t *testing.T) {
 	}
 	w.PushChange("feature", "file", "change")
 	url := w.OpenPull("feature", links).S("url")
-	reviewer := w.Service.Agent(branviltest.WS, "rowan", "Rowan", nil)
-	defer reviewer.Close()
-	if _, err := reviewer.CommentPull(t.Context(), url, "Please check.", nil); err != nil {
-		t.Fatal(err)
-	}
+	f.commentPull(url)
 	b.Claim("chat", execution.Item(f.run.opts.Setting.Workspace, patrolPerson, "pull_request", url))
 	f.member.cycle(t.Context(), f.run, false, f.now)
 	if len(f.records()) != 0 {
@@ -1080,7 +1085,7 @@ func TestPatrolSharesLimitsOnlyWithMatchingTicketModels(t *testing.T) {
 	f.run.opts.Setting.Recorder = observability.NewRecorder(nil)
 	f.now = f.now.Add(25 * time.Hour)
 	for _, other := range [][2]string{{"codex", "two"}, {"claude", "one"}} {
-		next := w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "Next", "assignee": "rowan", "lane": "ready"})
+		next := f.readyTicket("Next", "rowan")
 		configure("rowan", "codex", "one")
 		f.cycle(t.Context(), succeeded, true, "")
 		if got := w.OK(w.RepoPath()+"/tickets/"+next.S("key"), w.Owner).S("lane"); got != "ready" {
@@ -1094,9 +1099,10 @@ func TestPatrolSharesLimitsOnlyWithMatchingTicketModels(t *testing.T) {
 func TestPatrolWaitsForLatestResetAndManualSuccess(t *testing.T) {
 	f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 	f.cli = "codex"
+	stopped := f.ticket("Stopped").S("url")
 	now := f.now
-	f.limit(rateLimited(now.Add(3 * time.Hour).Format(time.RFC3339)))
-	f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
+	f.limit(rateLimited(now.Add(3 * time.Hour).Format(time.RFC3339Nano)))
+	f.cycle(t.Context(), succeeded, true, stopped)
 	manual := func() {
 		t.Helper()
 		url := f.ticket("Manual").S("url")
@@ -1105,7 +1111,7 @@ func TestPatrolWaitsForLatestResetAndManualSuccess(t *testing.T) {
 		}
 		f.now = f.now.Add(time.Minute)
 	}
-	f.limit(rateLimited(now.Add(time.Hour).Format(time.RFC3339)))
+	f.limit(rateLimited(now.Add(time.Hour).Format(time.RFC3339Nano)))
 	manual()
 	next := f.ticket("Waiting").S("url")
 	f.now = now.Add(2 * time.Hour)
@@ -1120,13 +1126,14 @@ func TestPatrolReportsRateLimitOnceAndStartsSavedInstructionAfterReset(t *testin
 		t.Run(fmt.Sprint(known), func(t *testing.T) {
 			f := newPatrolFixture(t, branviltest.NewWorld(t, nil))
 			f.cli = "codex"
+			stopped := f.ticket("Stopped").S("url")
 			reset := f.now.Add(time.Hour)
 			f.limit("")
 			if known {
 				reset = reset.Add(time.Hour)
-				f.limit(rateLimited(reset.Format(time.RFC3339)))
+				f.limit(rateLimited(reset.Format(time.RFC3339Nano)))
 			}
-			f.cycle(t.Context(), succeeded, true, f.ticket("Stopped").S("url"))
+			f.cycle(t.Context(), succeeded, true, stopped)
 			f.guest = nil
 			chat := &queuedChat{}
 			f.run.opts.Chat = chat
@@ -1155,7 +1162,7 @@ func TestPatrolKeepsLimitWhenEarlierWorkSucceeds(t *testing.T) {
 	rowan := f.rowan()
 	f.cli = "codex"
 	started := f.ticket("Already running").S("url")
-	w.Want(201, "POST", w.RepoPath()+"/tickets", w.Owner, map[string]any{"title": "Stops first", "assignee": "rowan", "lane": "ready"})
+	f.readyTicket("Stops first", "rowan")
 	f.guest = func(wire.CommandFactsJson) error {
 		f.now = f.now.Add(time.Minute)
 		f.limit(futureReset)

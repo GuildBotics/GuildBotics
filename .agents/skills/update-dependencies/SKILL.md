@@ -403,6 +403,7 @@ including the alerts left open; its exit status is not a check result.
 ```bash
 uv run --no-sync ruff format --check guildbotics tests
 uv run --no-sync ruff check guildbotics
+uv run --no-sync ruff check --select F tests scripts
 uv run --no-sync mypy guildbotics
 uv run --no-sync pylint guildbotics
 uv run --no-sync python -m pytest tests/guildbotics/intelligences -m 'not real_device'

@@ -370,6 +370,30 @@ func pullPatrolFixture(t *testing.T, f *servertest.Fixture, configure func(strin
 	return w
 }
 
+func TestPatrolRecordsFailedSelectionWhenRunHistoryIsUnreadable(t *testing.T) {
+	t.Parallel()
+	f, _ := runFixture(t, func(context.Context, environment.Entry) (wire.CommandReplyJson, error) {
+		t.Error("a failed selection started a command")
+		return wire.CommandReplyJson{}, nil
+	})
+	patrolFixture(t, f)
+	setRoutine(t, f, patrol, 1)
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics/state/task-runs/broken/result.json"), "{")
+	f.RunService(t)
+	waitForScheduler(t, f, "report selection failure", func(state map[string]any) bool {
+		return state["cycle_failure_count"] == float64(1)
+	})
+	list := f.Call(t, "GET", api.Prefix+"/diagnostics/traces?source=routine&command="+patrol, nil).JSON(t)
+	traces := diagnosticRows(t, list["traces"])
+	if len(traces) != 1 || diagnosticFields(t, traces[0])["status"] != "failed" {
+		t.Fatalf("selection traces: %v", traces)
+	}
+	records := diagnosticTrace(t, f, diagnosticFields(t, traces[0])["trace_id"].(string))
+	if len(records) == 0 || records[0]["type"] != "command.started" || records[len(records)-1]["type"] != "command.failed" {
+		t.Fatalf("selection failure: %v", records)
+	}
+}
+
 func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T) {
 	t.Parallel()
 	var guests atomic.Int32
@@ -402,10 +426,19 @@ func TestSchedulerDraftsPullPastItsReviewLimitWithoutStartingGuest(t *testing.T)
 		page := must(agent.Read(t.Context(), branvil.PullRequestComments, url, nil, ""))
 		if got.Draft && len(page.Items) > 0 {
 			var comment branvil.CommentView
-			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil || !strings.Contains(string(*comment.Meta), `"reason":"review_limit"`) {
+			if json.Unmarshal(page.Items[0], &comment) != nil || comment.Meta == nil {
 				t.Fatal("no review limit notice")
 			}
+			status, ok := base.WorkflowStatusFromPayload(*comment.Meta)
+			if !ok || status.Reason() != base.ReasonReviewLimit {
+				t.Fatal("missing review limit reason")
+			}
 			wantStopComment(t, calls, comment.URL, comment.Body)
+			stopScheduler(t, f, false)
+			records := diagnosticTrace(t, f, status.Fields().RunID)
+			if len(records) == 0 || records[0]["type"] != "review_limit.started" || records[len(records)-1]["type"] != "review_limit.finished" {
+				t.Fatalf("review limit trace: %v", records)
+			}
 			if guests.Load() != 0 || len(must(observability.OpenRunStore(ws).Records())) != 0 {
 				t.Fatal("a guest ran for the review limit")
 			}
