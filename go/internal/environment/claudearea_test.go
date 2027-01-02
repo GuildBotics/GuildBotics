@@ -2,6 +2,7 @@ package environment
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"io"
 	"net"
@@ -125,11 +126,17 @@ func (m *areaVM) RunGuest(_ context.Context, p vm.GuestProcess, _ map[string]str
 // start runs e and waits until its process is in the microVM.
 func (m *areaVM) start(t *testing.T, e Entry) *areaWork {
 	t.Helper()
-	result := make(chan error, 1)
-	go func() {
+	return m.launch(t, func() error {
 		_, err := MicroVM{Runtime: m}.Run(t.Context(), e)
-		result <- err
-	}()
+		return err
+	})
+}
+
+// launch is the work run starts, once its process is in the microVM.
+func (m *areaVM) launch(t *testing.T, run func() error) *areaWork {
+	t.Helper()
+	result := make(chan error, 1)
+	go func() { result <- run() }()
 	select {
 	case work := <-m.entered:
 		work.result = result
@@ -317,6 +324,66 @@ func TestClaudeSharesOneBootUntilTheLastWorkLeaves(t *testing.T) {
 	if exists(boot.Mounts[0].Host) {
 		t.Error("the files of the boot survived its shutdown")
 	}
+}
+
+// readyGuest is a MicroVM on a device that refuses nothing.
+type readyGuest struct{ MicroVM }
+
+func (readyGuest) Machine() Machine { return deviceMachine(nil) }
+
+// Claude Code's tools build with the member's cache, and write only there, in
+// the work's directory, in the member's clones and in /tmp.
+func TestClaudeCodesToolsWriteOnlyWhereTheCommandWorksAndBuilds(t *testing.T) {
+	local, _, runtime := signedIn(t)
+	host, workspace := deviceFixture(t)
+	config, err := CopyConfiguration(host, workspace)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = config.Close() })
+	cli := local.claude(Recipe{})
+	command := Command{
+		Workspace: workspace, Config: config, PersonID: "mirabel", RunID: "trace-1", Claude: &cli, Tools: []string{ClaudeTool}, Elsewhere: true,
+		Path: filepath.Join(host.Package, "templates", "commands", "functions", "get_os_ui_language.py"), Cwd: filepath.Join(workspace, "somewhere"),
+	}
+	work := runtime.launch(t, func() error {
+		_, err := Run(t.Context(), readyGuest{MicroVM{Runtime: runtime}}, host, command, Session{}, nil)
+		return err
+	})
+	var cache string
+	var write []string
+	for _, argv := range runtime.ran() {
+		if action, _ := areaCall(argv); action == "make" {
+			// Its disks are named by kind, key and place.
+			cache = argv[slices.Index(argv, "cache")+2]
+		}
+		if i := slices.Index(argv, claudePolicy); i >= 0 {
+			var settings struct {
+				Sandbox struct {
+					Filesystem struct {
+						Write []string `json:"allowWrite"`
+					} `json:"filesystem"`
+				} `json:"sandbox"`
+			}
+			if err := json.Unmarshal([]byte(argv[i+1]), &settings); err != nil {
+				t.Fatal(err)
+			}
+			write = settings.Sandbox.Filesystem.Write
+		}
+	}
+	if env := work.process.Env; env["GOCACHE"] != cache || env["GOPATH"] != cache+"/gopath" {
+		t.Errorf("the cache at %q, GOCACHE %q, GOPATH %q", cache, env["GOCACHE"], env["GOPATH"])
+	}
+	want := []string{
+		"/tmp", cache, spelled(t, hostNamed(t, command.Cwd)),
+		spelled(t, hostNamed(t, filepath.Join(workspace, ".guildbotics", "local", "clones", "mirabel"))),
+	}
+	slices.Sort(write)
+	slices.Sort(want)
+	if !slices.Equal(write, want) {
+		t.Errorf("the tools write %q, want %q", write, want)
+	}
+	work.stop(t, nil)
 }
 
 // A checkout or cache given up is deleted in the microVM before a later work
