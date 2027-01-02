@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { GuardedNavLink } from "../../GuardedNavLink";
 import { useT } from "../i18n";
-import { useOwnerPulls } from "../query/hooks";
+import { useOwnerPulls, useUnseenNotices } from "../query/hooks";
 import { useTicketAttention } from "../views/relations/attention";
 
 type Props = Omit<ComponentProps<typeof GuardedNavLink>, "attention"> & { workspace: string };
@@ -16,6 +16,18 @@ export function TicketsNavLink({ workspace, ...link }: Props) {
       attention={
         unseen && awaiting ? t("relations.attention", { unseen, awaiting }) : (unseen ?? awaiting)
       }
+    />
+  );
+}
+
+/** The notifications entry, marked while the owner has yet to see some. */
+export function NotificationsNavLink({ workspace, ...link }: Props) {
+  const t = useT();
+  const count = useUnseenNotices(workspace).data?.count;
+  return (
+    <GuardedNavLink
+      {...link}
+      attention={count ? t("relations.unseenCount", { count }) : undefined}
     />
   );
 }

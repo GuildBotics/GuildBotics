@@ -4,5 +4,5 @@ ja:
   environment_resumed: "エージェントの実行環境が準備できたため、再開します。"
   task_error: "タスクの実行中にエラーが発生したため、完了できませんでした。担当者が確認します。"
   turn_timeout: "AI CLIの実行が上限の{hours}時間に達したため、作業を停止しました。このrunでは再試行しません。このコメントに続きを指示すると、会話とこの端末に残した未コミットの変更を引き継いで再開します。"
-  scheduled_failed: "{name} の定期実行コマンド {command} が失敗しました（{kind}）。\n{url}"
+  scheduled_failed: "{name} の定期実行コマンド {command} が失敗しました（{kind}）。"
   worker_stopped: "{count} 回連続で失敗したため、{name} の自動実行を停止しました。"

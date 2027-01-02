@@ -805,6 +805,12 @@ export const en = {
   "nav.repositories": "Repositories",
   "nav.pulls": "Pull requests",
   "nav.relations": "Ticket management",
+  "nav.notifications": "Notifications",
+  "notices.title": "What happened",
+  "notices.at": "Time",
+  "notices.none": "No notifications yet.",
+  "notices.whole": "Whole text of “{{title}}”",
+  "notices.loadMore": "Load more notifications",
   "relations.title": "Ticket management",
   "relations.fresh": "New tickets ({{count}})",
   "relations.unseen": "Unseen",
@@ -984,10 +990,10 @@ export const en = {
   "settings.autoLandHelp":
     "When the required head checks and approvals are in place and the head does not conflict with the base, it is merged automatically. The combination with the base is verified after merging. Keep it a draft to hold it.",
   "settings.autoLandHelpUpstream":
-    "When the required head checks and approvals are in place and the head does not conflict with the base, it is published to {{host}} automatically in its author's name. People merge on {{host}}. Once the {{host}} checks succeed, the Notifications webhook is notified for each PR. The combination with the base is verified after merging. Keep it a draft to hold it.",
+    "When the required head checks and approvals are in place and the head does not conflict with the base, it is published to {{host}} automatically in its author's name. People merge on {{host}}. Once the {{host}} checks succeed, you are notified for each PR. The combination with the base is verified after merging. Keep it a draft to hold it.",
   "settings.notifications": "Notifications",
   "notifications.help":
-    "When a PR in a repository that lands automatically becomes ready to merge on the host, this webhook is notified once per PR. The message links to both pull requests (a Slack Incoming Webhook accepts it). Creating a repair ticket after main verification fails sends one notice with the failed jobs, range, ticket URL and assignee. The same webhook receives notices when member work stops for a person, the automatic re-review limit is reached, or a Hub update stops. The webhook URL is kept like a credential and is never shown again.",
+    "Notifications appear on the Notifications screen. With a webhook set, the same content also reaches Slack or another service (a Slack Incoming Webhook accepts it). You are notified when member work stops for a person, the automatic re-review limit is reached, a scheduled run fails, a PR in a repository that lands automatically becomes ready to merge on the host (once per PR), a repair ticket is created after the default branch fails its checks, an interactive ticket can start, or a Hub update stops or needs manual work. The webhook URL is kept like a credential and is never shown again.",
   "notifications.url": "Webhook URL",
   "notifications.urlHelp": "An http or https URL; saving replaces the one set.",
   "notifications.problem":

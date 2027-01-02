@@ -322,8 +322,9 @@ func TestARepairIsAssignedOnlyToAnActiveAgentWithoutATakeover(t *testing.T) {
 	}
 }
 
-// A repair's notice waits until the webhook accepts it, survives the
-// repair's closing, and is sent once.
+// A repair's notice is delivered by being kept when no webhook is set. With
+// one it waits until the webhook accepts it, survives the repair's closing,
+// and is sent once, as the one notice kept.
 func TestARepairNoticeIsKeptUntilTheWebhookAcceptsItAndSentOnce(t *testing.T) {
 	t.Parallel()
 	f := newRepairFixture(t, 2)
@@ -331,20 +332,22 @@ func TestARepairNoticeIsKeptUntilTheWebhookAcceptsItAndSentOnce(t *testing.T) {
 	f.merged(0, "agent", nil)
 	ticket := f.sweep()
 	sha := f.pending.SHA
-	want := fmt.Sprintf("Main verification failed: acme/demo main %.7s (test)\nRange: %.7s..%.7s, 1 pull request(s): !1\n"+
-		"Repair ticket: %s, assigned to agent", sha, f.base, sha, ticketURL(f.a.BaseURL, f.repo, ticket.Number))
-	if ticket.Repair.Notice == nil || *ticket.Repair.Notice != want {
-		t.Fatalf("notice: %v, want %q", ticket.Repair.Notice, want)
+	// The newest comes first.
+	kept := func() []notice {
+		return must[[]notice](t)(read(f.a.Store, func(r *store.Reader) ([]notice, error) {
+			return store.PrefixAll[notice](r, store.Notices, nil)
+		}))
 	}
-	unnotified := func() int {
-		return len(must[[][]byte](t)(read(f.a.Store, func(r *store.Reader) ([][]byte, error) {
-			return r.PrefixKeys(store.IxRepairUnnotified, nil)
-		})))
+	sweep := func() { _ = f.a.sweepNotices(t.Context()) }
+	first := kept()
+	if len(first) != 1 || first[0].Title != fmt.Sprintf("Main verification failed: acme/demo main %.7s (test)", sha) ||
+		first[0].URL != ticketURL(f.a.BaseURL, f.repo, ticket.Number) || first[0].Workspace != f.repo.Workspace ||
+		first[0].Body != fmt.Sprintf("Range: %.7s..%.7s, 1 pull request(s): !1\nThe repair ticket is assigned to agent.", f.base, sha) {
+		t.Fatalf("notices: %+v", first)
 	}
-	sweep := func() { _ = f.a.sweepRepairNotices(t.Context()) }
 	sweep()
-	if unnotified() != 1 {
-		t.Fatal("a notice without a webhook was dropped")
+	if got := kept(); len(got) != 1 || got[0].Unsent {
+		t.Fatalf("without a webhook: %+v", got)
 	}
 	var mu sync.Mutex
 	var texts []string
@@ -370,21 +373,10 @@ func TestARepairNoticeIsKeptUntilTheWebhookAcceptsItAndSentOnce(t *testing.T) {
 	if err := f.a.secrets.Vault.Set(f.a.secrets.Webhook(), hook.URL); err != nil {
 		t.Fatal(err)
 	}
-	sweep()
-	if len(received()) != 1 || unnotified() != 1 {
-		t.Fatalf("a refused notice: %q sent, %d kept", received(), unnotified())
-	}
 	f.pass()
 	sweep()
-	sweep()
-	if got := received(); len(got) != 2 || got[1] != want || unnotified() != 0 {
-		t.Fatalf("notices %q, %d kept", got, unnotified())
-	}
-	closed := must[*Ticket](t)(read(f.a.Store, func(r *store.Reader) (*Ticket, error) {
-		return getRecord[Ticket](r, store.Tickets, itemKey(f.repo.ID, ticket.Number))
-	}))
-	if closed.State != "closed" || closed.Repair.Notice != nil {
-		t.Fatalf("delivered repair: %v", closed)
+	if len(received()) != 0 {
+		t.Fatalf("a webhook set later received %q", received())
 	}
 	// Without a verified commit the range is the failing commit alone, not
 	// a merge.
@@ -392,14 +384,21 @@ func TestARepairNoticeIsKeptUntilTheWebhookAcceptsItAndSentOnce(t *testing.T) {
 		v := verification{SHA: sha, State: "failed", FailingSince: &sha, FailedJobs: f.pending.Failures}
 		return w.Put(store.CIVerifications, verificationKey(f.repo.ID, ""), &v)
 	})
-	second := f.sweep()
-	if second == nil || second.Repair.Notice == nil ||
-		!strings.Contains(*second.Repair.Notice, fmt.Sprintf("\nRange: no verified commit..%.7s, 0 pull request(s): \n", sha)) {
-		t.Fatalf("notice without a verified commit: %v", second)
-	}
+	ticket = f.sweep()
 	sweep()
-	if len(received()) != 3 || unnotified() != 0 {
-		t.Fatalf("second notice: %q, %d kept", received(), unnotified())
+	if got := kept(); len(received()) != 1 || len(got) != 2 || !got[0].Unsent {
+		t.Fatalf("a refused notice: %q sent, kept %+v", received(), got)
+	}
+	f.pass()
+	sweep()
+	sweep()
+	want := fmt.Sprintf("Main verification failed: acme/demo main %.7s (test)\n%s\nRange: no verified commit..%.7s, 0 pull request(s): \n"+
+		"The repair ticket is assigned to agent.", sha, ticketURL(f.a.BaseURL, f.repo, ticket.Number), sha)
+	if got := received(); len(got) != 2 || got[1] != want {
+		t.Fatalf("notices %q, want %q", got, want)
+	}
+	if got := kept(); len(got) != 2 || got[0].Unsent {
+		t.Fatalf("after the delivery: %+v", got)
 	}
 }
 

@@ -876,16 +876,18 @@ func (a *App) notifyUpstreamMerge(ctx context.Context, repo *Repo, number uint64
 		if err != nil || view.Landing.Next != "owner_merge_host" || view.HeadSHA != input.Head || view.Landing.NotifiedAt != nil {
 			return err
 		}
-		lang, err := a.Layout.ownerLanguage()
+		lang, err := a.Layout.OwnerLanguage()
 		if err != nil {
 			return err
 		}
-		message := base.T(base.Language(lang.Language), "integrations.branvil.api.merge_ready", "number", strconv.FormatUint(number, 10), "repo", repo.Path, "title", p.Title) + "\n" + view.URL + "\n" + *x.URL
-		sent, err := a.SendWebhook(ctx, message)
-		if err != nil {
+		if err := a.Notify(ctx, OwnerNotice{
+			Key:       fmt.Sprintf("merge_ready:%s:%d:%s", repo.ID, number, view.HeadSHA),
+			Workspace: workspaceOf(repo.Path),
+			Title:     base.T(lang, "integrations.branvil.api.merge_ready", "number", strconv.FormatUint(number, 10), "repo", repo.Path, "title", p.Title),
+			URL:       view.URL,
+			Body:      *x.URL,
+		}); err != nil {
 			*notify = false
-		}
-		if err != nil || !sent {
 			return err
 		}
 		at := now()

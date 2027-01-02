@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/branvil/store"
 	"guildbotics/go/internal/runner/ci"
 )
@@ -319,7 +320,7 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 		return repairEvidence{}, err
 	}
 	shas := []string{p.SHA}
-	baseLabel := "no verified commit"
+	baseLabel := ""
 	body.WriteString("\n## Range\n\n")
 	if v != nil && v.LastVerified != nil {
 		base := v.LastVerified.SHA
@@ -337,7 +338,7 @@ func (a *App) repairEvidence(ctx context.Context, repo *Repo, p *repairPending, 
 			fmt.Fprintf(&body, "Last verified: %s.\n\n", commitLink(base))
 		}
 	}
-	if baseLabel == "no verified commit" {
+	if baseLabel == "" {
 		fmt.Fprintf(&body, "%s has not passed verification yet.\n\n", repairText(branch))
 	}
 	body.WriteString("| Commit | Pull request | Author |")
@@ -479,6 +480,10 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 			return err
 		}
 	}
+	lang, err := a.Layout.OwnerLanguage()
+	if err != nil {
+		return err
+	}
 	body, jobs := evidence.text, evidence.jobs
 	number, err := write(a.Store, func(w *store.Writer) (uint64, error) {
 		r := &w.Reader
@@ -514,22 +519,32 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 				return 0, err
 			}
 			branch := repo.DefaultBranch
-			scope := "Main"
+			failed := "integrations.branvil.api.repair_main"
 			if p.Branch != nil {
-				branch, scope = *p.Branch, "Collection branch"
+				branch, failed = *p.Branch, "integrations.branvil.api.repair_collection"
+			}
+			verified := evidence.base
+			if verified == "" {
+				verified = base.T(lang, "integrations.branvil.api.repair_unverified")
 			}
 			var pulls []string
 			for _, pull := range evidence.pulls {
 				pulls = append(pulls, fmt.Sprintf("!%d", pull.Number))
 			}
-			notice := fmt.Sprintf("%s verification failed: %s %s %.7s (%s)\nRange: %s..%.7s, %d pull request(s): %s\nRepair ticket: %s, assigned to %s",
-				scope, repo.Path, branch, p.SHA, strings.Join(jobs, ", "), evidence.base, p.SHA,
-				len(pulls), strings.Join(pulls, " "), ticketURL(a.BaseURL, repo, n), name)
+			sha := fmt.Sprintf("%.7s", p.SHA)
+			if err := insertNotice(w, &notice{Workspace: repo.Workspace, CreatedAt: at, Unsent: true,
+				Title: base.T(lang, failed, "repo", repo.Path, "branch", branch, "sha", sha, "jobs", strings.Join(jobs, ", ")),
+				URL:   ticketURL(a.BaseURL, repo, n),
+				Body: base.T(lang, "integrations.branvil.api.repair_details", "verified", verified, "sha", sha,
+					"count", strconv.Itoa(len(pulls)), "pulls", strings.Join(pulls, " "), "assignee", name),
+			}); err != nil {
+				return 0, err
+			}
 			t = &Ticket{Repo: repo.ID, Workspace: repo.Workspace, Number: n, Title: fmt.Sprintf(
 				"Repair %s: verification failed (%s)", branch, strings.Join(jobs, ", ")), Body: body,
 				Mentions: []string{}, Author: "branvil", State: "open", Assignee: &Assignee{name, at},
 				Lane: "ready", Rank: rank, Labels: []string{}, BlockedBy: []ItemID{}, CreatedAt: at, UpdatedAt: at, Revision: 1,
-				Repair: &Repair{Branch: clonePtr(p.Branch), Notice: &notice, Jobs: jobs, Reported: p.SHA}}
+				Repair: &Repair{Branch: clonePtr(p.Branch), Jobs: jobs, Reported: p.SHA}}
 			if err := writeTicket(w, nil, t); err != nil {
 				return 0, err
 			}
@@ -564,42 +579,9 @@ func (a *App) sweepRepair(ctx context.Context, repo *Repo, p *repairPending) err
 	if err == nil && number != 0 {
 		a.publishRepairChanges(repo, ItemID{repo.ID, number})
 		a.Events.Publish("verification", repo.Path, "")
+		a.Events.Publish("notice", workspaceOf(repo.Path), "")
 	}
 	return err
-}
-
-func (a *App) sweepRepairNotices(ctx context.Context) error {
-	keys, err := read(a.Store, func(r *store.Reader) ([][]byte, error) { return r.PrefixKeys(store.IxRepairUnnotified, nil) })
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		t, err := read(a.Store, func(r *store.Reader) (*Ticket, error) { return getRecord[Ticket](r, store.Tickets, key) })
-		if err != nil {
-			return err
-		}
-		if t == nil || t.Repair == nil || t.Repair.Notice == nil {
-			continue
-		}
-		sent, err := a.SendWebhook(ctx, *t.Repair.Notice)
-		if err != nil || !sent {
-			return err
-		}
-		if err := a.Store.Write(func(w *store.Writer) error {
-			current, err := getRecord[Ticket](&w.Reader, store.Tickets, key)
-			if err != nil || current == nil || current.Repair == nil || !sameJSON(current.Repair.Notice, t.Repair.Notice) {
-				return err
-			}
-			old := *current
-			repair := *current.Repair
-			repair.Notice = nil
-			current.Repair = &repair
-			return writeTicket(w, &old, current)
-		}); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 func (a *App) repairAssignee(r *store.Reader, repo *Repo, active []string, pulls []Pull) (string, string, error) {

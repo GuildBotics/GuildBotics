@@ -234,6 +234,14 @@ func (w *Writer) Clear(table Table) error {
 	return err
 }
 
+// Drop removes a table that this schema version no longer has.
+func (w *Writer) Drop(name string) error {
+	if err := w.tx.DeleteBucket([]byte(name)); !errors.Is(err, bolterrors.ErrBucketNotFound) {
+		return err
+	}
+	return nil
+}
+
 // Next is the next value of a named counter, starting at 1.
 func (w *Writer) Next(counter string) (uint64, error) {
 	key := Key{}.S(counter)

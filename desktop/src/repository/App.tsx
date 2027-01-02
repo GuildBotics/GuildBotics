@@ -26,6 +26,7 @@ import { Link } from "./router/Router";
 import { href, type Route } from "./router/routes";
 import { CommitView } from "./views/CommitView";
 import { JobView } from "./views/JobView";
+import { NoticesView } from "./views/NoticesView";
 import { PullsView } from "./views/PullsView";
 import { CheckDrawer, type CheckTarget } from "./views/pull/Checks";
 import { PullView } from "./views/PullView";
@@ -48,6 +49,8 @@ export function RepositoryPage({
   switch (route.name) {
     case "home":
       return <Home current={current} />;
+    case "notifications":
+      return <NoticesView key={route.workspace} workspace={route.workspace} />;
     case "workspace":
       return (
         <TicketDrawer key={route.workspace}>

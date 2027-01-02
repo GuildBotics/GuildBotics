@@ -500,6 +500,11 @@ func RestoreWithLimits(ctx context.Context, from, dataDir, finalDir, gitPath str
 			return nil, err
 		}
 	}
+	if m.SchemaVersion == 60 || m.SchemaVersion == 61 {
+		if err := convertNotices(layout.DB()); err != nil {
+			return nil, err
+		}
+	}
 	git := newGit(layout, gitPath, 1, time.Hour)
 	if err := restoreRepos(ctx, git, m.Repositories, bundles, m.SchemaVersion < 60, out); err != nil {
 		return nil, err

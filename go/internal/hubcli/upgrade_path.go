@@ -8,6 +8,11 @@ import "guildbotics/go/internal/branvil"
 var upgradePath = []upgradeStep{
 	{"shared", 7, upgradeMemberSettings},
 	{"branvil", 61, upgradeCodeScanning},
+	{"branvil", 62, upgradeNotices},
+}
+
+func upgradeNotices(_ dataRoots, host string, stage func(string) (string, error)) error {
+	return branvil.UpgradeNotices(host, stage)
 }
 
 func upgradeCodeScanning(_ dataRoots, host string, stage func(string) (string, error)) error {

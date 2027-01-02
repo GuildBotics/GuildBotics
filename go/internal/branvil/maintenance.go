@@ -69,6 +69,7 @@ var primaryRecords = map[store.Table]primaryRecord{
 	store.CIAttempts:      indexRecord(func(_ []byte, x *Attempt) []ixEntry { return attemptIndex(x) }),
 	store.CITestFailures:  plainRecord[[]TestFailure](),
 	store.Registered:      plainRecord[registeredRecord](),
+	store.Notices:         indexRecord(func(_ []byte, x *notice) []ixEntry { return noticeIndex(x) }),
 }
 
 func pullOwner(key []byte, kinds string) string {

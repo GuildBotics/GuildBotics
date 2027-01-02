@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -153,6 +154,26 @@ func workStopHook(t *testing.T, s *branviltest.Server) <-chan string {
 	return hookCalls
 }
 
+// wantNotice fails unless the owner's screen shows, once, the notice the
+// webhook received as text, with its subject at url.
+func wantNotice(t *testing.T, s *branviltest.Server, text, url string) {
+	t.Helper()
+	shown := 0
+	for _, n := range s.OK("/workspaces/testing/notices", branviltest.OwnerToken).Items("items") {
+		lines := slices.DeleteFunc([]string{n.S("title"), n.S("url"), n.S("body")}, func(s string) bool { return s == "" })
+		if strings.Join(lines, "\n") != text {
+			continue
+		}
+		shown++
+		if title := n.S("title"); title == "" || strings.Contains(title, "\n") || strings.Contains(title, "://") || n.S("url") != url {
+			t.Errorf("shown notice: %v", n)
+		}
+	}
+	if shown != 1 {
+		t.Errorf("the screen shows %d notices of:\n%s", shown, text)
+	}
+}
+
 func wantStopComment(t *testing.T, calls <-chan string, url, body string) string {
 	t.Helper()
 	select {
@@ -244,11 +265,13 @@ func TestSchedulerNotifiesOwnerAndSuppressesWaitForActiveAgent(t *testing.T) {
 				}
 				if reason == "asking" {
 					text := wantStopComment(t, hookCalls, url, strings.Repeat("問", 1200)+"後半 ***")
+					wantNotice(t, s, text, url)
 					if strings.Contains(text, "fixture-private-value") {
 						t.Fatal("webhook exposed a rotated value")
 					}
 				} else {
 					text := wantStopComment(t, hookCalls, url, strings.Repeat("問", 3496)+"***。…")
+					wantNotice(t, s, text, url)
 					if strings.Contains(text, "後半") {
 						t.Fatal("webhook included omitted text")
 					}

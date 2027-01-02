@@ -86,7 +86,7 @@ func (e cliEntry) hubData(ctx context.Context, action string, cmd hubDataArgumen
 	}
 	codeHost := filepath.Join(archive, backupCodeHost)
 	if archive == "" {
-		codeHost, err = codeHostDirectory(data)
+		codeHost, err = codeHostDirectory(os.LookupEnv, data)
 		if err != nil {
 			return err
 		}
@@ -342,7 +342,7 @@ func (e cliEntry) restoreHub(ctx context.Context, data string, args restoration)
 	if err != nil {
 		return err
 	}
-	host, err := codeHostDirectory(data)
+	host, err := codeHostDirectory(os.LookupEnv, data)
 	if err != nil {
 		return err
 	}

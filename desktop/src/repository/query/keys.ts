@@ -35,6 +35,9 @@ export const keys = {
   ticketPart: (repo: string, key: string, part: "comments" | "pulls") =>
     ["repo", repo, "ticket", key, part] as const,
 
+  notices: (workspace: string) => ["notices", workspace] as const,
+  unseenNotices: (workspace: string) => ["notices", workspace, "unseen"] as const,
+
   /** A workspace with its board. */
   board: (workspace: string) => ["board", workspace] as const,
   cards: (workspace: string, state: "open" | "all") =>

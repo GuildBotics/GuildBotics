@@ -40,8 +40,10 @@ type updateState struct {
 	Failure  *base.HubUpdateStatus `json:"update_failure,omitzero"`
 	Cleanup  *updateCleanup        `json:"snapshotCleanup,omitzero"`
 	Pending  map[string]string     `json:"pendingNotices,omitempty"`
-	Notified []string              `json:"notified,omitempty"`
-	Blockers map[string]episode    `json:"blockers,omitempty"`
+	// Unstored are the notices that were delivered while no Hub ran to keep them.
+	Unstored map[string]string  `json:"unstoredNotices,omitempty"`
+	Notified []string           `json:"notified,omitempty"`
+	Blockers map[string]episode `json:"blockers,omitempty"`
 }
 
 type updateCleanup struct {
@@ -283,17 +285,17 @@ func (h *hubUpdater) command(ctx context.Context, program, input, waiting string
 		select {
 		case <-done:
 		case <-timer.C:
-			h.notice(ctx, waiting, "waiting", "Update is still waiting or building", "keep waiting; inspect the Hub log", "")
+			h.notice(ctx, waiting, "waiting", base.T(h.language, "cli.server.update_waiting"), base.T(h.language, "cli.server.update_waiting_next"), "")
 			<-done
 		}
 		timer.Stop()
 	}
 	if failure, ok := errors.AsType[*exec.ExitError](err); ok {
-		code := strconv.Itoa(failure.ExitCode())
+		key := "cli.server.update_exited"
 		if failure.ExitCode() < 0 {
-			code = "by a signal"
+			key = "cli.server.update_killed"
 		}
-		err = fmt.Errorf("%s %s exited %s", filepath.Base(program), args[0], code)
+		err = errors.New(base.T(h.language, key, "command", filepath.Base(program)+" "+args[0], "code", strconv.Itoa(failure.ExitCode())))
 	}
 	return strings.TrimSpace(string(result)), err
 }
@@ -339,11 +341,30 @@ func (h *hubUpdater) setState(state updateState) error {
 	return nil
 }
 
-func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key string) {
-	h.noticeIn(ctx, "en", sha, stage, reason, next, key)
+// ownerLanguage is the language the owner chose on the screens of the Hub this
+// updater maintains.
+func (h *hubUpdater) ownerLanguage() (string, error) {
+	env := func(name string) (string, bool) {
+		if value, set := h.settings[name]; set {
+			if value == nil {
+				return "", false
+			}
+			return *value, true
+		}
+		return os.LookupEnv(name)
+	}
+	data, err := base.DataDir(env)
+	if err != nil {
+		return "en", err
+	}
+	dir, err := codeHostDirectory(env, data)
+	if err != nil {
+		return "en", err
+	}
+	return branvil.Layout(dir).OwnerLanguage()
 }
 
-func (h *hubUpdater) noticeIn(ctx context.Context, language, sha, stage, reason, next, key string) {
+func (h *hubUpdater) notice(ctx context.Context, sha, stage, reason, next, key string) {
 	if key == "" {
 		key = sha + ":" + stage
 	}
@@ -357,7 +378,16 @@ func (h *hubUpdater) noticeIn(ctx context.Context, language, sha, stage, reason,
 	if sha != "" {
 		label += " " + sha
 	}
-	message := base.T(language, "cli.server.update_notice", "label", label, "stage", stage, "reason", reason, "next", next)
+	title := "cli.server.update_title_stopped"
+	switch {
+	case stage == "waiting":
+		title = "cli.server.update_title_waiting"
+	case stage == "snapshot":
+		title = "cli.server.update_title_snapshot"
+	case h.state.Status != nil && h.state.Status.Kind == "manual":
+		title = "cli.server.update_title_manual"
+	}
+	message := base.T(h.language, title) + "\n" + base.T(h.language, "cli.server.update_notice", "label", label, "stage", stage, "reason", reason, "next", next)
 	fmt.Fprintf(h.stderr, "%s %s\n", time.Now().UTC().Format("2006-01-02T15:04:05.000Z"), message)
 	h.state.Pending[key] = message
 	h.persist()
@@ -365,13 +395,45 @@ func (h *hubUpdater) noticeIn(ctx context.Context, language, sha, stage, reason,
 }
 
 func (h *hubUpdater) deliver(ctx context.Context, key, message string) {
-	if _, err := h.command(ctx, h.current, message, "", "server", "hub-notify"); err != nil {
+	stored, err := h.hubNotify(ctx, key, message)
+	if err != nil {
 		fmt.Fprintln(h.stderr, err)
 		return
 	}
 	h.state.Notified = append(h.state.Notified, key)
 	delete(h.state.Pending, key)
+	if !stored {
+		if h.state.Unstored == nil {
+			h.state.Unstored = make(map[string]string)
+		}
+		h.state.Unstored[key] = message
+	}
 	h.persist()
+}
+
+// hubNotify reports whether the Hub kept the notice.
+func (h *hubUpdater) hubNotify(ctx context.Context, key, message string, options ...string) (bool, error) {
+	output, err := h.command(ctx, h.current, message, "", append([]string{"server", "hub-notify", "--key", key}, options...)...)
+	if err != nil {
+		return false, err
+	}
+	var result hubNotifyResult
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return false, base.ResponseDecodeError("", "GuildBotics server hub-notify", err)
+	}
+	return result.Stored, nil
+}
+
+// storeDelivered has the Hub, once it runs, keep what the webhook has already.
+func (h *hubUpdater) storeDelivered(ctx context.Context) {
+	for key, message := range maps.Clone(h.state.Unstored) {
+		if _, err := h.hubNotify(ctx, key, message, "--sent"); err != nil {
+			fmt.Fprintln(h.stderr, err)
+			return
+		}
+		delete(h.state.Unstored, key)
+		h.persist()
+	}
 }
 
 func (h *hubUpdater) fail(ctx context.Context, sha, stage, reason, next, key string) {
@@ -470,7 +532,7 @@ func (h *hubUpdater) restoreService(ctx context.Context) error {
 		return err
 	}
 	if !active.Server || active.Running == nil {
-		return errors.New("Server is unavailable; service resume remains pending")
+		return errors.New(base.T(h.language, "cli.server.update_resume"))
 	}
 	if *before.Running != *active.Running {
 		action := "stop"
@@ -602,9 +664,16 @@ func (h *hubUpdater) reconcile(ctx context.Context, running string) (string, err
 
 func (h *hubUpdater) tick(ctx context.Context) {
 	sha, stage := "", "preflight"
+	// Every sentence of the updater is for the owner.
+	language, err := h.ownerLanguage()
+	if err != nil {
+		fmt.Fprintln(h.stderr, err)
+	}
+	h.language = language
 	for key, message := range maps.Clone(h.state.Pending) {
 		h.deliver(ctx, key, message)
 	}
+	h.storeDelivered(ctx)
 	if err := h.inspect(ctx, &sha, &stage); err != nil {
 		// The check records connectivity separately. Keep downloaded
 		// instructions readable and confirmable during an outage.
@@ -617,7 +686,7 @@ func (h *hubUpdater) tick(ctx context.Context) {
 		if stage == "preflight" || (stage == "releases" && h.state.Check != nil) {
 			delay = h.wait
 		}
-		h.blocker(ctx, sha, stage, err.Error(), "inspect the auto-update log and correct the cause", "", delay)
+		h.blocker(ctx, sha, stage, err.Error(), base.T(h.language, "cli.server.update_inspect"), "", delay)
 	}
 }
 
@@ -636,6 +705,6 @@ func (h *hubUpdater) blockedFile(ctx context.Context, sha, stage, pathname, reas
 
 func (h *hubUpdater) reportInterrupted(ctx context.Context, sha string) {
 	h.state.Result = "failed"
-	h.fail(ctx, sha, "update", "Previous automatic attempt ended without an outcome",
-		"inspect the Hub log; run "+h.script()+" recover if needed, or update manually", "")
+	h.fail(ctx, sha, "update", base.T(h.language, "cli.server.update_unfinished"),
+		base.T(h.language, "cli.server.update_unfinished_next", "command", h.script()+" recover"), "")
 }

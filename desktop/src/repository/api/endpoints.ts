@@ -38,6 +38,7 @@ import type {
   Page,
   PullCommit,
   MergeMethod,
+  Notice,
   OwnerPulls,
   PullRequest,
   PublishPreview,
@@ -52,6 +53,7 @@ import type {
   Ticket,
   TicketLink,
   TokenInfo,
+  UnseenNotices,
   Verdict,
   Webhook,
   Workspace,
@@ -251,6 +253,14 @@ export const workspaces = {
     request<unknown>("PUT", `/workspaces/${enc(workspace)}/board/seen`, { body: { tickets } }),
   ownerPulls: (workspace: string) =>
     get<{ items: OwnerPulls[] }>(`/workspaces/${enc(workspace)}/owner-pulls`),
+  /** The notices of the workspace and of the Hub, newest first. */
+  notices: (workspace: string, cursor?: string | null) =>
+    get<Page<Notice>>(`/workspaces/${enc(workspace)}/notices`, { cursor, limit: 30 }),
+  unseenNotices: (workspace: string) =>
+    get<UnseenNotices>(`/workspaces/${enc(workspace)}/notices/unseen`),
+  /** Records that the owner has seen the notices up to one of them. */
+  markNoticesSeen: (workspace: string, through: number) =>
+    request<void>("PUT", `/workspaces/${enc(workspace)}/notices/seen`, { body: { through } }),
 };
 
 // Pull requests --------------------------------------------------------------

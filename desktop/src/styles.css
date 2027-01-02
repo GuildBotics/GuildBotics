@@ -906,32 +906,52 @@ a.reference-badge:hover .mantine-Badge-label {
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) max-content max-content;
 }
 
-:is(.release-list, .test-failure-list) > [role="row"] {
+/* The first column holds the mark's 22px and the row's padding. */
+.notice-list {
+  column-gap: 10px;
+  grid-template-columns: 34px minmax(0, 1fr) max-content;
+}
+
+:is(.release-list, .test-failure-list, .notice-list) > [role="row"],
+.notice-list > .empty-row {
   grid-column: 1 / -1;
 }
 
 .release-cols,
-.test-failure-list > :is(.list-header, .list-row) {
+:is(.test-failure-list, .notice-list) > :is(.list-header, .list-row) {
   grid-template-columns: subgrid;
 }
 
-.test-failure-list > .list-row {
+:is(.test-failure-list, .notice-list) > .list-row {
   block-size: 3.375rem;
   position: relative;
 }
 
-.test-failure-list > .list-row:has(a.test-failure-link):hover {
+/* A row whose one link covers it, under the row's other controls. */
+.list-row:has(a.row-link):hover {
   background: var(--color-bg-hover);
 }
 
-.test-failure-list a.test-failure-link {
+.list-row a.row-link {
   color: inherit;
   text-decoration: none;
 }
 
-.test-failure-list a.test-failure-link:focus-visible::after {
+.list-row a.row-link:focus-visible::after {
   outline: 2px solid var(--color-brand);
   outline-offset: -2px;
+}
+
+/* Starts where the notice's title does, past the mark and the unseen dot. */
+.notice-text {
+  background: var(--color-bg-panel);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: 6px;
+  font-size: var(--mantine-font-size-sm);
+  margin: 0 12px 8px 57px;
+  overflow-wrap: anywhere;
+  padding: 10px;
+  white-space: pre-wrap;
 }
 
 .list-row.release-cols {
@@ -949,13 +969,13 @@ a.reference-badge:hover .mantine-Badge-label {
 }
 
 .release-sha a::after,
-.test-failure-list a.test-failure-link::after {
+.list-row a.row-link::after {
   content: "";
   position: absolute;
   inset: 0;
 }
 
-.release-cols button,
+:is(.release-cols, .notice-list) button,
 .release-cols a[target="_blank"],
 .release-cols .person-description,
 .release-tag-label {

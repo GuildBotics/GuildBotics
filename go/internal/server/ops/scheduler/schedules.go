@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"guildbotics/go/internal/base"
+	"guildbotics/go/internal/branvil"
+	"guildbotics/go/internal/observability"
 	"guildbotics/go/internal/server/ops/commands"
 )
 
@@ -176,19 +178,45 @@ func (m *member) finishSchedule(r *running, pending *pendingSchedule, result out
 }
 
 func (m *member) notifyWorkerStop(ctx context.Context, r *running) {
-	m.schedulerNotice(ctx, r, nil, base.T(m.language, "drivers.task_scheduler.worker_stopped", "name", m.name, "count", strconv.Itoa(int(r.settings.ErrorLimit))))
+	if r.opts.Host == nil {
+		return
+	}
+	mask, _ := r.opts.Runner.NotificationMask(r.opts.Setting, nil)
+	m.tellOwner(ctx, r, mask, branvil.OwnerNotice{
+		Title: base.T(r.ownerLanguage(), "drivers.task_scheduler.worker_stopped", "name", m.name, "count", strconv.Itoa(int(r.settings.ErrorLimit)))})
 }
 
-func (m *member) schedulerNotice(ctx context.Context, r *running, started *commands.Started, message string) bool {
-	if r.opts.Host == nil {
-		return false
-	}
-	mask, _ := r.opts.Runner.NotificationMask(r.opts.Setting, started)
-	sent, err := r.opts.Host.SendWebhook(ctx, mask.Local(message).(string))
+// ownerLanguage is the language of what the owner is told, which need not be
+// the team's.
+func (r *running) ownerLanguage() string {
+	language, err := r.opts.Host.Layout.OwnerLanguage()
 	if err != nil {
-		r.opts.Setting.Log.Warn("scheduler notification failed", "person", m.person, "error", err)
+		r.opts.Setting.Log.Warn("cannot read the owner's language", "error", err)
 	}
-	return sent
+	return language
+}
+
+// workspaceName is the name of the workspace on the Hub.
+func (r *running) workspaceName() string {
+	name, err := r.opts.Host.AgentWorkspace(r.opts.Setting.Workspace)
+	if err != nil {
+		r.opts.Setting.Log.Warn("cannot resolve notification workspace", "error", err)
+	}
+	return name
+}
+
+// tellOwner notifies the owner without the secrets in the notice, and reports
+// whether nothing is left to deliver.
+func (m *member) tellOwner(ctx context.Context, r *running, mask observability.Redactor, n branvil.OwnerNotice) bool {
+	n.Workspace = r.workspaceName()
+	for _, text := range []*string{&n.Title, &n.URL, &n.Body} {
+		*text = mask.Local(*text).(string)
+	}
+	err := r.opts.Host.Notify(ctx, n)
+	if err != nil {
+		r.opts.Setting.Log.Warn("owner notification failed", "person", m.person, "error", err)
+	}
+	return err == nil
 }
 
 func (m *member) scheduledResult(ctx context.Context, r *running, name string, started *commands.Started, id string, refusal *commands.Refusal, result outcome) {
@@ -202,22 +230,19 @@ func (m *member) scheduledResult(ctx context.Context, r *running, name string, s
 	if m.failedCommands == nil {
 		m.failedCommands = make(map[string]bool)
 	}
-	if m.schedulerNotice(ctx, r, started, m.scheduledFailure(r, name, id, refusal)) {
-		m.failedCommands[key] = true
-	}
+	title, link := m.scheduledFailure(r, name, id, refusal)
+	mask, _ := r.opts.Runner.NotificationMask(r.opts.Setting, started)
+	// False is a failure the owner has on the screen but not yet on the webhook.
+	_, kept := m.failedCommands[key]
+	m.failedCommands[key] = m.tellOwner(ctx, r, mask, branvil.OwnerNotice{
+		Key: "scheduled_failure:" + r.opts.Setting.Workspace + ":" + m.person + ":" + key, Again: !kept, Title: title, URL: link})
 }
 
-func (m *member) scheduledFailure(r *running, name, id string, refusal *commands.Refusal) string {
-	host := r.opts.Host
-	if host == nil {
-		return ""
-	}
-	ws, err := host.AgentWorkspace(r.opts.Setting.Workspace)
-	if err != nil {
-		r.opts.Setting.Log.Warn("cannot resolve notification workspace", "error", err)
-	}
-	link := host.BaseURL
-	if ws != "" {
+// scheduledFailure is the headline of a failed scheduled command and the link
+// to its execution.
+func (m *member) scheduledFailure(r *running, name, id string, refusal *commands.Refusal) (string, string) {
+	link := r.opts.Host.BaseURL
+	if ws := r.workspaceName(); ws != "" {
 		link += "/workspaces/" + url.PathEscape(ws)
 	}
 	link += "/diagnostics?tab=executions"
@@ -228,5 +253,5 @@ func (m *member) scheduledFailure(r *running, name, id string, refusal *commands
 	if fields := strings.Fields(name); len(fields) > 0 {
 		name = fields[0]
 	}
-	return base.T(m.language, "drivers.task_scheduler.scheduled_failed", "name", m.name, "command", name, "kind", refusal.Code, "url", link)
+	return base.T(r.ownerLanguage(), "drivers.task_scheduler.scheduled_failed", "name", m.name, "command", name, "kind", refusal.Code), link
 }

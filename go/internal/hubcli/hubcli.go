@@ -211,7 +211,7 @@ func ServerOptions(language string) (server.Options, error) {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelDebug - 4}))
 	runtime := &microVMs{home: filepath.Join(data, "msb")}
 	home := base.UserHome(os.LookupEnv)
-	codeHostDir, err := codeHostDirectory(data)
+	codeHostDir, err := codeHostDirectory(os.LookupEnv, data)
 	if err != nil {
 		return server.Options{}, err
 	}

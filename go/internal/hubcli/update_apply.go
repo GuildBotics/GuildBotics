@@ -27,13 +27,13 @@ type updaterEnvironment struct {
 
 func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	operation := filepath.Join(h.dir, "operation")
-	recoverCommand := "run " + h.script() + " recover"
-	if blocked, err := h.blockedFile(ctx, *sha, "operation", operation, "The same Hub operation lock has persisted",
+	recoverCommand := base.T(h.language, "cli.server.update_recover", "command", h.script()+" recover")
+	if blocked, err := h.blockedFile(ctx, *sha, "operation", operation, base.T(h.language, "cli.server.update_operation"),
 		recoverCommand, h.wait); err != nil || blocked {
 		return err
 	}
 	marker := h.marker
-	if blocked, err := h.blockedFile(ctx, *sha, "recovery", marker, "An interrupted update remains",
+	if blocked, err := h.blockedFile(ctx, *sha, "recovery", marker, base.T(h.language, "cli.server.update_marker"),
 		recoverCommand, 0); err != nil || blocked {
 		return err
 	}
@@ -82,8 +82,8 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	h.clearBlocker("preflight")
 	*stage = "checkout"
 	if !history.SinceOnMain {
-		h.blocker(ctx, head, *stage, "Checkout cannot fast-forward to the release",
-			"restore "+base.ShellJoin(base.GitPath(h.checkout))+" to a checkout on origin/main", "", 0)
+		h.blocker(ctx, head, *stage, base.T(h.language, "cli.server.update_checkout"),
+			base.T(h.language, "cli.server.update_checkout_next", "path", base.ShellJoin(base.GitPath(h.checkout))), "", 0)
 		return nil
 	}
 	h.clearBlocker(*stage)
@@ -127,7 +127,8 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	if dirty != "" {
-		h.fail(ctx, *sha, "checkout", "Checkout has uncommitted changes", "commit or remove the changes in "+base.ShellJoin(base.GitPath(h.checkout)), "")
+		h.fail(ctx, *sha, "checkout", base.T(h.language, "cli.server.update_dirty"),
+			base.T(h.language, "cli.server.update_dirty_next", "path", base.ShellJoin(base.GitPath(h.checkout))), "")
 		return nil
 	}
 	confirmed, err := h.confirmRequirements(ctx, running, *candidate)
@@ -141,8 +142,8 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 	}
 	h.clearBlocker(*stage)
 	if !environment.Image.Present && environment.Image.Reference != "" {
-		h.fail(ctx, *sha, *stage, "Custom base image is not loaded: "+environment.Image.Reference,
-			"load the declared image with "+h.guildbotics()+" environment image load", "")
+		h.fail(ctx, *sha, *stage, base.T(h.language, "cli.server.update_image", "image", environment.Image.Reference),
+			base.T(h.language, "cli.server.update_image_next", "command", h.guildbotics()+" environment image load"), "")
 		return nil
 	}
 	*stage = "service"
@@ -151,7 +152,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	if !service.Server {
-		h.blocker(ctx, *sha, *stage, "Server is not running", "inspect the server log and run "+h.script()+" restart or recover", "", 0)
+		h.blocker(ctx, *sha, *stage, base.T(h.language, "cli.server.update_server"), base.T(h.language, "cli.server.update_server_next", "command", h.script()), "", 0)
 		return nil
 	}
 	var workspace struct {
@@ -161,7 +162,7 @@ func (h *hubUpdater) inspect(ctx context.Context, sha, stage *string) error {
 		return err
 	}
 	if workspace.Root == "" {
-		return errors.New("Workspace is unavailable")
+		return errors.New(base.T(h.language, "cli.server.update_workspace"))
 	}
 	h.clearBlocker(*stage)
 	current, err := base.ReadHubPreferences(h.dir)
@@ -216,8 +217,8 @@ func (h *hubUpdater) confirmRequirements(ctx context.Context, running string, re
 	if err := h.setState(state); err != nil {
 		return false, err
 	}
-	h.notice(ctx, release.SHA, "migration", fmt.Sprintf("Manual update required for %s (%s)", manual.Release, strings.Join(tickets, ", ")),
-		"complete the work in the tickets, then confirm it on the Hub screen", "")
+	h.notice(ctx, release.SHA, "migration", base.T(h.language, "cli.server.update_manual", "release", manual.Release, "tickets", strings.Join(tickets, ", ")),
+		base.T(h.language, "cli.server.update_manual_next"), "")
 	return false, nil
 }
 
@@ -275,7 +276,7 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, 
 		}
 		retry := " update"
 		if _, err := os.Stat(marker); err == nil {
-			failure += " Interrupted update remains; recovery required."
+			failure = base.T(h.language, "cli.server.update_recovery", "reason", failure)
 			retry = " recover"
 		} else if _, err := os.Stat(filepath.Join(h.dir, "operation")); err == nil {
 			retry = " recover"
@@ -300,8 +301,8 @@ func (h *hubUpdater) apply(ctx context.Context, sha, workspace, marker, reason, 
 
 func (h *hubUpdater) finishSnapshot(ctx context.Context, sha string) {
 	if err := h.tryFinishSnapshot(ctx); err != nil {
-		h.blocker(ctx, sha, "snapshot", "Snapshot cleanup failed: "+err.Error(),
-			"inspect environment status and environment prune; cleanup will retry automatically while update checks continue", "", 0)
+		h.blocker(ctx, sha, "snapshot", base.T(h.language, "cli.server.snapshot_cleanup", "reason", err.Error()),
+			base.T(h.language, "cli.server.snapshot_cleanup_next"), "", 0)
 	} else {
 		h.clearBlocker("snapshot")
 	}
@@ -349,10 +350,10 @@ func (h *hubUpdater) tryFinishSnapshot(ctx context.Context) (err error) {
 				command := h.guildbotics() + " environment build --workspace " + base.ShellJoin(base.GitPath(cleanup.Workspace))
 				next = base.T(h.language, "cli.server.snapshot_retry", "command", command)
 			}
-			h.noticeIn(ctx, h.language, cleanup.SHA, "snapshot", reason, next, cleanup.SHA+":snapshot:"+snapshot)
+			h.notice(ctx, cleanup.SHA, "snapshot", reason, next, cleanup.SHA+":snapshot:"+snapshot)
 			return nil
 		default:
-			return errors.New("Snapshot state is unavailable")
+			return errors.New(base.T(h.language, "cli.server.snapshot_unknown"))
 		}
 	}
 	state := h.state

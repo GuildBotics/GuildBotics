@@ -75,7 +75,7 @@ func (e cliEntry) server(ctx context.Context, action string, args serverArgument
 	case "hub-releases":
 		err = e.operation(e.hubReleases(ctx, args.HubReleases.Repo, args.HubReleases.Checkout, args.HubReleases.Since))
 	case "hub-notify":
-		err = e.operation(e.hubNotify(ctx))
+		err = e.operation(e.hubNotify(ctx, "hub_update:"+args.HubNotify.Key, args.HubNotify.Sent))
 	case "hub-migration":
 		var declaration migrationDeclaration
 		declaration, err = embeddedMigration()
@@ -99,9 +99,9 @@ func (e cliEntry) operation(err error) error {
 	return errors.New(e.sentence("hub_operation_failed", "reason", err.Error()))
 }
 
-func codeHostDirectory(data string) (string, error) {
+func codeHostDirectory(env base.LookupEnv, data string) (string, error) {
 	const variable = "GUILDBOTICS_CODE_HOST_DATA_DIR"
-	if named, ok := os.LookupEnv(variable); ok {
+	if named, ok := env(variable); ok {
 		if named == "" {
 			return "", errors.New(variable + " is empty")
 		}
@@ -171,29 +171,54 @@ func (e cliEntry) windowsReleaseKey() error {
 	return err
 }
 
-func (e cliEntry) hubNotify(ctx context.Context) error {
+type hubNotifyResult struct {
+	Sent bool `json:"sent"`
+	// Stored is whether the Hub keeps the notice for the owner's screen.
+	Stored bool `json:"stored"`
+}
+
+// hubNotify hands the notice to the live Hub, which sends it. Without one it
+// goes straight to the webhook, unless the webhook has it already.
+func (e cliEntry) hubNotify(ctx context.Context, key string, sent bool) error {
 	message, err := io.ReadAll(e.stdin)
 	if err != nil {
 		return err
 	}
-	data, err := base.DataDir(os.LookupEnv)
+	data, running, err := e.running()
 	if err != nil {
 		return err
+	}
+	unavailable := e.textError("not_running")
+	if running != nil {
+		hub, token, err := e.localOwner(ctx, data)
+		if err == nil {
+			err = branvil.RequestNotice(ctx, hub, token, key, string(message), sent)
+			if err == nil {
+				return printJSON(e.stdout, hubNotifyResult{Sent: true, Stored: true}, false)
+			}
+			if !errors.Is(err, branvil.ErrHubUnavailable) {
+				return err
+			}
+		}
+		unavailable = err
+	}
+	if sent {
+		return unavailable
 	}
 	identity, err := base.IdentityRoot(os.LookupEnv)
 	if err != nil {
 		return err
 	}
-	dir, err := codeHostDirectory(data)
+	dir, err := codeHostDirectory(os.LookupEnv, data)
 	if err != nil {
 		return err
 	}
 	vault := branvilvault.New(identity, filepath.Dir(data), e.keys(filepath.Dir(data), e.language))
-	sent, err := branvil.HubNotify(ctx, vault, dir, string(message))
+	delivered, err := branvil.HubNotify(ctx, vault, dir, string(message))
 	if err != nil {
 		return err
 	}
-	return printJSON(e.stdout, map[string]bool{"sent": sent}, false)
+	return printJSON(e.stdout, hubNotifyResult{Sent: delivered}, false)
 }
 
 type migrationDeclaration struct {

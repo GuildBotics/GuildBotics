@@ -296,9 +296,15 @@ case "$name" in
                 fi
                 [ ! -f "$FAKE_ROOT/fail-notify" ] || exit 1
                 printf '%s\n' "${GUILDBOTICS_IDENTITY_ROOT:-}" >"$FAKE_ROOT/notify-identity-root"
-                cat >>"$FAKE_ROOT/notifications"
-                printf '\n' >>"$FAKE_ROOT/notifications"
-                printf '{"sent":false}\n'
+                stored=true
+                if [ -f "$FAKE_ROOT/hub-stopped" ]; then
+                    [ "${5:-}" != --sent ] || exit 1
+                    stored=false
+                fi
+                if [ "${5:-}" = --sent ]; then into=stored-notices; else into=notifications; fi
+                cat >>"$FAKE_ROOT/$into"
+                printf '\n' >>"$FAKE_ROOT/$into"
+                printf '{"sent":true,"stored":%s}\n' "$stored"
                 ;;
             service:status)
                 [ ! -f "$FAKE_ROOT/service-error" ] || exit 1
