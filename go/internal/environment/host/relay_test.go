@@ -39,24 +39,32 @@ func TestGatewayAuthenticatesBeforeLookingUpThePinnedUpstream(t *testing.T) {
 	t.Cleanup(func() { g.Close() })
 	previous := g.Lend("previous")
 	current := g.Lend("current")
+	status := func(method, path, token string) int {
+		t.Helper()
+		answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, method, path, token, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		return answer.StatusCode
+	}
+	if got := status("POST", "/allowed", previous.StandIn); got != 401 {
+		t.Errorf("the replaced token returned %d", got)
+	}
+	// The end of the replaced lease leaves the current one.
+	previous.Release()
 	for _, check := range []struct {
 		method, path, token string
 		want                int
 	}{
-		{"POST", "/allowed", previous.StandIn, 401},
 		{"POST", "/allowed", "invalid", 401},
 		{"GET", "/allowed", current.StandIn, 403},
 		{"POST", "//allowed", current.StandIn, 403},
 		{"POST", "/x/../allowed", current.StandIn, 403},
 		{"POST", "/allowed/extra", current.StandIn, 403},
 	} {
-		answer, err := http.DefaultClient.Do(relayRequestForTest(t, g, check.method, check.path, check.token, nil))
-		if err != nil {
-			t.Fatal(err)
-		}
-		answer.Body.Close()
-		if answer.StatusCode != check.want {
-			t.Errorf("%s %s returned %d, want %d", check.method, check.path, answer.StatusCode, check.want)
+		if got := status(check.method, check.path, check.token); got != check.want {
+			t.Errorf("%s %s returned %d, want %d", check.method, check.path, got, check.want)
 		}
 	}
 	if lookedUp.Load() != 0 {
@@ -347,5 +355,38 @@ func TestEverySDKHeaderReachesOnlyItsPinnedUpstreamAndMasksEchoes(t *testing.T) 
 				t.Fatalf("gateway did not redact a provider response: %d %v", res.StatusCode, err)
 			}
 		})
+	}
+}
+
+// A relayed request carries the guest's User-Agent, or none: never Go's.
+func TestGatewayRelaysOnlyTheGuestsUserAgent(t *testing.T) {
+	t.Parallel()
+	received := make(chan http.Header, 1)
+	provider := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		received <- r.Header
+	}))
+	t.Cleanup(provider.Close)
+	g, err := OpenGateway(Policy{Origin: provider.URL, Routes: []Route{{"POST", "/allowed"}}},
+		func(context.Context, string) (string, error) { return "synthetic", nil }, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Close() })
+	g.Lend("guest")
+	for _, supplied := range []string{"", "guest-cli/1.0"} {
+		request := relayRequestForTest(t, g, "POST", "/allowed", "guest", nil)
+		request.Header.Set("User-Agent", supplied) // empty: Go sends none
+		answer, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		if answer.StatusCode != 200 {
+			t.Fatalf("supplied %q: %d", supplied, answer.StatusCode)
+		}
+		got := <-received
+		if agent := got.Get("User-Agent"); agent != supplied || got.Get("Accept-Encoding") != "identity" {
+			t.Errorf("supplied %q, relayed %v", supplied, got)
+		}
 	}
 }

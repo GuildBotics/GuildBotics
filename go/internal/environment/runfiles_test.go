@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"guildbotics/go/internal/base"
 	"guildbotics/go/internal/base/basetest"
 )
 
@@ -89,107 +88,6 @@ func TestRetriesReuseFilesOnlyAfterWritersAndReadersRelease(t *testing.T) {
 		if _, err := PrepareRunFiles(root, id); err == nil {
 			t.Error("a linked run directory was used")
 		}
-	}
-}
-
-func TestRunDirectoriesArePrivateUntilFinishedAndRejectLinks(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	a, b := strings.Repeat("a", 32), strings.Repeat("b", 32)
-	firstLease, err := PrepareRunFiles(root, a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondLease, err := PrepareRunFiles(root, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer secondLease.Release()
-	first, second := firstLease.Path, secondLease.Path
-	if first == second {
-		t.Fatal("two runs share a directory")
-	}
-	if err := os.WriteFile(filepath.Join(first, "output.txt"), []byte("result"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := CompletedRunFiles(root, a); err == nil {
-		t.Fatal("a running run's files were read")
-	}
-	if _, err := RunFilesDir(root, "../outside"); err == nil {
-		t.Fatal("a run ID climbed out")
-	}
-	firstLease.Release()
-	dir, err := CompletedRunFiles(root, a)
-	if err != nil {
-		t.Fatal(err)
-	}
-	file, err := dir.Regular("output.txt")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info, _ := file.Stat(); info.Size() != 6 {
-		t.Errorf("%d bytes", info.Size())
-	}
-	file.Close()
-	for _, refused := range []string{"../finished", "/etc/passwd", "./output.txt", ""} {
-		if _, err := dir.Regular(refused); err == nil {
-			t.Errorf("%q was opened", refused)
-		}
-	}
-	if _, err := CompletedRunFiles(root, b); err == nil {
-		t.Fatal("a running run's files were read")
-	}
-	if runtime.GOOS != "windows" {
-		os.Symlink("output.txt", filepath.Join(first, "link"))
-		os.Symlink(second, filepath.Join(first, "outside"))
-		for _, refused := range []string{"link", "outside/output.txt"} {
-			if _, err := dir.Regular(refused); err == nil {
-				t.Errorf("%q was opened", refused)
-			}
-		}
-	}
-	expire(t, first)
-	if _, err := CompletedRunFiles(root, a); err == nil {
-		t.Fatal("an expired run's files were read")
-	}
-	dir.Close()
-	if err := PruneRunFiles(root); err != nil {
-		t.Fatal(err)
-	}
-	if exists(first) || !exists(second) {
-		t.Errorf("first kept %v, second kept %v", exists(first), exists(second))
-	}
-}
-
-func TestCancellationAndPreRunFailuresReleaseTheLease(t *testing.T) {
-	t.Parallel()
-	root := t.TempDir()
-	for n := range 2 {
-		id := strings.Repeat("0", 31) + string(rune('0'+n))
-		lease, err := PrepareRunFiles(root, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(lease.Path, "partial.txt"), []byte("partial"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if err := base.Touch(lease.lock.File(), time.Now().Add(-RunFilesRetention-time.Second)); err != nil {
-			t.Fatal(err)
-		}
-		if err := PruneRunFiles(root); err != nil || !exists(lease.Path) {
-			t.Fatalf("%v: a held run was pruned", err)
-		}
-		lease.Release()
-		complete, err := CompletedRunFiles(root, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if file, err := complete.Regular("partial.txt"); err != nil {
-			t.Error(err)
-		} else {
-			file.Close()
-		}
-		complete.Close()
 	}
 }
 

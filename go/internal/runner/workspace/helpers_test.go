@@ -83,54 +83,6 @@ func (c *Cache) restore(key, into string) (uint64, bool, error) {
 	return c.restoreEntry(filepath.Join(c.root, key), into)
 }
 
-// saveAt saves image as the published entry key, saved and used at saved.
-func (c *Cache) saveAt(key string, owner *ci.CacheOwner, image string, data, maxBytes uint64, saved time.Time) (uint64, error) {
-	if err := os.MkdirAll(c.root, 0o777); err != nil {
-		return 0, err
-	}
-	tmp, err := os.MkdirTemp(c.root, ".stage-")
-	if err != nil {
-		return 0, err
-	}
-	defer os.RemoveAll(tmp)
-	if _, err := writeEntry(tmp, owner, image, data); err != nil {
-		return 0, err
-	}
-	allocated, err := Allocated(filepath.Join(tmp, imageFile))
-	if err != nil {
-		return 0, err
-	}
-	if err := setTime(tmp, usedFile, saved); err != nil {
-		return 0, err
-	}
-	if err := setTime(tmp, savedFile, saved); err != nil {
-		return 0, err
-	}
-	c.lock.Lock()
-	defer c.lock.Unlock()
-	entry := filepath.Join(c.root, key)
-	_ = os.RemoveAll(entry)
-	if err := os.Rename(tmp, entry); err != nil {
-		return 0, err
-	}
-	return allocated, evict(c.root, maxBytes, entry)
-}
-
-func (c *Cache) save(key string, owner *ci.CacheOwner, image string, data, maxBytes uint64) (uint64, error) {
-	return c.saveAt(key, owner, image, data, maxBytes, c.now())
-}
-
-// saveTakenAt is a save of image whose file system holds what the file
-// takes.
-func (c *Cache) saveTakenAt(key string, owner *ci.CacheOwner, image string, maxBytes uint64, saved time.Time) (uint64, error) {
-	data, _ := Allocated(image)
-	return c.saveAt(key, owner, image, data, maxBytes, saved)
-}
-
-func (c *Cache) saveTaken(key string, owner *ci.CacheOwner, image string, maxBytes uint64) (uint64, error) {
-	return c.saveTakenAt(key, owner, image, maxBytes, c.now())
-}
-
 var packedCount atomic.Int64
 
 // packed is a disk image holding content, ready for a save to take.
@@ -139,16 +91,6 @@ func packed(t *testing.T, dir, content string) string {
 	path := filepath.Join(dir, fmt.Sprintf("packed-%d", packedCount.Add(1)))
 	write(t, path, content)
 	return path
-}
-
-// taken is what a file of content takes on the test's disk: whole blocks.
-func taken(t *testing.T, dir, content string) uint64 {
-	t.Helper()
-	path := packed(t, dir, content)
-	n, err := Allocated(path)
-	must(t, err)
-	must(t, os.Remove(path))
-	return n
 }
 
 // rawEntry is a tar member written as its header's bytes, however odd.

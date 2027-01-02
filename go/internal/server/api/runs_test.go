@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -720,7 +721,14 @@ func TestTheTicketWorkflowByNameAloneRunsTheNextTicketAndWithArgumentsACommand(t
 	expected := must(environment.GuestPath(must(environment.RunFilesDir(f.Data(), trace))))
 	if record == nil || record.Source != "manual" || workflow.Name != patrol || workflow.Invocation == nil ||
 		facts.RunID != trace || facts.WorkIdentity != url || workflow.Cwd != expected {
-		t.Errorf("record %+v, request %+v, facts %+v", record, workflow, facts)
+		t.Fatalf("record %+v, request %+v, facts %+v", record, workflow, facts)
+	}
+	// The workflow is given the ticket and the work its conversation is kept by.
+	asked := workflow.Invocation
+	if string(asked.Payload["ticket_url"]) != strconv.Quote(url) || string(asked.Payload["max_completion_attempts"]) != "5" ||
+		asked.Command != patrol || asked.PersonID != member || asked.RunID != trace || asked.TriggerType != "ticket" ||
+		asked.Work == nil || asked.Work.Kind != "ticket" || asked.Work.Identity != url || facts.WorkKind != "ticket" {
+		t.Errorf("invocation %+v of %+v", asked, asked.Work)
 	}
 	// With arguments, the workflow's file runs as asked, for no ticket.
 	before := len(given)

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"guildbotics/go/internal/base"
@@ -82,11 +83,15 @@ func TestAReadOnlyCommandRunsInItsOwnAreaWithOnlyWhatItIsGiven(t *testing.T) {
 		env := entry.Process.Env
 		if env["HOME"] != environment.GuestHome || env["LANGUAGE"] != "ja" || env["TZ"] != "Asia/Tokyo" ||
 			env["GUILDBOTICS_HOST_TOKEN"] != "stand-in" || env["GUILDBOTICS_HOST_URL"] != session.Window.URL ||
-			env["GUILDBOTICS_CONFIG_DIR"] != config {
+			env["GUILDBOTICS_CONFIG_DIR"] != config || env["GUILDBOTICS_WORKSPACE_ROOT"] != workspace ||
+			env["GUILDBOTICS_IDENTITY_ROOT"] != guest(host.IdentityRoot) {
 			t.Errorf("env %v", env)
 		}
 		if _, inherited := env["PATH"]; inherited {
 			t.Error("the host's environment reached the guest")
+		}
+		if _, told := env["GOCACHE"]; told {
+			t.Error("a read-only command is told of a build cache")
 		}
 		if !slices.Equal(entry.Process.Argv, environment.EntryArgv) || entry.Process.Cwd != workspace {
 			t.Errorf("process %v in %s", entry.Process.Argv, entry.Process.Cwd)
@@ -103,7 +108,10 @@ func TestAReadOnlyCommandRunsInItsOwnAreaWithOnlyWhatItIsGiven(t *testing.T) {
 		}
 		identities := filepath.Join(host.IdentityRoot, ".guildbotics", "config", "team", "members")
 		want[guest(identities)] = vm.Mount{Guest: guest(identities), Host: identities, Readonly: true}
-		for _, mount := range entry.Boot.Mounts {
+		for i, mount := range entry.Boot.Mounts {
+			if slices.ContainsFunc(entry.Boot.Mounts[i:], func(later vm.Mount) bool { return strings.HasPrefix(mount.Guest, later.Guest+"/") }) {
+				t.Errorf("a later mount hides %s", mount.Guest)
+			}
 			if mount.Guest == "/run/guildbotics/resolved" {
 				resolvedHost, mount.Host = mount.Host, ""
 			}
@@ -152,5 +160,43 @@ func TestACommandTheDeviceRefusesDoesNotStart(t *testing.T) {
 	host, command, session := fixture(t)
 	if _, err := environment.Run(t.Context(), unavailable{t}, host, command, session, nil); !errors.Is(err, errNoRuntime) {
 		t.Errorf("%v", err)
+	}
+}
+
+// A writable command's builds keep their results for the member's later
+// commands, on a disk no other member's commands have.
+func TestEachMembersWritableCommandsKeepABuildCacheOfTheirOwn(t *testing.T) {
+	t.Parallel()
+	host, command, session := fixture(t)
+	command.Access.ReadOnly = false
+	cache := func(person string) string {
+		t.Helper()
+		command.PersonID = person
+		var folder string
+		if _, err := environment.Run(t.Context(), envtest.Guest(func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+			env := entry.Process.Env
+			i := slices.IndexFunc(entry.Boot.Mounts, func(m vm.Mount) bool { return m.Guest == env["GOCACHE"] })
+			if i < 0 || !strings.HasPrefix(env["GOPATH"], env["GOCACHE"]+"/") {
+				t.Fatalf("no build cache at %q, GOPATH %q: %+v", env["GOCACHE"], env["GOPATH"], entry.Boot.Mounts)
+			}
+			mount := entry.Boot.Mounts[i]
+			if mount.Folder == "" || mount.Host != "" || mount.Readonly {
+				t.Errorf("the build cache %+v", mount)
+			}
+			folder = mount.Folder
+			// GuildBotics attaches it for the builds; work does not happen there.
+			facts, err := envtest.Facts(entry)
+			if open, told := facts.Mounts[mount.Guest]; err != nil || !told || open {
+				t.Errorf("the build cache is told %v, open %v, %v", told, open, err)
+			}
+			return wire.CommandReplyJson{}, nil
+		}), host, command, session, nil); err != nil {
+			t.Fatal(err)
+		}
+		return folder
+	}
+	first := cache("fixture-member")
+	if again, other := cache("fixture-member"), cache("other-member"); again != first || other == first {
+		t.Errorf("the members build in %s, then %s, and %s", first, again, other)
 	}
 }

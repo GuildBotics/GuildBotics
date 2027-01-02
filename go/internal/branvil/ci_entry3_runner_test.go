@@ -696,6 +696,61 @@ func TestRunnerReusesOnlyMatchingImages(t *testing.T) {
 	}
 }
 
+// cachedMiB is an executor whose jobs each keep 1 MiB of cached data.
+type cachedMiB struct{ *executortest.Fake }
+
+func (e cachedMiB) Run(ctx context.Context, job *executor.JobRun, log chan<- []byte) executor.Outcome {
+	outcome := e.Fake.Run(ctx, job, log)
+	if job.KeptData != nil {
+		*job.KeptData = 1 << 20
+	}
+	return outcome
+}
+
+// Under the owner's limit, a job's superseded image goes before the only
+// image of another job, though that one was used less recently.
+func TestRunnerKeepsTheLatestCacheOfEachJobWithinTheLimit(t *testing.T) {
+	t.Parallel()
+	job := func(name string) string {
+		return "[[jobs]]\nname='" + name + "'\nimage='alpine'\ncommands=['echo ok']\ncache={paths=['deps'],key_files=['.guildbotics-ci.toml']}\n"
+	}
+	w := newRunnerWorld(t, job("a")+job("b"), 30, nil)
+	e := cachedMiB{executortest.NewFake()}
+	cache := workspace.NewCache(filepath.Join(w.runner.WorkDir, "cache"), time.Now)
+	settled := func(images, jobs int) {
+		t.Helper()
+		branviltest.Eventually(t, "the cache settles", func() bool {
+			w.once(e)
+			pending, err := cache.Pending()
+			return err == nil && len(pending) == 0
+		})
+		entries, err := filepath.Glob(filepath.Join(w.runner.WorkDir, "cache", "[0-9a-f]*"))
+		groups, _, groupsErr := cache.PublishedGroups()
+		if err != nil || groupsErr != nil || len(entries) != images || len(groups) != jobs {
+			t.Fatalf("images %v of the jobs %v: %v %v", entries, groups, err, groupsErr)
+		}
+	}
+	merge := func(number int) {
+		t.Helper()
+		path := landPath(w.World, number)
+		w.Want(http.StatusOK, "POST", path+"/merge", w.Owner, mergeInputFor(w.OK(path, w.Owner)))
+	}
+	if !w.once(e) || !w.once(e) {
+		t.Fatal("a job did not run")
+	}
+	merge(1)
+	settled(2, 2)
+	w.SyncMain()
+	w.head = w.PushChange("next", ".guildbotics-ci.toml", job("a"))
+	w.OpenPull("next", []any{})
+	if !w.once(e) || !strings.Contains(w.log(w.check("a").S("attempt_id")), "from latest generation ") {
+		t.Fatal("the next job did not start from the earlier image")
+	}
+	w.limit(map[string]any{"cache_max_mib": 2})
+	merge(2)
+	settled(2, 2)
+}
+
 func TestRunnerPublishesPendingCacheOnlyAfterMerge(t *testing.T) {
 	t.Parallel()
 	w := newRunnerWorld(t, runnerJob+"cache={paths=['deps'],key_files=['README.md']}\n", 30, nil)

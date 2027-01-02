@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"archive/tar"
+	"archive/zip"
+	"bytes"
 	"errors"
 	"io"
 	"io/fs"
@@ -299,7 +301,7 @@ func TestReturnedFilesAreReadOnlyAsRegularFiles(t *testing.T) {
 			if _, _, err := UnpackReturned(path, 1<<20, into); err == nil {
 				t.Errorf("unpacking %s", what)
 			}
-			if _, err := newTestCache(filepath.Join(d, "cache")).saveTaken("k", owner("r", "j"), path, 1<<20); err == nil {
+			if _, _, err := newTestCache(filepath.Join(d, "cache")).Stage("att_1", "k", owner("r", "j"), path, 1, 1<<20); err == nil {
 				t.Errorf("saving %s", what)
 			}
 		}()
@@ -321,6 +323,18 @@ func TestReturnedFilesAreReadOnlyAsRegularFiles(t *testing.T) {
 	}
 }
 
+// zipNames are the file names of the zip data.
+func zipNames(t *testing.T, data []byte) []string {
+	t.Helper()
+	archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
+	must(t, err)
+	var names []string
+	for _, file := range archive.File {
+		names = append(names, file.Name)
+	}
+	return names
+}
+
 func TestArtifactsSkipLinksAndStayInsideTheWorkDirectory(t *testing.T) {
 	dir := t.TempDir()
 	work := filepath.Join(dir, "work")
@@ -340,7 +354,7 @@ func TestArtifactsSkipLinksAndStayInsideTheWorkDirectory(t *testing.T) {
 	if err != nil || packed == nil {
 		t.Fatal(packed, err)
 	}
-	if names := zipNames(packed.Data); !slices.Equal(names, []string{"out/report.txt", "out/sub/x.txt"}) {
+	if names := zipNames(t, packed.Data); !slices.Equal(names, []string{"out/report.txt", "out/sub/x.txt"}) {
 		t.Fatal(names)
 	}
 	if links {

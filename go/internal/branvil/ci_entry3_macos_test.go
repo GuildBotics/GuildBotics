@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -133,7 +134,7 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 	t.Parallel()
 	tart := standInTart(t, true)
 	w := newRunnerWorld(t, macJob("build", "artifacts = [{name = \"report\", paths = [\"out\"]}]\ncache = {paths = [\"kept\"], key_files = [\".guildbotics-ci.toml\"]}",
-		"ls \"$HOME/from-image\" && cat .guildbotics-ci.toml | head -1 && echo $GB_CI_SHA",
+		"echo 'two  words' kept", "ls \"$HOME/from-image\" && cat .guildbotics-ci.toml | head -1 && echo $GB_CI_SHA",
 		"cat kept/value || echo no cache", "mkdir -p out kept; echo made >out/report.txt; echo from an earlier job >kept/value"), 10, nil)
 	w.limit(map[string]any{"max_cpus": 3, "max_memory_mib": 6144})
 	both := runner.WithNative(executortest.NewFake(), tart)
@@ -156,7 +157,7 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 	if got := w.Job(check.S("attempt_id")).S("image_digest"); got != "sha256:"+macDigest {
 		t.Errorf("image digest %s", got)
 	}
-	for _, want := range []string{"/from-image\n[[jobs]]\n" + w.head + "\n", "no cache"} {
+	for _, want := range []string{"\n$ echo 'two  words' kept\ntwo  words kept\n", "/from-image\n[[jobs]]\n" + w.head + "\n", "no cache"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("%q not in %s", want, log)
 		}
@@ -166,8 +167,12 @@ func TestAMacOSJobRunsInAVMOfItsOwn(t *testing.T) {
 		t.Fatalf("artifact: %d %s", status, data)
 	}
 	files, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
-	if err != nil || !slices.ContainsFunc(files.File, func(f *zip.File) bool { return f.Name == "out/report.txt" }) {
-		t.Errorf("artifact %v %v", files, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Reading a file to its end checks its CRC too.
+	if report, err := fs.ReadFile(files, "out/report.txt"); err != nil || string(report) != "made\n" {
+		t.Errorf("artifact %q %v", report, err)
 	}
 
 	// The VM has the runner's size, reaches nothing without the network and

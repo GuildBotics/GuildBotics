@@ -5,6 +5,7 @@ import (
 	"encoding/json/v2"
 	"errors"
 
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -172,6 +173,50 @@ func TestAnOwnerRunsACommandInItsOwnEnvironmentAndReadsItsOutput(t *testing.T) {
 	}
 	if types := traceTypes(t, f, traceID); !slices.Equal(types, []string{"command.started", "command.resources", "command.output", "command.finished"}) {
 		t.Errorf("trace %v", types)
+	}
+}
+
+// A command that inspects the workspace is given, to read only, the run's copy
+// of the configuration, the members' identities and the diagnostics, and is
+// told where they are.
+func TestAnInspectingCommandIsToldWhereToLook(t *testing.T) {
+	t.Parallel()
+	var given environment.Entry
+	f, _ := runFixture(t, func(_ context.Context, entry environment.Entry) (wire.CommandReplyJson, error) {
+		given = entry
+		return wire.CommandReplyJson{}, nil
+	})
+	replaceFixtureFile(t, configPath(f, "commands/look.md"), "---\nbrain: none\nread_only: true\ninspects: [diagnostics, config]\n---\nLook.\n")
+	// The device's debug settings reach the command as Python names them.
+	replaceFixtureFile(t, filepath.Join(f.Workspace(), ".guildbotics", "local", "debug.env"), "LOG_LEVEL=TRACE\nAGNO_DEBUG=true\n")
+	if response := f.Call(t, "POST", runPath, map[string]any{"command": "look"}); response.Status != http.StatusOK {
+		t.Fatalf("%d %s", response.Status, response.Body)
+	}
+	workspace := must(base.NormalizePath(f.Workspace(), ""))
+	identities := must(base.NormalizePath(filepath.Join(f.Root, "identity", ".guildbotics", "config", "team", "members"), ""))
+	configuration, diagnostics := filepath.Join(workspace, ".guildbotics", "config"), filepath.Join(workspace, ".guildbotics", "local", "run")
+	facts, request := must(envtest.Facts(given)), must(envtest.Request(given))
+	want := wire.CommandFactsJsonInspected{"templates": environment.CodeRoot + "/templates"}
+	for name, path := range map[string]string{"config": configuration, "identities": identities, "diagnostics": diagnostics} {
+		at := must(environment.GuestPath(path))
+		want[name] = at
+		i := slices.IndexFunc(given.Boot.Mounts, func(m vm.Mount) bool { return m.Guest == at })
+		if i < 0 {
+			t.Errorf("%s is not mounted at %s", name, at)
+			continue
+		}
+		if mount := given.Boot.Mounts[i]; !mount.Readonly || facts.Mounts[at] || (mount.Host == path) == (name == "config") {
+			t.Errorf("%s is mounted as %+v, open %v", name, mount, facts.Mounts[at])
+		}
+	}
+	if !maps.Equal(facts.Inspected, want) {
+		t.Errorf("inspected %v, want %v", facts.Inspected, want)
+	}
+	if at := must(environment.GuestPath(filepath.Join(configuration, "commands", "look.md"))); request.Path != at {
+		t.Errorf("the command is at %s, not %s", request.Path, at)
+	}
+	if env := given.Process.Env; env["LOG_LEVEL"] != "DEBUG" || env["AGNO_DEBUG"] != "true" {
+		t.Errorf("LOG_LEVEL %s, AGNO_DEBUG %s", env["LOG_LEVEL"], env["AGNO_DEBUG"])
 	}
 }
 

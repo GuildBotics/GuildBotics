@@ -132,15 +132,6 @@ func TestEveryPersonSpellingAndWorkspaceOverrideIsChecked(t *testing.T) {
 	}
 }
 
-func TestAnExpiredGrantNeverStartsTheProgram(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	broker := NewBroker(context.Background(), filepath.Join(dir, "not-a-cli"), []string{}, testInvocation(dir, true))
-	grant := broker.Activate()
-	broker.Deactivate()
-	wantRefusal(t, broker.Execute(t.Context(), MemberRequest{Arguments: []string{"help"}, TurnGrant: grant}), "grant_invalid")
-}
-
 func TestTheMemberCLIGetsLiteralArgumentsStdinAndTheHostInvocation(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()

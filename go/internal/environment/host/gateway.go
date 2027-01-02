@@ -190,13 +190,8 @@ func (l *Leases) LendToken(standIn string) *Lease {
 	return &Lease{Generation: l.generation, StandIn: standIn, owner: l}
 }
 
-// Authorize is the generation presented is lent in; false when it is not
-// the token lent now.
-func (l *Leases) Authorize(presented string) (uint64, bool) {
-	generation, ctx := l.request(presented)
-	return generation, ctx != nil
-}
-
+// request is the generation presented is lent in and the context that ends
+// with it; a nil context when it is not the token lent now.
 func (l *Leases) request(presented string) (uint64, context.Context) {
 	l.mu.Lock()
 	defer l.mu.Unlock()

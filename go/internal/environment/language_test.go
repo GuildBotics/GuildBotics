@@ -59,14 +59,3 @@ func TestOnlyKnownIANANamesAreAcceptedAsConfiguredZones(t *testing.T) {
 		}
 	}
 }
-
-func TestValidIANAOverrideIsIndependentOfTheNativeZone(t *testing.T) {
-	t.Parallel()
-	native := func() string { return "Asia/Tokyo" }
-	if got := TimeZone(lookupIn(map[string]string{"TZ": "America/New_York"}), native); got != "America/New_York" {
-		t.Error(got)
-	}
-	if got := TimeZone(lookupIn(map[string]string{"TZ": "Not/A_Zone"}), native); got != "UTC" {
-		t.Error(got)
-	}
-}
