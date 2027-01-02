@@ -37,6 +37,7 @@ uv sync --extra test --extra dev
 uv run --no-sync python scripts/generate-wire-schema.py --check
 uv run --no-sync ruff format --check guildbotics tests
 uv run --no-sync ruff check guildbotics
+uv run --no-sync ruff check --select F tests scripts
 uv run --no-sync mypy guildbotics
 uv run --no-sync pylint guildbotics
 uv run --no-sync lint-imports
