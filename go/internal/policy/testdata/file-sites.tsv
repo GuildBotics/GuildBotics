@@ -172,10 +172,6 @@ device	go/internal/client/windowsci_windows.go installProtected base.AtomicWrite
 device	go/internal/client/windowsci_windows.go installProtected os.ReadFile x1
 device	go/internal/client/windowsci_windows.go installProtected os.Remove x1
 device	go/internal/client/windowsci_windows.go protectedCommand os.Stat x1
-image	go/internal/client/worker.go MemberRunFiles.Close os.RemoveAll x1
-image	go/internal/client/worker.go ReceiveMemberRunFiles os.Mkdir x1
-image	go/internal/client/worker.go ReceiveMemberRunFiles os.MkdirAll x1
-image	go/internal/client/worker.go ReceiveMemberRunFiles os.MkdirTemp x1
 image	go/internal/client/worker.go Worker.Inventory os.RemoveAll x1
 image	go/internal/client/worker.go Worker.execute os.Lstat x2
 image	go/internal/client/worker.go Worker.execute os.MkdirAll x2
@@ -188,7 +184,11 @@ image	go/internal/client/worker.go Worker.placePackage os.MkdirAll x1
 image	go/internal/client/worker.go Worker.removeStorage os.RemoveAll x1
 image	go/internal/client/worker.go captureSession os.MkdirTemp x1
 image	go/internal/client/worker.go captureSession os.RemoveAll x1
+image	go/internal/client/worker.go memberRunFiles.Close os.RemoveAll x1
 image	go/internal/client/worker.go packaged os.Stat x1
+image	go/internal/client/worker.go receiveMemberRunFiles os.Mkdir x1
+image	go/internal/client/worker.go receiveMemberRunFiles os.MkdirAll x1
+image	go/internal/client/worker.go receiveMemberRunFiles os.MkdirTemp x1
 image	go/internal/client/worker.go slots os.ReadDir x1
 device	go/internal/config/credentialvault.go HoldCredentials base.HoldLock x1
 device	go/internal/config/credentialvault.go SealCredentials base.AtomicWrite x1

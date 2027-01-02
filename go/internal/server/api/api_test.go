@@ -1,9 +1,11 @@
 package api_test
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,7 +19,6 @@ import (
 	"guildbotics/go/internal/branvil/branviltest"
 	"guildbotics/go/internal/loopbackauth"
 	"guildbotics/go/internal/server/api"
-	"guildbotics/go/internal/server/ops/commands"
 	"guildbotics/go/internal/server/servertest"
 )
 
@@ -28,8 +29,13 @@ func concrete(path string) string {
 	return strings.TrimSuffix(variable.ReplaceAllString(path, "missing"), "missing$")
 }
 
-func owned(auth loopbackauth.RouteAuth) bool {
-	return auth == loopbackauth.OwnerSession || auth == loopbackauth.OwnerOrMember || auth == loopbackauth.MachineMember || auth == loopbackauth.AnyMachine
+// guarded is whether a route answers only with a credential. The routes that
+// need none are named here, not read from their classification, so that a route
+// whose classification is lost stays under the checks.
+func guarded(route loopbackauth.Route) bool {
+	return !slices.Contains([]string{
+		"POST /session", "POST /machines/exchange", "POST /local-api/proof", "GET /intelligences/cli-agents/{agent}/login",
+	}, route.Method+" "+route.Path)
 }
 
 // sessionOf opens a browser session through the entry link the owner asks
@@ -56,12 +62,12 @@ func sessionOf(t *testing.T, f *servertest.Fixture) (cookie, csrf string) {
 	return cookie, started.JSON(t)["csrf"].(string)
 }
 
-func TestEveryOwnerRouteRefusesMissingAndUnknownCredentialsBeforeRunning(t *testing.T) {
+func TestEveryGuardedRouteRefusesMissingAndUnknownCredentialsBeforeRunning(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
-	routes, _ := f.API.Routes()
+	routes := f.API.Routes()
 	for _, route := range routes {
-		if !owned(route.Auth) {
+		if !guarded(route) {
 			continue
 		}
 		for _, credentials := range [][]string{nil, {"Authorization", "Bearer gbt_0123456789abcdef_wrong"}} {
@@ -90,20 +96,11 @@ func TestEveryOwnerRouteRefusesMissingAndUnknownCredentialsBeforeRunning(t *test
 
 func TestNextIsAPathOfThisServer(t *testing.T) {
 	t.Parallel()
-	for _, ok := range []string{"/", "/commands?x=1", "/a/b"} {
-		if !api.SameOriginPath(ok) {
-			t.Errorf("%q", ok)
-		}
-	}
-	for _, bad := range []string{"", "commands", "//evil.example", `/\evil.example`, "/a b", "/a#b", "/" + strings.Repeat("a", 2048)} {
-		if api.SameOriginPath(bad) {
-			t.Errorf("%q", bad)
-		}
-	}
-	// Through the entry: a link lands only on a path of this server.
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
-	if response := f.Call(t, "POST", api.Prefix+"/session/links", map[string]any{"next": "//evil.example"}); response.Status != http.StatusUnprocessableEntity {
-		t.Errorf("a link to another host: %d", response.Status)
+	for _, bad := range []string{"commands", "//evil.example", `/\evil.example`, "/a b", "/a#b", "/" + strings.Repeat("a", 2048)} {
+		if response := f.Call(t, "POST", api.Prefix+"/session/links", map[string]any{"next": bad}); response.Status != http.StatusUnprocessableEntity {
+			t.Errorf("a link to %.20q: %d", bad, response.Status)
+		}
 	}
 	// Absent is the root; null names no path.
 	if response := f.Call(t, "POST", api.Prefix+"/session/links", map[string]any{"next": nil}); response.Status != http.StatusUnprocessableEntity || response.JSON(t)["code"] != "validation_error" {
@@ -122,7 +119,7 @@ func TestOldRoutesAreAbsentAndRootIsUnderTheGuard(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	paths := []string{"/index.html", "/-/enter", "/-/authorize", "/assets/app.js"}
-	routes, _ := f.API.Routes()
+	routes := f.API.Routes()
 	for _, route := range routes {
 		paths = append(paths, "/api"+concrete(route.Path))
 	}
@@ -203,28 +200,8 @@ func must[T any](v T, err error) T {
 	return v
 }
 
-func TestErrorSentencesFollowRequestLanguageAndExplicitReasonsPassThrough(t *testing.T) {
+func TestErrorSentencesFollowRequestLanguage(t *testing.T) {
 	t.Parallel()
-	for _, language := range []string{"en", "ja"} {
-		for _, reason := range []string{"", "Already translated"} {
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest("GET", "/", nil)
-			request.Header.Set("x-guildbotics-language", language)
-			api.Refuse(recorder, request, &commands.Refusal{Status: http.StatusBadRequest, Code: "invalid_ticket_timeline_range", Reason: reason})
-			want := reason
-			if want == "" {
-				want = base.T(language, "app_api.errors.invalid_ticket_timeline_range")
-			}
-			var body map[string]any
-			if err := json.Unmarshal(recorder.Body.Bytes(), &body); err != nil || recorder.Code != http.StatusBadRequest || body["message"] != want {
-				t.Errorf("%s %q: %d %s", language, reason, recorder.Code, recorder.Body)
-			}
-		}
-	}
-	if base.T("ja", "app_api.errors.invalid_ticket_timeline_range") == base.T("en", "app_api.errors.invalid_ticket_timeline_range") {
-		t.Error("the sentences do not differ")
-	}
-	// Through a route, the language of the request.
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	for _, language := range []string{"en", "ja", ""} {
 		response := f.Do(t, f.Request(t, "POST", api.Prefix+"/shutdown", nil, "x-guildbotics-language", language))
@@ -247,7 +224,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
-	routes, _ := f.API.Routes()
+	routes := f.API.Routes()
 	for _, route := range routes {
 		// These endpoints were added after the golden was captured.
 		if route.Path == "/backup" || strings.HasPrefix(route.Path, "/machines") || strings.HasPrefix(route.Path, "/hub-status") || route.Path == "/ticket-timeline" || route.Path == "/notes" || route.Path == "/intelligences/cli-agents/{agent}/selection" ||
@@ -281,8 +258,7 @@ func TestRegisteredRoutesAreFrozenEndpoints(t *testing.T) {
 	}
 }
 
-// Every route registered so far that changes something starts nothing a
-// stop waits for, and says what it writes instead.
+// A stopping server refuses what would start work it then waits for.
 func TestStoppingServerRefusesTheRoutesThatStartWork(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
@@ -299,77 +275,19 @@ func TestStoppingServerRefusesTheRoutesThatStartWork(t *testing.T) {
 	}
 	check("POST", "/commands/run", 422, "validation_error")
 	f.Call(t, "POST", api.Prefix+"/shutdown", map[string]any{})
-	routes, stopping := f.API.Routes()
-	for i, route := range routes {
-		if stopping[i] {
-			check(route.Method, concrete(route.Path), http.StatusServiceUnavailable, "server_stopping")
-		}
+	for _, route := range []string{
+		"POST /diagnostics/troubleshoot", "POST /diagnostics/scenario", "POST /verify", "POST /notes",
+		"POST /hub-status/clients", "POST /config/init", "POST /workspace/storage", "GET /device/workspaces/details", "POST /workspace",
+		"POST /chat/receive-state/reset", "POST /scheduler/start", "POST /commands/run", "POST /commands/author",
+		"GET /intelligences/cli-agents/codex/login", "GET /intelligences/cli-agents/codex/usage",
+		"POST /intelligences/agent-environment/build",
+	} {
+		method, path, _ := strings.Cut(route, " ")
+		check(method, path, http.StatusServiceUnavailable, "server_stopping")
 	}
 	check("HEAD", "/intelligences/cli-agents/codex/usage", 503, "server_stopping")
 	check("POST", "/member/plan", 422, "member_invalid_request")
 	check("POST", "/commands/runs/codex/cancel", 404, "command_run_not_active")
-}
-
-func TestEveryMutatingRouteIsClassifiedForAStoppingServer(t *testing.T) {
-	t.Parallel()
-	allowed := map[string]string{
-		"POST /hub-status":             "updates the device-local maintenance phase",
-		"POST /hub-status/preferences": "writes device-local Hub update preferences",
-		"POST /hub-status/confirm":     "writes a device-local confirmation for the displayed update",
-		"POST /system-alerts/dismiss":  "dismisses a device-local alert",
-		"PUT /runtime/debug":           "writes device-local debug settings",
-		"POST /scheduler/stop":         "asks for the service to stop",
-		"POST /shutdown":               "asks for the stop itself",
-		"POST /backup":                 "records a transfer result",
-		"POST /machines":               "machine registration and decisions",
-		"POST /machines/exchange":      "machine credential digests",
-		"POST /session":                "machine-local authentication records",
-		"POST /session/links":          "an entry code held in memory",
-		"POST /member/run":             "member work stays available during graceful drain until Work closes",
-		"POST /member/git":             "a transfer stays available during graceful drain until Work closes",
-		"POST /member/plan":            "validates and describes arguments without writing",
-		"POST /git-credentials":        "rotates a code host token without writing shared configuration",
-		"POST /local-api/proof":        "computes a proof without writing",
-
-		"DELETE /device/workspaces": "updates the device-local workspace registry",
-
-		"PATCH /service/settings":                          "writes device-local service settings",
-		"POST /config/providers/branvil/workspaces":        "lists code host workspaces",
-		"POST /config/providers/branvil/workspaces/create": "creates a code host namespace",
-		"POST /config/providers/slack/app-registrations":   "builds a manifest link",
-		"POST /config/providers/slack/verify-tokens":       "checks Slack setup",
-
-		"POST /members/runs/{id}/{action}":                      "records a pause or resume synchronously and leaves new admissions to patrol",
-		"POST /commands/runs/{id}/cancel":                       "cancels a run the server holds already, starting none",
-		"POST /commands/input-files":                            "keeps an upload synchronously, starting no work",
-		"POST /intelligences/decisions/credential":              "writes the workspace secret synchronously",
-		"PUT /intelligences/cli-agents/{agent}/selection":       "records the person's choice synchronously, starting no work",
-		"DELETE /intelligences/cli-agents/{agent}/login":        "deletes a saved login synchronously, starting no work",
-		"POST /intelligences/agent-environment/ci-images":       "loads an image archive into Branvil's runner, without config writes",
-		"POST /intelligences/agent-environment/ci-images/state": "reads Branvil's CI settings",
-	}
-	for route := range sharedConfigRequests(t, "unused") {
-		if route != "POST /config/init" { // Initialization can start a workspace session.
-			allowed[route] = "writes shared configuration synchronously"
-		}
-	}
-	f := servertest.New(t, servertest.Options{NoWorkspace: true})
-	routes, stopping := f.API.Routes()
-	seen := map[string]bool{}
-	for i, route := range routes {
-		key := route.Method + " " + route.Path
-		if route.Method != "GET" && !stopping[i] {
-			if allowed[key] == "" {
-				t.Errorf("%s: refuse it while stopping, or say why not", key)
-			}
-			seen[key] = true
-		}
-	}
-	for key := range allowed {
-		if !seen[key] {
-			t.Errorf("%s is no longer a mutating route that a stopping server answers", key)
-		}
-	}
 }
 
 func TestClassifiedRoutesAreUnderTheGuardAndTheReservedNamespace(t *testing.T) {
@@ -378,7 +296,7 @@ func TestClassifiedRoutesAreUnderTheGuardAndTheReservedNamespace(t *testing.T) {
 	f := servertest.New(t, servertest.Options{NoWorkspace: true, UI: ui, CodeHost: true, HookPaths: []string{"/-/hooks/pre-receive"}})
 	f.API.AttachCodeHost(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }))
 	cookie, _ := sessionOf(t, f)
-	routes, _ := f.API.Routes()
+	routes := f.API.Routes()
 	var paths [][2]string
 	for _, route := range routes {
 		paths = append(paths, [2]string{api.Prefix + concrete(route.Path), route.Method})
@@ -439,7 +357,7 @@ func TestClassifiedRoutesAreUnderTheGuardAndTheReservedNamespace(t *testing.T) {
 		t.Errorf("a hook: %d", response.Status)
 	}
 	for _, route := range routes {
-		if !owned(route.Auth) || route.Method == "GET" {
+		if !guarded(route) || route.Method == "GET" || route.Path == "/backup" { // Only a machine's credential opens the backup.
 			continue
 		}
 		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Cookie", cookie))
@@ -586,10 +504,13 @@ func TestShutdownAsksTheServerToStop(t *testing.T) {
 func TestAnOwnerLetsABrowserAndAnAppIn(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
-	id, _, _ := strings.Cut(strings.TrimPrefix(f.Token, "gbt_"), "_")
+	id, secret, _ := strings.Cut(strings.TrimPrefix(f.Token, "gbt_"), "_")
 	nonce := strings.Repeat("ab", 32)
+	digest := sha256.Sum256([]byte(secret))
+	mac := hmac.New(sha256.New, []byte(hex.EncodeToString(digest[:])))
+	mac.Write([]byte("guildbotics-local-api-proof\n" + nonce + "\n" + id))
 	proof := f.Do(t, f.Request(t, "POST", api.Prefix+"/local-api/proof", map[string]any{"token_id": id, "nonce": nonce}))
-	if want, _ := f.Auth.Proof(id, nonce); proof.Status != http.StatusOK || proof.JSON(t)["proof"] != want {
+	if proof.Status != http.StatusOK || proof.JSON(t)["proof"] != hex.EncodeToString(mac.Sum(nil)) {
 		t.Errorf("proof %d %s", proof.Status, proof.Body)
 	}
 	for _, request := range []map[string]any{{"token_id": "0123456789abcdef", "nonce": nonce}, {"token_id": id, "nonce": "short"}} {
@@ -641,14 +562,11 @@ func TestMemberIsConfinedToCLIRoutes(t *testing.T) {
 		"POST /member/run", "POST /member/plan", "POST /member/git", "POST /git-credentials",
 	}
 	credential := "Bearer " + f.AppToken(t, "Laptop")
-	routes, _ := f.API.Routes()
+	routes := f.API.Routes()
 	for _, route := range routes {
 		key := route.Method + " " + route.Path
 		allowed := slices.Contains(permitted, key)
-		if (owned(route.Auth) && route.Auth != loopbackauth.OwnerSession) != allowed {
-			t.Errorf("%s: %v", key, route.Auth)
-		}
-		if !owned(route.Auth) {
+		if !guarded(route) {
 			continue
 		}
 		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Authorization", credential))

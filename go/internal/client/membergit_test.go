@@ -1,12 +1,16 @@
 package client
 
 import (
+	"bytes"
+	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
+
+	"guildbotics/go/internal/member"
+	"guildbotics/go/internal/protocol"
 )
 
 // gitCheckout is a checkout at dir run by the machine's Git, without its
@@ -41,80 +45,90 @@ func gitText(t *testing.T, k *checkout, args ...string) string {
 
 func TestTrackingRetriesOnceAfterARealBundleWithAMissingPrerequisite(t *testing.T) {
 	t.Parallel()
-	root := t.TempDir()
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	origin := gitCheckout(t, filepath.Join(root, "origin"))
 	gitText(t, origin, "init", "-q", "-b", "main")
 	commit := func(message string) string {
 		gitText(t, origin, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "--allow-empty", "-m", message)
 		return gitText(t, origin, "rev-parse", "HEAD")
 	}
+	parent := commit("parent")
 	base := commit("base")
 	work := gitCheckout(t, filepath.Join(root, "checkout"))
 	gitText(t, origin, "clone", "-q", ".", work.root)
 	missing := commit("missing prerequisite")
 	tip := commit("remote tip")
 	incremental, full := filepath.Join(root, "incremental.bundle"), filepath.Join(root, "full.bundle")
-	for path, excluded := range map[string][]string{incremental: {missing, strings.Repeat("0", 40)}, full: {}} {
-		if made, err := origin.bundle("refs/heads/main", excluded, path); err != nil || !made {
-			t.Fatalf("%s: %v %v", path, made, err)
-		}
-	}
-	header := func(path string) []string {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		head, _, _ := strings.Cut(string(data), "\n\n")
-		return strings.Split(head, "\n")
-	}
-	if !slices.ContainsFunc(header(incremental), func(line string) bool { return strings.HasPrefix(line, "-"+missing+" ") }) {
-		t.Error("the incremental bundle does not require the missing commit")
-	}
-	if slices.ContainsFunc(header(full), func(line string) bool { return strings.HasPrefix(line, "-") }) {
-		t.Error("the full bundle has a prerequisite")
-	}
-	client := &OwnerClient{language: "en"}
-	unneeded := filepath.Join(root, "unneeded.bundle")
-	if made, err := origin.bundle("refs/heads/main", []string{tip}, unneeded); err != nil || made {
-		t.Fatalf("an unneeded bundle: %v %v", made, err)
-	}
-	if _, err := os.Stat(unneeded); err == nil {
-		t.Error("an unneeded bundle was written")
-	}
-	if _, err := work.track(client, map[string]any{"refs/heads/main": tip}, full); err == nil {
-		t.Error("a local branch was tracked")
-	}
-	if _, _, code, err := work.call(nil, nil, "cat-file", "-e", tip); err != nil || code == 0 {
-		t.Error("a refused tracking received objects")
-	}
-	attempts := 0
-	err := work.receiveTracking(client, filepath.Join(root, "returned.bundle"), func(known []string, path string) (map[string]any, error) {
-		if got := gitText(t, work, "rev-parse", "refs/remotes/origin/main"); got != base {
-			t.Errorf("tracking moved to %s before the bundle", got)
-		}
-		bundle := full
-		if attempts == 0 {
-			if !slices.Contains(known, base) || slices.Contains(known, missing) {
-				t.Errorf("first known %v", known)
+	gitText(t, origin, "bundle", "create", incremental, "refs/heads/main", "^"+missing)
+	gitText(t, origin, "bundle", "create", full, "refs/heads/main")
+	gitText(t, work, "remote", "set-url", "origin", "https://example.test/acme/demo")
+	for _, ref := range []string{"refs/heads/main", "refs/remotes/origin/main"} {
+		attempts := 0
+		workspace := t.TempDir()
+		env, _ := memberTestHub(t, workspace, func(_ member.Command, req protocol.MemberRequest, upload []byte) (protocol.MemberResult, []byte) {
+			result := protocol.MemberResult{Stdout: "{}"}
+			switch *req.Phase {
+			case protocol.MemberKnown:
+				if ref == "refs/heads/main" {
+					result.Stdout = `{"known":["` + parent + `","` + missing + `"]}`
+				} else {
+					result.Stdout = `{"known":["` + base + `"]}`
+				}
+			case protocol.MemberPush:
+				if ref == "refs/heads/main" {
+					header, _, _ := bytes.Cut(upload, []byte("\n\n"))
+					if !bytes.Contains(header, []byte("-"+parent+" ")) || bytes.Contains(header, []byte(missing)) {
+						t.Error("wrong upload prerequisites")
+					}
+				} else if len(upload) != 0 {
+					t.Error("uploaded a known tip")
+				}
+			case protocol.MemberTracking:
+				if got := gitText(t, work, "rev-parse", "refs/remotes/origin/main"); got != base {
+					t.Errorf("tracking moved early: %s", got)
+				}
+				known, _ := json.Marshal(req.Data["known"])
+				bundle := full
+				if ref == "refs/remotes/origin/main" {
+					if attempts == 0 {
+						if !bytes.Contains(known, []byte(base)) || bytes.Contains(known, []byte(missing)) {
+							t.Errorf("known %s", known)
+						}
+						bundle = incremental
+					} else if string(known) != "[]" {
+						t.Errorf("retry known %s", known)
+					}
+				}
+				attempts++
+				body, err := os.ReadFile(bundle)
+				if err != nil {
+					t.Error(err)
+				}
+				result.Stdout = `{"refs":{"` + ref + `":"` + tip + `"}}`
+				result.Metadata = map[string]any{"size": len(body)}
+				return result, body
+			case protocol.MemberRelease:
+			default:
+				t.Errorf("phase %v", *req.Phase)
 			}
-			bundle = incremental
-		} else if len(known) != 0 {
-			t.Errorf("retried with known %v", known)
+			return result, nil
+		})
+		env.Cwd, env.Git, env.Entries = work.root, work.env.Git, work.env.Entries
+		var stdout, stderr bytes.Buffer
+		args := []string{"--workspace", workspace, "git", "push", "--person", "alex", "--workspace-mode", "current", "--repo-path", "."}
+		code := RunMember(t.Context(), args, strings.NewReader(""), &stdout, &stderr, env)
+		if ref == "refs/heads/main" {
+			if code == 0 || attempts != 1 || gitText(t, work, "rev-parse", "HEAD") != base {
+				t.Fatalf("local branch: %d %s", code, &stderr)
+			}
+			if _, _, status, err := work.call(nil, nil, "cat-file", "-e", tip); err != nil || status == 0 {
+				t.Fatal("a refused tracking received objects")
+			}
+		} else if code != 0 || attempts != 2 || gitText(t, work, "rev-parse", ref) != tip {
+			t.Fatalf("tracking: %d attempts %d %s", code, attempts, &stderr)
 		}
-		attempts++
-		data, err := os.ReadFile(bundle)
-		if err == nil {
-			err = os.WriteFile(path, data, 0o600)
-		}
-		return map[string]any{"refs": map[string]any{"refs/remotes/origin/main": tip}}, err
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if attempts != 2 {
-		t.Errorf("%d attempts", attempts)
-	}
-	if got := gitText(t, work, "rev-parse", "refs/remotes/origin/main"); got != tip {
-		t.Errorf("tracking at %s, want %s", got, tip)
 	}
 }

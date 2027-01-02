@@ -4,61 +4,99 @@ package client
 
 import (
 	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/v2"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
-	"guildbotics/go/internal/base/basetest"
-	"guildbotics/go/internal/config/keychain"
+	"guildbotics/go/internal/protocol"
 )
 
-type backupTestItem struct {
-	keychain.Item
-	value string
-}
-
-func (i *backupTestItem) Set(value string) error      { i.value = value; return nil }
-func (i *backupTestItem) Read() (string, bool, error) { return i.value, i.value != "", nil }
-func (i *backupTestItem) Delete() error               { i.value = ""; return nil }
-
 func TestBackupServiceRetainsGenerations(t *testing.T) {
-	for _, leave := range []bool{false, true} {
-		env := basetest.NewEnv(t)
-		root := filepath.Join(env.Home, ".guildbotics")
-		dest := filepath.Join(env.Home, "copies")
-		env = env.With("GUILDBOTICS_HOME", root, "GB_BACKUP_DIR", dest, "GB_KEEP_LIGHT", "2", "GB_KEEP_FULL", "3", "GUILDBOTICS_SERVER_PORT", "7878", "XDG_CONFIG_HOME", env.Home)
-		tool := filepath.Join(env.Home, "test-tool")
+	for _, leave := range []bool{true, false} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		defer cancel()
+		const credential = "gbt_0123456789abcdef_fixture"
+		var joined bool
+		hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch strings.TrimPrefix(r.URL.Path, "/-/guildbotics/api") {
+			case "/machines/exchange":
+				if joined {
+					fmt.Fprint(w, `{"token":"gbt_abcdef0123456789_machine","roles":["member"]}`)
+					return
+				}
+				joined = true
+				fmt.Fprintf(w, `{"token":"gbt_abcdef0123456789_machine","roles":["backup"],"backup":%q}`, credential)
+			case "/local-api/proof":
+				var ask map[string]string
+				if err := json.UnmarshalRead(r.Body, &ask); err != nil {
+					t.Error(err)
+				}
+				sum := sha256.Sum256([]byte("fixture"))
+				_ = json.MarshalWrite(w, map[string]string{"proof": protocol.Proof(hex.EncodeToString(sum[:]), ask["token_id"], ask["nonce"])})
+			case "/backup":
+				if r.Header.Get("Authorization") != "Bearer "+credential {
+					t.Error("wrong backup credential")
+				}
+				w.WriteHeader(http.StatusNoContent)
+				cancel()
+			default:
+				t.Errorf("unexpected path %s", r.URL.Path)
+			}
+		}))
+		defer hub.Close()
+		port := strings.TrimPrefix(hub.URL, "http://127.0.0.1:")
+		m, items := enrollmentMachine(t, port)
+		home := m.Env.Cwd
+		root := filepath.Join(home, ".guildbotics")
+		dest := filepath.Join(home, "copies")
+		lookup := m.Env.Lookup
+		m.Env.Lookup = func(k string) (string, bool) {
+			if v, ok := map[string]string{"GB_BACKUP_DIR": dest, "GB_KEEP_LIGHT": "2", "GB_KEEP_FULL": "3", "XDG_CONFIG_HOME": home, "CREDENTIALS_DIRECTORY": home}[k]; ok {
+				return v, true
+			}
+			return lookup(k)
+		}
+		tool := filepath.Join(home, "test-tool")
 		if err := os.WriteFile(tool, []byte("#!/bin/sh\nprintf sealed"), 0700); err != nil {
 			t.Fatal(err)
 		}
 		var output bytes.Buffer
-		var item backupTestItem
-
-		m := Machine{Env: Environment{Lookup: func(k string) (string, bool) { v, ok := env.Vars[k]; return v, ok }}, Executable: filepath.Join(root, "bin", "guildbotics"), LookPath: func(string) (string, error) { return tool, nil }, Keychain: func(service, account string) keychain.Item {
-			if service == backupService {
-				if runtime.GOOS == "linux" {
-					t.Fatal("Linux backups must use systemd credentials")
-				}
-				return &item
+		m.Stdout, m.Stderr = &output, &output
+		look := m.LookPath
+		m.LookPath = func(name string) (string, error) {
+			if name == "git" {
+				return look(name)
 			}
-			return cleanupKeychainItem{remove: func() error { return nil }}
-		}, Stdout: &output, Stderr: &output}
-		if err := configureBackup(t.Context(), m, root, 7878, "example"); err != nil {
-			t.Fatal(err)
+			return tool, nil
 		}
-		unit := filepath.Join(env.Home, "systemd", "user", "guildbotics-backup-7878.service")
+		enroll := func() error { return Enroll(t.Context(), m, strings.NewReader(strings.Repeat("x", 43))) }
+		if err := enroll(); err != nil {
+			t.Fatalf("%v %s", err, &output)
+		}
+		name := "guildbotics-backup-" + port
+		unit := filepath.Join(home, "systemd", "user", name+".service")
 		if runtime.GOOS == "darwin" {
-			unit = filepath.Join(env.Home, "Library", "LaunchAgents", "guildbotics-backup-7878.plist")
+			unit = filepath.Join(home, "Library", "LaunchAgents", name+".plist")
 		} else {
 			// Stand in for systemd delivering the decrypted credential.
-			env = env.With("CREDENTIALS_DIRECTORY", env.Home)
-			if err := os.WriteFile(filepath.Join(env.Home, backupService), []byte("example"), 0600); err != nil {
+			if items["guildbotics-backup"] != nil {
+				t.Fatal("backup used the keychain")
+			}
+			if err := os.WriteFile(filepath.Join(home, "guildbotics-backup"), []byte(credential), 0600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if value, ok, err := backupToken(m, 7878); err != nil || !ok || value != "example" {
+		if err := ServeBackup(ctx, m); err != context.Canceled {
 			t.Fatal("credential not available")
 		}
 		if b, err := os.ReadFile(unit); err != nil || !strings.Contains(string(b), "backup-serve") {
@@ -74,15 +112,15 @@ func TestBackupServiceRetainsGenerations(t *testing.T) {
 		if leave {
 			err = Leave(t.Context(), m)
 		} else {
-			err = configureBackup(t.Context(), m, root, 7878, "")
+			err = enroll()
 		}
-		if err != nil || item.value != "" || !strings.Contains(output.String(), dest) {
+		if err != nil || (items["guildbotics-backup"] != nil && *items["guildbotics-backup"] != "") || !strings.Contains(output.String(), dest) {
 			t.Fatal("cleanup", err, output.String())
 		}
 		if _, err = os.Stat(generation); err != nil {
 			t.Fatal(err)
 		}
-		for _, path := range []string{unit, backupConfig(root, 7878), filepath.Join(root, "guildbotics-backup-7878.cred")} {
+		for _, path := range []string{unit, filepath.Join(root, name+".json"), filepath.Join(root, name+".cred")} {
 			if _, err = os.Stat(path); !os.IsNotExist(err) {
 				t.Fatal(path)
 			}

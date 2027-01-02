@@ -88,6 +88,72 @@ func TestFrozenRecordPresentations(t *testing.T) {
 	}
 }
 
+// The traces of the frozen screen records are answered as the screens read them.
+func TestFrozenTraceDetails(t *testing.T) {
+	t.Parallel()
+	var fixture struct {
+		Expected struct {
+			Index    []json.RawMessage
+			Sessions map[string]string
+			Details  []map[string]any `json:"trace_details"`
+		}
+	}
+	if err := json.Unmarshal(fileBytes(t, "../../../../records/golden/screens.json"), &fixture); err != nil {
+		t.Fatal(err)
+	}
+	f := servertest.New(t, servertest.Options{})
+	run := filepath.Join(f.Workspace(), ".guildbotics", "local", "run")
+	var index bytes.Buffer
+	for _, record := range fixture.Expected.Index {
+		if err := json.Compact(&index, record); err != nil {
+			t.Fatal(err)
+		}
+		index.WriteByte('\n')
+	}
+	replaceFixtureFile(t, filepath.Join(run, "diagnostics.jsonl"), index.String())
+	for name, transcript := range fixture.Expected.Sessions {
+		replaceFixtureFile(t, filepath.Join(run, "sessions", name), transcript)
+	}
+	if len(fixture.Expected.Details) == 0 {
+		t.Fatal("no frozen traces")
+	}
+	for _, want := range fixture.Expected.Details {
+		id := want["trace_id"].(string)
+		if got := f.Call(t, "GET", api.Prefix+"/diagnostics/traces/"+id, nil).JSON(t); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %v, want %v", id, got, want)
+		}
+	}
+}
+
+// A trace's status is the last stage its execution came to: what became of
+// the work precedes how the command ended.
+func TestATraceTellsTheStageItsExecutionCameTo(t *testing.T) {
+	t.Parallel()
+	f := servertest.New(t, servertest.Options{})
+	store := f.API.DiagnosticRecords()
+	for i, stage := range []struct {
+		events []string
+		want   string
+	}{
+		{[]string{"span.finished"}, "running"},
+		{[]string{"command.failed"}, "failed"},
+		{[]string{"span.failed", "command.deferred"}, "info"},
+		{[]string{"command.failed", "workflow.completed"}, "success"},
+		{[]string{"workflow.completion_missing", "chat_dispatch.retry_scheduled"}, "retry_scheduled"},
+		{[]string{"workflow.rate_limited", "command.failed"}, "rate_limited"},
+	} {
+		id := fmt.Sprintf("stage-%d", i)
+		for second, event := range append([]string{"command.started"}, stage.events...) {
+			store.Record(map[string]any{"kind": "event", "type": event, "trace_id": id, "person_id": "alice", "source": "event_listener",
+				"command": "chat", "timestamp": time.Date(2026, 7, 1, 10, 0, second, 0, time.UTC).Format(time.RFC3339)})
+		}
+		detail := f.Call(t, "GET", api.Prefix+"/diagnostics/traces/"+id, nil).JSON(t)
+		if got := diagnosticFields(t, detail["summary"])["status"]; got != stage.want {
+			t.Errorf("%v: %v, want %s", stage.events, got, stage.want)
+		}
+	}
+}
+
 func TestTraceLabelsOutsideFrozenRecords(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{})
@@ -288,6 +354,36 @@ func TestDiagnosticDebugFlagsAreDeviceLocalAndChangeWithWorkspace(t *testing.T) 
 	f.result(t, "POST", "/workspace", map[string]any{"workspace_dir": other}, 200)
 	if debug = f.result(t, "GET", "/runtime/debug", nil, 200); debug["log_level"] != "TRACE" || debug["enabled"] != true {
 		t.Fatal(debug)
+	}
+}
+
+// The server's log is read on the diagnostics screen, a message of a trace
+// under that trace alone, from the level the debug setting names.
+func TestTheServerLogIsReadAtTheLevelTheDebugSettingNames(t *testing.T) {
+	t.Parallel()
+	f := newSetupFixture(t, servertest.Options{})
+	f.API.StartSystemSession()
+	trace := observability.OpenTrace(f.API.DiagnosticRecords(), "diagnostics").Command("diagnostics").Person("alice")
+	ctx := observability.WithTrace(t.Context(), trace)
+	f.result(t, "PUT", "/runtime/debug", map[string]any{"enabled": false}, 200)
+	f.API.Logger().Info("system message")
+	f.API.Logger().DebugContext(ctx, "filtered message")
+	f.API.Logger().WarnContext(ctx, "trace message")
+	f.result(t, "PUT", "/runtime/debug", map[string]any{"enabled": true}, 200)
+	f.API.Logger().DebugContext(ctx, "debug message")
+	global := f.request(t, "GET", "/diagnostics/global", nil, 200).Body
+	if !bytes.Contains(global, []byte("system message")) || bytes.Contains(global, []byte("trace message")) {
+		t.Errorf("global records %s", global)
+	}
+	var got [][2]any
+	for _, row := range diagnosticTrace(t, f.Fixture, trace.ID()) {
+		got = append(got, [2]any{row["level"], row["message"]})
+		if row["person_id"] != "alice" || row["command"] != "diagnostics" {
+			t.Errorf("record %v", row)
+		}
+	}
+	if want := [][2]any{{"WARNING", "trace message"}, {"DEBUG", "debug message"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("trace records %v, want %v", got, want)
 	}
 }
 
