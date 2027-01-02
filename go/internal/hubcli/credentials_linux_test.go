@@ -2,11 +2,15 @@ package hubcli
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/json/v2"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"guildbotics/go/internal/base"
@@ -64,7 +68,7 @@ func TestLinuxHubCredentials(t *testing.T) {
 	env := cliTestEnv(t).With(base.HomeEnv, root, base.IdentityRootEnv, identity, "PATH", os.Getenv("PATH"), "LANGUAGE", "en")
 	check := func(env basetest.Env) {
 		cmd := basetest.Command(t, "guildbotics", env, "git-credential", "get")
-		cmd.Stdin = strings.NewReader("protocol=http\nhost=" + strings.TrimPrefix(server.URL, "http://") + "\n\n")
+		cmd.Stdin = strings.NewReader("protocol=http\nhost=" + strings.TrimPrefix(server.URL, "http://"))
 		var stderr bytes.Buffer
 		cmd.Stderr = &stderr
 		if out, err := cmd.Output(); err != nil || !bytes.Contains(out, []byte("password=fixture\n")) {
@@ -118,5 +122,101 @@ func TestLinuxHubCredentialErrors(t *testing.T) {
 		check("unsupported")
 		writeFixture(t, filepath.Join(root, "systemd-creds"), "#!/bin/sh\n[ \"$2\" = --version ] && exit 0\necho sensitive >&2\nexit 1\n", 0700)
 		check("decrypt")
+	}
+}
+
+func gitHelperPeer(t *testing.T, origin, cache, reply string, requests *atomic.Int32) (cliPeer, basetest.Env) {
+	t.Helper()
+	peer := newCLIPeer(t, func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Origin string `json:"origin"`
+		}
+		if r.Method != "POST" || r.URL.Path != "/git-credentials" || json.UnmarshalRead(r.Body, &req) != nil || req.Origin != origin {
+			t.Error("invalid issuance request")
+		}
+		requests.Add(1)
+		w.Write([]byte(reply))
+	})
+
+	root := filepath.Dir(peer.data)
+	writeFixture(t, filepath.Join(root, "systemd-creds"), fakeCreds, 0700)
+	writeFixture(t, filepath.Join(root, "hub", keychain.Git+".cred"), base64.StdEncoding.EncodeToString([]byte(cache)), 0600)
+	return peer, peer.env.With("PATH", root+":/usr/bin:/bin")
+}
+
+func checkGitGet(t *testing.T, env basetest.Env, origin, answer, message string) {
+	t.Helper()
+	cmd := basetest.Command(t, "guildbotics", env, "git-credential", "get")
+	cmd.Stdin = strings.NewReader("capability[]=authtype\r\nprotocol=http\r\nhost=" + strings.TrimPrefix(origin, "http://") + "\r\npath=a/b\r\npassword=fake-do-not-echo\r\n\r\n")
+	var diag bytes.Buffer
+	cmd.Stderr = &diag
+	out, err := cmd.Output()
+	if err != nil || string(out) != answer || diag.String() != message {
+		t.Errorf("git-credential get for %s: exit %v, expected reply %t, expected diagnostic %t", origin, err, string(out) == answer, diag.String() == message)
+	}
+}
+
+func TestGitGetRefreshesARevokedCredentialOnce(t *testing.T) {
+	t.Parallel()
+	var unavailable atomic.Bool
+	var revoked, issued atomic.Int32
+	both := make(chan struct{})
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if unavailable.Load() {
+			panic(http.ErrAbortHandler)
+		}
+		if r.URL.Path != "/api/v1/me" {
+			t.Error("unexpected validation path")
+		}
+		switch r.Header.Get("Authorization") {
+		case "Bearer stale":
+			// Both processes must see the revoked credential before either can renew it.
+			if revoked.Add(1) == 2 {
+				close(both)
+			}
+			select {
+			case <-both:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+		case "Bearer replacement":
+			w.Write([]byte(`{"name":"owner","kind":"owner"}`))
+		default:
+			t.Error("unexpected credential")
+		}
+	}))
+	defer host.Close()
+	peer, env := gitHelperPeer(t, host.URL, `{"`+host.URL+`":"stale"}`, `{"username":"owner","password":"replacement"}`, &issued)
+	var wg sync.WaitGroup
+	for range 2 {
+		wg.Go(func() { checkGitGet(t, env, host.URL, "username=owner\npassword=replacement\n", "") })
+	}
+	wg.Wait()
+	if issued.Load() != 1 || revoked.Load() < 2 {
+		t.Fatalf("issued %d times after %d revoked requests", issued.Load(), revoked.Load())
+	}
+	peer.release()
+	checkGitGet(t, env, host.URL, "username=owner\npassword=replacement\n", "")
+	unavailable.Store(true)
+	checkGitGet(t, env, host.URL, "quit=1\n", "The GuildBotics server is not reachable at "+host.URL+". Check that GuildBotics is running on this machine.\n")
+}
+
+func TestGitGetOnlyContinuesForAnUnservedOrigin(t *testing.T) {
+	t.Parallel()
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("credential sent to another origin") }))
+	defer other.Close()
+	var requests atomic.Int32
+	peer, env := gitHelperPeer(t, other.URL, `{"http://127.0.0.1:1":"unrelated"}`, "null", &requests)
+	for _, language := range []string{"en", "ja"} {
+		checkGitGet(t, env.With("LANGUAGE", language), other.URL, "", base.T(language, "cli.git_credential.not_served", "origin", other.URL)+"\n")
+	}
+	checkGitGet(t, env.With("CREDENTIALS_DIRECTORY", t.TempDir()), other.URL, "quit=1\n", "GuildBotics could not hand git this machine's code host token: Hub credential guildbotics-git is missing or unreadable.\n")
+	if requests.Load() != 2 {
+		t.Fatalf("unexpected issuance attempts: %d", requests.Load())
+	}
+	peer.release()
+	for _, language := range []string{"en", "ja"} {
+		checkGitGet(t, env.With("LANGUAGE", language), other.URL, "quit=1\n", base.T(language, "integrations.branvil.owner_git.unavailable", "reason", base.T(language, "cli.server.unreachable"))+"\n")
 	}
 }
