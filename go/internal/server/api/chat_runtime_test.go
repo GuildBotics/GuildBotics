@@ -441,7 +441,8 @@ func rateLimited(reset string) wire.CommandReplyJson {
 }
 
 // A chat run that ends rate limited tells its thread at once, and its
-// input waits until the limit resets.
+// input waits until the limit resets. The notice is received without becoming
+// input itself.
 func TestARateLimitedChatRunTellsTheThreadAndWaitsForTheReset(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -469,6 +470,15 @@ func TestARateLimitedChatRunTellsTheThreadAndWaitsForTheReset(t *testing.T) {
 		eventually(t, "the input does not wait for the reset", func() bool {
 			queue, _ := chatQueue(t, f)
 			return len(queue) == 1 && queue[0]["next_attempt_at"] == reset
+		})
+		store := chat.Store{Writes: base.NewSharedWrites(filepath.Join(f.Root, "identity"), f.Workspace())}
+		eventually(t, "the notice was not received", func() bool {
+			cursor, _, err := store.ReadQueue("local", member, "C1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			received, _ := cursor["processed_event_ids"].([]any)
+			return slices.Contains(received, any(fmt.Sprint("C1:", notice["message_id"])))
 		})
 		stopScheduler(t, f, false)
 		queue, _ := chatQueue(t, f)
