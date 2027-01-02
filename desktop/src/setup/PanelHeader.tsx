@@ -27,7 +27,8 @@ export function PanelHeader({
         action={
           save && (
             <Button
-              variant="filled"
+              variant={save.danger ? "default" : "filled"}
+              color={save.danger ? "danger" : undefined}
               loading={save.saving}
               disabled={save.disabled}
               onClick={save.onSave}
@@ -73,5 +74,7 @@ type SectionSave = {
   feedback?: SaveFeedback;
   saving: boolean;
   disabled?: boolean;
+  /** Saving loses something that is set now. */
+  danger?: boolean;
   onSave: () => void;
 };

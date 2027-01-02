@@ -602,13 +602,20 @@ test("opens each member screen directly and manages CI images with the agent env
     .getByRole("button", { name: "Close" })
     .click();
   const save = notifications.getByRole("button", { name: "Save", exact: true });
+  const host = `${`${"n".repeat(60)}.`.repeat(3)}example.test`;
   await notifications
     .getByLabel("Webhook URL", { exact: true })
-    .fill("https://hooks.example.test/services/e2e");
+    .fill(`https://${host}/services/e2e`);
   await save.click();
-  await expect(notifications.getByText("Set (hooks.example.test)")).toBeVisible();
+  // The URL is never shown again, so its whole host has to be readable here.
+  const set = notifications.getByText(`Set (${host})`);
+  await expect(set).toBeVisible();
+  await page.setViewportSize({ width: 1024, height: 900 });
+  expect(await set.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await service.click();
   await page.getByRole("option", { name: "Not used", exact: true }).click();
+  // Saving now removes the URL, and the button looks like it.
+  await expect(save).toHaveAttribute("style", /--button-color: var\(--color-danger-text\)/);
   await save.click();
   await expect(notifications.getByText("Saved", { exact: false })).toBeVisible();
   await page.reload();

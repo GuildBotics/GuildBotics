@@ -1,11 +1,11 @@
-import { Card, Group, PasswordInput, Select, Stack, Text } from "@mantine/core";
+import { Card, PasswordInput, Select, Stack, Text } from "@mantine/core";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import * as api from "../repository/api/endpoints";
 import type { Webhook } from "../repository/api/types";
-import { ErrorMessage, Loading, MASKED_SECRET, StateBadge } from "../repository/components/common";
+import { ErrorMessage, Loading, MASKED_SECRET } from "../repository/components/common";
 import { useT } from "../repository/i18n";
 import { useWebhook } from "../repository/query/hooks";
 import { keys } from "../repository/query/keys";
@@ -44,10 +44,12 @@ export function NotificationSettings({
   const { data } = webhook;
   const saved = data && savedService(data);
   const service = chosen ?? saved;
+  /** Saving now deletes the URL, also one that could not be read. */
+  const removes = service === "" && saved !== "";
   const save = useMutation({
     mutationFn: async (current: Webhook) => {
       if (service === "slack" && url.trim()) return api.admin.setWebhook(url.trim());
-      if (service === "" && saved !== "") return api.admin.deleteWebhook();
+      if (removes) return api.admin.deleteWebhook();
       return current;
     },
     onSuccess: (written) => {
@@ -79,6 +81,7 @@ export function NotificationSettings({
                 saving: save.isPending,
                 // Settings that could not be read stay as they are until a service is chosen.
                 disabled: service === null,
+                danger: removes,
                 onSave: () => submit(data),
               }
             : undefined
@@ -134,15 +137,13 @@ export function NotificationSettings({
                   />
                 </form>
                 {data.set && (
-                  <Group>
-                    <StateBadge tone="neutral">
-                      {repoT("notifications.set", { host: data.host ?? "" })}
-                    </StateBadge>
-                  </Group>
+                  <Text size="sm" style={{ overflowWrap: "anywhere" }}>
+                    {repoT("notifications.set", { host: data.host ?? "" })}
+                  </Text>
                 )}
               </>
             )}
-            {service === "" && saved !== "" && (
+            {removes && (
               <Text size="sm" c="var(--color-warning-text)">
                 {repoT("notifications.removes")}
               </Text>

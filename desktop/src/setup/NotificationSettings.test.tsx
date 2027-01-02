@@ -132,13 +132,16 @@ describe("integrations", () => {
     expect(await notifications.findByText(t("setup.save.saved"))).toBeVisible();
     expect(requests(webhook.set)).toHaveLength(1);
 
+    expect(save(notifications)).toHaveAttribute("data-variant", "filled");
     await choose(user, notifications, NONE);
     expect(notifications.getByText("Saving removes the webhook URL.")).toBeVisible();
+    expect(save(notifications)).toHaveAttribute("data-variant", "default");
     expect(requests(webhook.remove)).toHaveLength(0);
     await user.click(save(notifications));
     await waitFor(() => expect(requests(webhook.remove)).toHaveLength(1));
     expect(await notifications.findByText(t("setup.save.saved"))).toBeVisible();
     expect(service(notifications)).toHaveValue(NONE);
+    expect(save(notifications)).toHaveAttribute("data-variant", "filled");
   });
 
   it("keeps what was entered when saving or removing fails", async () => {
@@ -163,6 +166,13 @@ describe("integrations", () => {
     await user.click(save(notifications));
     expect(requests(webhook.remove)).toHaveLength(0);
     expect(requests(webhook.set)).toHaveLength(0);
+
+    // Chosen on purpose, it is removed, and the card says so.
+    await choose(user, notifications, NONE);
+    expect(notifications.getByText("Saving removes the webhook URL.")).toBeVisible();
+    expect(save(notifications)).toHaveAttribute("data-variant", "default");
+    await user.click(save(notifications));
+    await waitFor(() => expect(requests(webhook.remove)).toHaveLength(1));
   });
 
   it("saves one card without saving or dropping what was entered in the other", async () => {
