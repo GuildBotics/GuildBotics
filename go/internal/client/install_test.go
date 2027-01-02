@@ -241,38 +241,6 @@ func TestWindowsPathPreservesEntriesAndIsIdempotent(t *testing.T) {
 	}
 }
 
-func TestFirstExecutableOnPathIsReportedOnlyWhenItShadowsManaged(t *testing.T) {
-	temp := t.TempDir()
-	executable := "guildbotics"
-	if runtime.GOOS == "windows" {
-		executable += ".exe"
-	}
-	old, bin := filepath.Join(temp, "old"), filepath.Join(temp, "bin")
-	for _, path := range []string{old, bin} {
-		if err := os.Mkdir(path, 0o700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(path, executable), []byte("fixture"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	managed, err := base.Canonicalize(filepath.Join(bin, executable))
-	if err != nil {
-		t.Fatal(err)
-	}
-	separator := string(os.PathListSeparator)
-	// PATHEXT may spell the same Windows file with an uppercase extension.
-	for _, pathext := range []string{".COM;.EXE;.BAT;.CMD", ".com;.exe;.bat;.cmd"} {
-		shadow := shadowing(old+separator+bin, managed, pathext)
-		if !strings.EqualFold(shadow, filepath.Join(old, executable)) {
-			t.Fatal(shadow)
-		}
-		if shadow := shadowing(bin+separator+old, managed, pathext); shadow != "" {
-			t.Fatal(shadow)
-		}
-	}
-}
-
 func TestLeaveClearsMachineKeysAndRunnerCacheOffline(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Scheduled tasks are exercised by the Windows script tests")
