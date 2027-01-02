@@ -11,15 +11,15 @@ tests that do not fit it, before a reviewer or the next rewrite does.
 ## Running the judgement
 
 1. Commit the change. Judge the range from the merge base with the default branch
-   to that commit, or after a later push only what changed since the last
-   judgement. Skip this skill if the range adds and changes no test.
+   to that commit. When tests change after that, also by the fixes of step 3,
+   judge what changed since the last judgement before pushing it. Skip a range
+   that adds and changes no test.
 2. Give the judgement to a fresh subagent without this conversation, which
    changes nothing and runs no tests. Tell it only the repository, the range and
    to follow "Judging" below. Do not tell it why you wrote the tests: the reasons
-   you already believe are what it has to check. If you cannot start one, judge
-   the tests yourself and say so in the PR.
-3. Read the evidence of each report in the code before acting on it. About one
-   report in six was wrong in the trial of this procedure.
+   you already believe are what it has to check. Your own judgement does not
+   replace it.
+3. Read the evidence of each report in the code before acting on it.
    - **internal**, **void**: remove the test. Remove product code that only it
      used.
    - **duplicate**: remove it, after moving what the named entry test does not
@@ -30,13 +30,13 @@ tests that do not fit it, before a reviewer or the next rewrite does.
    - If the test was there before, the change only adjusts it, and the fix would
      go beyond the change, keep the test and say so.
 4. Write one line in the PR: how many tests were judged, reported, fixed and
-   kept. Give the reason for each one kept.
+   kept. Give the reason for each one kept. If you could not start a subagent,
+   write instead that the tests were not judged, and why.
 
 ## Judging
 
-Judge each test that the range adds, or whose input or checks it changes. Leave
-out tests that only moved or were renamed or reformatted, and the tests that were
-there before.
+Judge each test that the range adds, and each existing test whose input or checks
+it changes. Leave out tests that only moved or were renamed or reformatted.
 
 Read the whole test and its helpers, then the product code it calls. Then search
 for tests at an entry that could cover the same behaviour, and read the body of
@@ -62,8 +62,8 @@ Report a test only when one of these holds and you have the evidence:
 
 Do not report:
 
-- A test that already works at an entry, even if it prepares its state directly or
-  uses an existing stand-in for an external service.
+- A test that already works at an entry, unless it is void. It may prepare its
+  state directly or use an existing stand-in for an external service.
 - Security boundaries: authentication, permissions, paths outside the allowed
   area, secrets, masking.
 - Pure processing with many combinations of input (parsers, boundary values,
