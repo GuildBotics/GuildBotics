@@ -396,7 +396,7 @@ describe("SetupPage", () => {
       { router: "memory", initialPath: "/setup?section=integrations" },
     );
     expect(
-      await screen.findByRole("heading", { level: 2, name: t("setup.integrations.title") }),
+      await screen.findByRole("heading", { level: 2, name: t("setup.nav.integrations") }),
     ).toBeInTheDocument();
 
     await user.click(screen.getByRole("link", { name: "open project from outside" }));
@@ -503,7 +503,7 @@ describe("SetupPage", () => {
   it("shows Slack as the only integration", async () => {
     const user = userEvent.setup();
     renderSetupPage("/setup?section=integrations");
-    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.service") });
     expect(screen.getAllByRole("combobox")).toEqual([chat]);
     await user.click(chat);
     expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
@@ -515,14 +515,14 @@ describe("SetupPage", () => {
   it("tells how Slack conversations are kept and sent once Slack is chosen", async () => {
     const user = userEvent.setup();
     renderSetupPage("/setup?section=integrations");
-    await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    await screen.findByRole("combobox", { name: t("setup.integrations.service") });
     const title = "Slack terms";
     const links = [
       "https://slack.com/intl/en-gb/terms-of-service/api",
       "https://docs.slack.dev/developer-policy/",
     ];
     const chooseNone = async () => {
-      await user.click(screen.getByRole("combobox", { name: t("setup.integrations.chat") }));
+      await user.click(screen.getByRole("combobox", { name: t("setup.integrations.service") }));
       await user.click(await screen.findByRole("option", { name: t("setup.integrations.none") }));
     };
     expect(termsButton(title)).not.toBeInTheDocument();
@@ -542,7 +542,7 @@ describe("SetupPage", () => {
     routes[paths.project] = json(200, projectConfig({ services: CODE_HOST_AND_SLACK }));
     const release = hold(paths.project);
     renderSetupPage("/setup?section=integrations");
-    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.service") });
     await waitFor(() => expect(requests(paths.project)).toHaveLength(1));
     await user.click(chat);
     expect(screen.queryByRole("option", { name: "Slack" })).not.toBeInTheDocument();
@@ -563,7 +563,7 @@ describe("SetupPage", () => {
       return json(200, configWriteResponse());
     };
     renderSetupPage("/setup?section=integrations");
-    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.chat") });
+    const chat = await screen.findByRole("combobox", { name: t("setup.integrations.service") });
     await waitFor(() => expect(chat).toHaveValue("Slack"));
     const chooseNone = async () => {
       await user.click(chat);

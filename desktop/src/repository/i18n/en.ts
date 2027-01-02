@@ -994,17 +994,19 @@ export const en = {
     "When the required head checks and approvals are in place and the head does not conflict with the base, it is published to {{host}} automatically in its author's name. People merge on {{host}}. Once the {{host}} checks succeed, you are notified for each PR. The combination with the base is verified after merging. Keep it a draft to hold it.",
   "settings.notifications": "Notifications",
   "notifications.help":
-    "Notifications appear on the Notifications screen. With a webhook set, the same content also reaches Slack or another service (a Slack Incoming Webhook accepts it). You are notified when member work stops for a person, the automatic re-review limit is reached, a scheduled run fails, a PR in a repository that lands automatically becomes ready to merge on the host (once per PR), a repair ticket is created after the default branch fails its checks, an interactive ticket can start, or a Hub update stops or needs manual work. The webhook URL is kept like a credential and is never shown again.",
+    "Notifications, such as when a member's work stops or a scheduled run fails, are also sent to the service you choose, in addition to the Notifications screen. This setting is shared by all workspaces.",
   "notifications.url": "Webhook URL",
-  "notifications.urlHelp": "An http or https URL; saving replaces the one set.",
+  "notifications.urlHelp": "Enter the URL issued under Incoming Webhooks in your Slack App.",
+  "notifications.urlHelpSet":
+    "Enter the URL issued under Incoming Webhooks in your Slack App. The saved value is not shown. Leave this blank to keep the current URL.",
+  "notifications.urlRequired": "Enter the webhook URL.",
   "notifications.problem":
     "The last notification could not be sent. Check the webhook URL and whether its destination is available.",
   "notifications.unavailable": "The webhook settings could not be read.",
   "notifications.saveFailed": "Could not save the webhook. Check its URL and try again.",
   "notifications.removeFailed": "Could not remove the webhook. Try again.",
   "notifications.set": "Set ({{host}})",
-  "notifications.unset": "Not set",
-  "notifications.remove": "Remove",
+  "notifications.removes": "Saving removes the webhook URL.",
   "settings.responder": "Default responder",
   "settings.responderAuto": "Automatic",
   "settings.responderHelp":

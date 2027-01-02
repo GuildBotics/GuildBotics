@@ -308,7 +308,6 @@ test("opens the repository list and editor in the same settings layout", async (
     "Machines",
     "LLM / AI CLI tools",
     "Agent execution environment",
-    "Notifications",
     "Logs",
     "Verification",
     "Third-party licenses",
@@ -592,9 +591,28 @@ test("opens each member screen directly and manages CI images with the agent env
   await expect(page.getByRole("rowheader", { name: "Base image" })).toBeVisible();
   await expect(images.getByRole("button", { name: "Add image" })).toBeVisible();
 
-  await section("Notifications").click();
-  await expect(page.getByRole("heading", { name: "Notifications", level: 3 })).toBeVisible();
-  await expect(page.getByText("Webhook URL", { exact: true })).toBeVisible();
+  await section("Integrations").click();
+  const notifications = page.getByRole("region", { name: "Notifications", exact: true });
+  const service = notifications.getByRole("combobox", { name: "Service", exact: true });
+  await expect(service).toHaveValue("Not used");
+  await service.click();
+  await page.getByRole("option", { name: "Slack", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Slack terms" })
+    .getByRole("button", { name: "Close" })
+    .click();
+  const save = notifications.getByRole("button", { name: "Save", exact: true });
+  await notifications
+    .getByLabel("Webhook URL", { exact: true })
+    .fill("https://hooks.example.test/services/e2e");
+  await save.click();
+  await expect(notifications.getByText("Set (hooks.example.test)")).toBeVisible();
+  await service.click();
+  await page.getByRole("option", { name: "Not used", exact: true }).click();
+  await save.click();
+  await expect(notifications.getByText("Saved", { exact: false })).toBeVisible();
+  await page.reload();
+  await expect(service).toHaveValue("Not used");
 });
 
 test("keeps environment save in view while inspecting the device", async ({ page }) => {

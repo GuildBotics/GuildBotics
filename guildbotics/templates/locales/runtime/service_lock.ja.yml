@@ -41,7 +41,7 @@ ja:
   restore_device_key: "先にこのマシンの端末の鍵を用意してください。Linux では Hub のユーザーで guildbotics server hub-credentials を実行し、macOS と Windows では Hub のオーナーとしてデスクトップにサインインしてください。"
   restore_code_host: "退避の上流の秘密は、別のコードホストのディレクトリの名前で保存されています。退避した Hub の GUILDBOTICS_CODE_HOST_DATA_DIR を --from-code-host で指定してください。"
   restore_account: "%{member} の %{provider} のアカウントを「コードホストのアカウント」で設定し直してください。"
-  restore_webhook: "設定 → 通知 で Webhook の URL を設定し直してください。"
+  restore_webhook: "設定 → 連携 の「通知」で Webhook の URL を設定し直してください。"
   restore_secret: "このマシンでは退避の秘密を開けません。%{name} を設定し直してください: guildbotics secrets %{scope} set %{name}"
   restore_logins: "退避には AI CLI ツールのログインが含まれません。ログインし直してください: guildbotics environment login <TOOL>"
   restore_ci_images: "バックアップに CI イメージは含まれません。.guildbotics-ci.toml で各 Linux ジョブの image を確認してください。Hub の起動後、CI を実行する前に「設定 → エージェント実行環境 → イメージ → イメージを追加」でレジストリかファイルから登録し直してください。"

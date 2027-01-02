@@ -37,6 +37,8 @@ import { WorkspaceLink } from "../ui/workspaceLinks";
 import { Header, Heading } from "../ui/Header";
 import { cliToolStatusKey, cliToolStatusTone } from "../cliAgent";
 import { DecisionSettings } from "./DecisionSettings";
+import { NotificationSettings } from "./NotificationSettings";
+import { PanelHeader, type SaveFeedback, SaveResult } from "./PanelHeader";
 import { MASKED_SECRET_PLACEHOLDER } from "./secretInput";
 import { type ServiceTerms, ServiceTermsButton, useServiceTerms } from "./ServiceTerms";
 import { InfoCallout, RequiredLabel } from "../ui/formParts";
@@ -73,7 +75,6 @@ import { useElementSize } from "@mantine/hooks";
 import { useForm, type UseFormReturnType } from "@mantine/form";
 import { schemaResolver } from "@mantine/form";
 import {
-  Bell,
   BrainCircuit,
   Check,
   CheckCircle2,
@@ -110,7 +111,7 @@ import {
 } from "react";
 import { z } from "zod";
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useTranslation } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 
 import {
@@ -772,6 +773,9 @@ export function SetupPage({
               terms={terms}
               savedChat={projectConfig.data?.services?.chat_service?.name}
               hasProject={hasExistingProject}
+              membersPath={`${workspaceScope}/setup?section=members`}
+              notifications={hasExistingProject && showRepositorySettings && repository.owner}
+              projectFailed={projectConfig.isError}
             />
           ) : null}
           {activeSection === "verification" ? (
@@ -981,11 +985,7 @@ function useSetupSections({
     ],
     [
       t("app.groups.operations"),
-      [
-        repo("notifications", repoT("settings.notifications"), Bell),
-        extra("logs", t("app.nav.diagnostics"), ListChecks),
-        core("verification", ClipboardCheck),
-      ],
+      [extra("logs", t("app.nav.diagnostics"), ListChecks), core("verification", ClipboardCheck)],
     ],
   ] as const;
   return groups.flatMap(([group, items]) =>
@@ -1107,6 +1107,9 @@ function IntegrationsSection({
   terms,
   savedChat,
   hasProject,
+  membersPath,
+  notifications,
+  projectFailed,
 }: {
   form: ProjectForm;
   feedback?: SaveFeedback;
@@ -1116,41 +1119,71 @@ function IntegrationsSection({
   terms: ServiceTerms;
   savedChat?: string;
   hasProject: boolean;
+  membersPath: string;
+  notifications: boolean;
+  projectFailed: boolean;
 }) {
   const { t } = useTranslation();
   const services = form.values.services;
+  const slack = services.chat_service?.name === "slack";
+  const [chatTermsShown, setChatTermsShown] = useState(false);
   return (
-    <Card withBorder radius="md" p="lg">
-      <PanelHeader
-        title={t("setup.integrations.title")}
-        subtitle={t("setup.integrations.subtitle")}
-        save={persisted ? { feedback, saving, onSave: () => void onSave() } : undefined}
-      />
-      <Stack mt="md">
-        <Select
-          label={t("setup.integrations.chat")}
-          data={[
-            { value: "", label: t("setup.integrations.none") },
-            { value: "slack", label: "Slack" },
-          ]}
-          value={services.chat_service?.name === "slack" ? "slack" : ""}
-          allowDeselect={false}
-          // Slack may be saved already. Until that is read, it cannot be chosen.
-          disabled={hasProject && !persisted}
-          onChange={(name) => {
-            const next = { ...services };
-            if (name === "slack") {
-              next.chat_service = { name };
-              void terms.choose(name, [savedChat]);
-            } else {
-              delete next.chat_service;
-            }
-            form.setFieldValue("services", next);
-          }}
+    <>
+      <Card
+        component="section"
+        aria-label={t("setup.integrations.chat")}
+        withBorder
+        radius="md"
+        p="lg"
+      >
+        <PanelHeader
+          title={t("setup.integrations.chat")}
+          subtitle={t("setup.integrations.chatHelp")}
+          save={persisted ? { feedback, saving, onSave: () => void onSave() } : undefined}
         />
-        <ServiceTermsButton services={[services.chat_service?.name]} terms={terms} />
-      </Stack>
-    </Card>
+        <Stack mt="md">
+          <Select
+            label={t("setup.integrations.service")}
+            data={[
+              { value: "", label: t("setup.integrations.none") },
+              { value: "slack", label: "Slack" },
+            ]}
+            value={slack ? "slack" : ""}
+            allowDeselect={false}
+            // Slack may be saved already. Until that is read, it cannot be chosen.
+            disabled={hasProject && !persisted}
+            onChange={(name) => {
+              const next = { ...services };
+              if (name === "slack") {
+                next.chat_service = { name };
+                if (savedChat !== name) setChatTermsShown(true);
+                void terms.choose(name, [savedChat]);
+              } else {
+                delete next.chat_service;
+              }
+              form.setFieldValue("services", next);
+            }}
+          />
+          <ServiceTermsButton services={[services.chat_service?.name]} terms={terms} />
+          {/* A member's Slack settings are there once the project is saved with Slack. */}
+          {slack && savedChat === "slack" && (
+            <Text size="sm">
+              <Trans
+                t={t}
+                i18nKey="setup.integrations.perMember"
+                components={{ members: <Anchor size="sm" component={Link} to={membersPath} /> }}
+              />
+            </Text>
+          )}
+        </Stack>
+      </Card>
+      {notifications && (
+        <NotificationSettings
+          ready={persisted || projectFailed}
+          termsKnown={savedChat === "slack" || chatTermsShown}
+        />
+      )}
+    </>
   );
 }
 
@@ -5117,71 +5150,6 @@ function diagnosticDetail(t: TFunction, check: DiagnosticCheck, machine: string)
   const description = diagnosticDescription(t, check, machine);
   return description && description !== check.message ? check.message : "";
 }
-
-function PanelHeader({
-  title,
-  subtitle,
-  badge,
-  save,
-}: {
-  title: string;
-  subtitle: string;
-  badge?: string;
-  save?: SectionSave;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Stack gap="xxs">
-      <Header
-        order={3}
-        grow
-        title={title}
-        description={subtitle}
-        badge={badge ? <StateBadge>{badge}</StateBadge> : undefined}
-        action={
-          save && (
-            <Button variant="filled" loading={save.saving} onClick={save.onSave} size="xs">
-              {t("setup.save.action")}
-            </Button>
-          )
-        }
-      />
-      {save?.feedback && <SaveResult feedback={save.feedback} />}
-    </Stack>
-  );
-}
-
-type SaveFeedback = { key: string; detail?: string };
-
-function SaveResult({ feedback }: { feedback: SaveFeedback }) {
-  const { t } = useTranslation();
-  if (feedback.key === "setup.save.saved") {
-    return (
-      <Group justify="flex-end">
-        <Notice>{t(feedback.key)}</Notice>
-      </Group>
-    );
-  }
-  const detailKeys: Record<string, string> = {
-    "setup.staleSave.title": "setup.staleSave.body",
-    "setup.busySave.title": "setup.busySave.body",
-    "setup.invalidSave.title": "setup.invalidSave.body",
-  };
-  const detailKey = detailKeys[feedback.key];
-  const detail = detailKey ? t(detailKey) : feedback.detail;
-  return (
-    <Refusal>
-      <span>{t(feedback.key)}</span>
-      {detail && <Text size="sm">{detail}</Text>}
-    </Refusal>
-  );
-}
-
-type SectionSave = {
-  feedback?: SaveFeedback;
-  saving: boolean;
-  onSave: () => void;
-};
 
 function LabeledSegmentedControl({
   label,

@@ -516,48 +516,6 @@ describe("settings", () => {
     expect(screen.getByLabelText("Release times")).toHaveValue("09:00, *:30");
     expect(screen.getByLabelText("Release time zone")).toHaveValue("Asia/Tokyo");
   });
-  it("sets the notification webhook, shows only its host, and removes it", async () => {
-    const secret = "https://hooks.example.test/services/T0/hook-71c2";
-    const set = {
-      set: true,
-      host: "hooks.example.test",
-      problem: "the webhook answered 500 Internal Server Error",
-    };
-    const fake = fakeApi({
-      ...SHELL,
-      "GET /api/v1/members": page([]),
-      "GET /api/v1/admin/webhook": json(200, { set: false, host: null, problem: null }),
-      "PUT /api/v1/admin/webhook": json(200, set),
-      "DELETE /api/v1/admin/webhook": json(200, { set: false, host: null, problem: null }),
-    });
-    const user = userEvent.setup();
-    renderApp("/settings/repositories");
-    await user.click(await screen.findByRole("link", { name: "Notifications" }));
-    expect(await screen.findByText("Not set")).toBeInTheDocument();
-    const form = screen.getByRole("form", { name: "Webhook URL" });
-    expect(within(form).getByLabelText("Webhook URL")).not.toHaveAttribute("placeholder");
-    await fill(user, within(form).getByLabelText("Webhook URL"), secret);
-    const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toHaveAttribute("form", form.id);
-    expect(form).not.toContainElement(save);
-    await user.click(save);
-    await waitFor(() => expect(fake.calls("PUT", "/api/v1/admin/webhook")).toHaveLength(1));
-    expect(fake.calls("PUT", "/api/v1/admin/webhook")[0]?.body).toEqual({ url: secret });
-    expect(await screen.findByText("Set (hooks.example.test)")).toBeInTheDocument();
-    expect(screen.getByText(/The last notification could not be sent/)).toBeInTheDocument();
-    expect(screen.queryByText(/500 Internal Server Error/)).not.toBeInTheDocument();
-    // The URL is gone from the page once saved; the field shows that one is saved.
-    expect(within(form).getByLabelText("Webhook URL")).toHaveValue("");
-    expect(within(form).getByLabelText("Webhook URL")).toHaveAttribute(
-      "placeholder",
-      "••••••••••••",
-    );
-    expect(document.body.innerHTML).not.toContain("hook-71c2");
-    await user.click(screen.getByRole("button", { name: "Remove" }));
-    expect(await screen.findByText("Not set")).toBeInTheDocument();
-    expect(within(form).getByLabelText("Webhook URL")).not.toHaveAttribute("placeholder");
-    expect(fake.calls("DELETE", "/api/v1/admin/webhook")).toHaveLength(1);
-  });
 
   it("does not save a repository while its required approvals are empty", async () => {
     const fake = fakeApi({

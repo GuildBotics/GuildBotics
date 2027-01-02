@@ -25,7 +25,7 @@ const screens = {
   setup: "/setup",
   "settings-machines": "/settings/repositories/machines",
   "settings-repositories": "/settings/repositories",
-  "settings-notifications": "/settings/repositories/notifications",
+  "settings-integrations": "/setup?section=integrations",
   ...Object.fromEntries(
     setupSections.map((section) => [`settings-${section}`, `/setup?section=${section}`]),
   ),
@@ -407,11 +407,8 @@ for (const width of [1440, 1024]) {
         if (screen === "settings-repositories") {
           await main.getByRole("button", { name: "Edit acme/demo", exact: true }).click();
         }
-        if (screen === "settings-notifications") {
-          await expect(
-            main.getByRole("heading", { name: "Notifications", level: 3 }),
-          ).toBeVisible();
-          await expect(main.getByRole("button", { name: "Remove", exact: true })).toBeVisible();
+        if (screen === "settings-integrations") {
+          await expect(main.getByText("Set (hooks.example.test)")).toBeVisible();
         }
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         const capture = (name: string) =>
@@ -455,7 +452,7 @@ for (const width of [1440, 1024]) {
         if (
           phase === "after" &&
           width === 1024 &&
-          (screen === "settings-notifications" || screen === "member-editor")
+          (screen === "settings-integrations" || screen === "member-editor")
         ) {
           const session = await page.context().newCDPSession(page);
           for (const type of ["protanopia", "deuteranopia", "tritanopia"] as const) {
@@ -708,7 +705,7 @@ for (const width of [1440, 1024]) {
       await capture("workspace");
 
       await page.goto("/setup?section=integrations");
-      await expect(page.getByRole("combobox", { name: "Chat", exact: true })).toBeVisible();
+      await expect(page.getByRole("combobox", { name: "Service", exact: true })).toHaveCount(2);
       await capture("integrations");
 
       await page.goto("/setup?section=verification");

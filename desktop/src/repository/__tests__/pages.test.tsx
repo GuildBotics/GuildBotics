@@ -1105,7 +1105,7 @@ describe("pages", () => {
       }),
     });
     const user = userEvent.setup();
-    renderApp("/workspaces/acme/settings/repositories/notifications");
+    renderApp("/workspaces/acme/settings/repositories");
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     const runner = within(warnings).getByRole("alert", { name: "No CI runner is connected." });
     const upstream = within(warnings).getByRole("alert", {
@@ -1129,7 +1129,7 @@ describe("pages", () => {
         upstream: { state: "following", problems: [] },
       }),
     });
-    renderApp("/settings/repositories/notifications");
+    renderApp("/settings/repositories");
     const warnings = await screen.findByRole("region", { name: "Warnings" });
     expect(
       await within(warnings).findByText(/GuildBotics is waiting for CI jobs before stopping/),
@@ -1146,7 +1146,7 @@ describe("pages", () => {
       });
     });
     fakeApi({ ...SHELL, "GET /api/v1/admin/diagnostics": diagnostics });
-    renderApp("/settings/repositories/notifications");
+    renderApp("/settings/repositories");
     await waitFor(() => expect(diagnostics).toHaveBeenCalled());
     await act(() => vi.advanceTimersByTimeAsync(1_100));
     const warnings = await screen.findByRole("region", { name: "Warnings" });
@@ -1164,8 +1164,8 @@ describe("pages", () => {
         upstream: { state: "following", problems: [] },
       }),
     });
-    renderApp("/settings/repositories/notifications");
-    await screen.findByRole("heading", { name: "Notifications", level: 3 });
+    renderApp("/settings/repositories");
+    await screen.findByRole("heading", { name: "Repositories", level: 2 });
     expect(screen.queryByRole("region", { name: "Warnings" })).not.toBeInTheDocument();
   });
   it("says nothing while the page is connected, and warns once the connection has been lost for a while", async () => {
@@ -1186,8 +1186,8 @@ describe("pages", () => {
         upstream: { state: "following", problems: [] },
       }),
     });
-    renderApp("/settings/repositories/notifications");
-    await screen.findByRole("heading", { name: "Notifications", level: 3 });
+    renderApp("/settings/repositories");
+    await screen.findByRole("heading", { name: "Repositories", level: 2 });
     const stream = FakeEventSource.last as FakeEventSource;
     stream.open();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();

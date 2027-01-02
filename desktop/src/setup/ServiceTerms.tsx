@@ -16,7 +16,7 @@ const withTerms = (names: (string | undefined)[]) =>
   ([...apis, "jev", "slack"] as const).filter((service) => names.includes(service));
 
 /** The terms of one service, or of several model APIs together. */
-function useWording(services: Service[]) {
+function useWording(services: Service[], sendsOnly = false) {
   const { i18n } = useTranslation();
   const language = i18n.resolvedLanguage === "ja" ? "ja" : "en";
   const word = (text: Worded) => text[language];
@@ -46,7 +46,7 @@ function useWording(services: Service[]) {
     basic.push(links.map(({ label, url }) => "[" + word(label) + "](" + url + ")").join("　"));
   }
   basic.push(word(shared.review), render(entry.scope));
-  const details = [shared.limit, ...entry.details];
+  const details = sendsOnly ? [shared.limit] : [shared.limit, ...entry.details];
   if (selected.includes("gemini")) details.push(...terms.gemini.details);
   return {
     // It tells which ones these are, also where the text speaks of them together.
@@ -62,15 +62,17 @@ function useWording(services: Service[]) {
 
 function TermsDialog({
   services,
+  sendsOnly,
   opened,
   onClose,
 }: {
   services: Service[];
+  sendsOnly: boolean;
   opened: boolean;
   onClose: () => void;
 }) {
   const { t } = useTranslation();
-  const { title, ...guidance } = useWording(services);
+  const { title, ...guidance } = useWording(services, sendsOnly);
   return (
     <Modal
       opened={opened}
@@ -87,8 +89,10 @@ function TermsDialog({
 /**
  * The dialog with the terms of the services a screen chooses among. It opens by
  * itself for a service the saved settings do not use, once until the next save.
+ * With `sendsOnly`, GuildBotics reads nothing from the service, so the dialog
+ * leaves out what becomes of the conversations read there.
  */
-export function useServiceTerms() {
+export function useServiceTerms({ sendsOnly = false } = {}) {
   const [services, setServices] = useState<Service[]>([]);
   const [opened, setOpened] = useState(false);
   const shown = useRef(new Set<Service>());
@@ -118,6 +122,7 @@ export function useServiceTerms() {
     dialog: (
       <TermsDialog
         services={services}
+        sendsOnly={sendsOnly}
         opened={opened}
         onClose={() => {
           setOpened(false);

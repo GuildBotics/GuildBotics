@@ -693,8 +693,11 @@ export const resources = {
       },
       setup: {
         integrations: {
-          title: "Integrations",
-          subtitle: "Use Slack to assign work to members and receive their replies.",
+          chatHelp:
+            "Assign work to members and receive their replies. This setting applies only to this workspace.",
+          service: "Service",
+          perMember:
+            "Set up the Slack App and the channels to join for each <members>member</members>.",
           none: "Not used",
           chat: "Chat",
         },
@@ -1967,8 +1970,11 @@ export const resources = {
       },
       setup: {
         integrations: {
-          title: "連携",
-          subtitle: "Slack でメンバーに作業を依頼し、返答を受け取れます。",
+          chatHelp:
+            "メンバーに作業を依頼し、返答を受け取れます。このワークスペースだけの設定です。",
+          service: "サービス",
+          perMember:
+            "Slack App と参加するチャンネルは、<members>メンバー</members>ごとに設定します。",
           none: "使わない",
           chat: "チャット",
         },
