@@ -73,9 +73,17 @@ func TestOnlyThePagesAndTheirAssetsAreServed(t *testing.T) {
 		"/assets/linked.js",
 		"/assets/missing.js",
 	}
-	// Elsewhere the routing cleans every path that is not names below the assets.
+	// Joined to the assets, these name files the page may have: only the name
+	// itself refuses them. Elsewhere the routing cleans such a path first.
 	if runtime.GOOS == "windows" {
-		for _, path := range []string{`\\host\share\secret.js`, `C:\secret.js`, `C:secret.js`, `..\index.html`} {
+		share := filepath.Join(dir, "assets", "host", "share")
+		if err := os.MkdirAll(share, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(share, "app.js"), []byte("js"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{`\\host\share\app.js`, `..\assets\app.js`, `app.js::$DATA`} {
 			paths = append(paths, "/assets/"+url.PathEscape(path))
 		}
 	}

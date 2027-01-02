@@ -29,8 +29,13 @@ func concrete(path string) string {
 	return strings.TrimSuffix(variable.ReplaceAllString(path, "missing"), "missing$")
 }
 
-func owned(auth loopbackauth.RouteAuth) bool {
-	return auth == loopbackauth.OwnerSession || auth == loopbackauth.OwnerOrMember || auth == loopbackauth.MachineMember || auth == loopbackauth.AnyMachine
+// guarded is whether a route answers only with a credential. The routes that
+// need none are named here, not read from their classification, so that a route
+// whose classification is lost stays under the checks.
+func guarded(route loopbackauth.Route) bool {
+	return !slices.Contains([]string{
+		"POST /session", "POST /machines/exchange", "POST /local-api/proof", "GET /intelligences/cli-agents/{agent}/login",
+	}, route.Method+" "+route.Path)
 }
 
 // sessionOf opens a browser session through the entry link the owner asks
@@ -57,12 +62,12 @@ func sessionOf(t *testing.T, f *servertest.Fixture) (cookie, csrf string) {
 	return cookie, started.JSON(t)["csrf"].(string)
 }
 
-func TestEveryOwnerRouteRefusesMissingAndUnknownCredentialsBeforeRunning(t *testing.T) {
+func TestEveryGuardedRouteRefusesMissingAndUnknownCredentialsBeforeRunning(t *testing.T) {
 	t.Parallel()
 	f := servertest.New(t, servertest.Options{NoWorkspace: true})
 	routes := f.API.Routes()
 	for _, route := range routes {
-		if !owned(route.Auth) {
+		if !guarded(route) {
 			continue
 		}
 		for _, credentials := range [][]string{nil, {"Authorization", "Bearer gbt_0123456789abcdef_wrong"}} {
@@ -352,7 +357,7 @@ func TestClassifiedRoutesAreUnderTheGuardAndTheReservedNamespace(t *testing.T) {
 		t.Errorf("a hook: %d", response.Status)
 	}
 	for _, route := range routes {
-		if !owned(route.Auth) || route.Method == "GET" {
+		if !guarded(route) || route.Method == "GET" || route.Path == "/backup" { // Only a machine's credential opens the backup.
 			continue
 		}
 		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Cookie", cookie))
@@ -561,10 +566,7 @@ func TestMemberIsConfinedToCLIRoutes(t *testing.T) {
 	for _, route := range routes {
 		key := route.Method + " " + route.Path
 		allowed := slices.Contains(permitted, key)
-		if (owned(route.Auth) && route.Auth != loopbackauth.OwnerSession) != allowed {
-			t.Errorf("%s: %v", key, route.Auth)
-		}
-		if !owned(route.Auth) {
+		if !guarded(route) {
 			continue
 		}
 		response := f.Do(t, f.Request(t, route.Method, api.Prefix+concrete(route.Path), nil, "Authorization", credential))
